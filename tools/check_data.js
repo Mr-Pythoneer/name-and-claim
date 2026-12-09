@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// Data sanity checks: every place resolves to a map shape or marker, every campaign's land+sea
+// graph is connected, aliases don't collide, and the answer matcher behaves.
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const root = path.join(__dirname, "..");
+const ctx = { window: {} };
+vm.createContext(ctx);
+for (const f of ["src/data/places.js", "src/data/links.js", "src/answer.js"]) {
+  vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
+}
+const W = ctx.window;
+const A = W.Answer;
+let fails = 0;
+const fail = (m) => { fails++; console.log("FAIL", m); };
+
+const countries = W.COUNTRY_ROWS.map(([key, id, name, region, aliases]) => ({ key, id, name, region, aliases }));
+const waters = W.WATER_ROWS;
+const byKey = Object.fromEntries(countries.map((c) => [c.key, c]));
+
+// counts
+const per = {};
+countries.forEach((c) => (per[c.region] = (per[c.region] || 0) + 1));
+const want = { americas: 16, europe: 20, asia: 16, africa: 20, oceania: 4 };
+for (const r in want) if (per[r] !== want[r]) fail(`region ${r} has ${per[r]}, want ${want[r]}`);
+if (waters.length !== 15) fail(`waters = ${waters.length}, want 15`);
+if (new Set(countries.map((c) => c.key)).size !== 76) fail("duplicate country keys");
+
+// shapes
+const topo = JSON.parse(fs.readFileSync(path.join(root, "vendor/countries-50m.json"), "utf8"));
+const ids = new Set(topo.objects.countries.geometries.map((g) => g.id));
+for (const c of countries) if (!ids.has(c.id)) fail(`no shape for ${c.name} (${c.id})`);
+
+// references
+for (const [a, b] of W.LAND_LINKS) for (const k of [a, b]) if (!byKey[k]) fail(`link to unknown ${k}`);
+for (const w of waters) {
+  if (!w.markers.length) fail(`${w.name} has no marker`);
+  for (const k of w.coasts) if (!byKey[k]) fail(`${w.name} coast unknown ${k}`);
+}
+const seen = new Set();
+for (const [a, b] of W.LAND_LINKS) {
+  const id = [a, b].sort().join("|");
+  if (seen.has(id)) fail(`duplicate link ${id}`);
+  seen.add(id);
+}
+
+// connectivity per campaign (land links + any water)
+const campaigns = {
+  world: { regions: ["americas", "europe", "asia", "africa", "oceania"], waters: waters.map((w) => w.key) },
+  americas: { regions: ["americas"], waters: W.REGION_WATERS.americas },
+  europe: { regions: ["europe"], waters: W.REGION_WATERS.europe },
+  asia_oceania: { regions: ["asia", "oceania"], waters: W.REGION_WATERS.asia_oceania },
+  africa: { regions: ["africa"], waters: W.REGION_WATERS.africa },
+};
+for (const [name, cfg] of Object.entries(campaigns)) {
+  const set = new Set(countries.filter((c) => cfg.regions.includes(c.region)).map((c) => c.key));
+  const adj = {};
+  set.forEach((k) => (adj[k] = new Set()));
+  for (const [a, b] of W.LAND_LINKS) if (set.has(a) && set.has(b)) { adj[a].add(b); adj[b].add(a); }
+  for (const w of waters.filter((w) => cfg.waters.includes(w.key))) {
+    const cs = w.coasts.filter((k) => set.has(k));
+    if (cs.length < 1) fail(`${name}: ${w.name} touches no campaign country`);
+    for (const a of cs) for (const b of cs) if (a !== b) adj[a].add(b);
+  }
+  const start = [...set][0];
+  const stack = [start], vis = new Set([start]);
+  while (stack.length) for (const n of adj[stack.pop()]) if (!vis.has(n)) { vis.add(n); stack.push(n); }
+  const missing = [...set].filter((k) => !vis.has(k));
+  if (missing.length) fail(`${name}: unreachable ${missing.join(", ")}`);
+  console.log(`campaign ${name}: ${set.size} countries, ${cfg.waters.length} waters, connected=${!missing.length}`);
+}
+
+// alias collisions: no form of one place may be within typo tolerance of another place's form
+const places = [...countries, ...waters];
+const index = A.buildIndex(places);
+for (const a of index.forms) for (const b of index.forms) {
+  if (a.key >= b.key) continue;
+  const d = A.lev(a.form, b.form);
+  if (d <= Math.max(A.tolerance(a.form.length), A.tolerance(b.form.length))) {
+    if (d === 0) fail(`alias collision "${a.form}" ${a.key}/${b.key}`);
+    else console.log(`note: "${a.form}" (${a.key}) ~ "${b.form}" (${b.key}) d=${d}: exact match wins`);
+  }
+}
+
+// matcher behaviour
+const cases = [
+  ["usa", "united states", true], ["usa", "America", true], ["uk", "Great Britain", true],
+  ["drcongo", "Democratic Republic of the Congo", true], ["czechia", "czech republic", true],
+  ["brazil", "brazli", true], ["philippines", "phillipines", true], ["madagascar", "madagaskar", true],
+  ["nigeria", "niger", false], ["niger", "nigeria", false], ["iran", "iraq", false], ["iraq", "iran", false],
+  ["sudan", "sudan", true], ["stlawrence", "st. lawerence river", true], ["redsea", "Red sea", true],
+  ["southern", "Southern Ocean", true], ["southern", "antarctic ocean", true], ["persiangulf", "persian gulf", true],
+  ["saudi", "saudia arabia", true], ["uganda", "ugunda", true], ["southkorea", "south korea", true],
+  ["southafrica", "south africa", true], ["southafrica", "somalia", false], ["austria", "australia", false],
+  ["greenland", "green land", true], ["costarica", "Costa rica", true], ["peru", "pero", false],
+];
+for (const [key, typed, want] of cases) {
+  const r = A.check(index, typed, key);
+  if (r.ok !== want) fail(`check("${typed}" → ${key}) = ${r.ok}, want ${want}`);
+}
+console.log(fails ? `${fails} problem(s)` : "all data checks passed");
+process.exit(fails ? 1 : 0);

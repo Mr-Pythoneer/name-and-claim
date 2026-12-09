@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Name &amp; Claim</title>
+<meta name="description" content="A world conquest game where you take each country by typing its name. Built from a 76-country, 15-water map test list.">
+<!--FAVICON-->
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-gold" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v6.8M6.2 6.4c0-.9.8-1.4 1.8-1.4s1.8.5 1.8 1.3c0 1.9-3.6 1.1-3.6 3 0 .8.8 1.4 1.8 1.4s1.8-.5 1.8-1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-troops" viewBox="0 0 16 16"><path d="M8 1.8 13.2 4v4c0 3.2-2.2 5.3-5.2 6.4C5 13.3 2.8 11.2 2.8 8V4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-hint" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.2 10.2 3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-land" viewBox="0 0 16 16"><path d="M3 13V2.5M3 3h8.5l-2 3 2 3H3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-water" viewBox="0 0 16 16"><path d="M1.5 6c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8M1.5 10.5c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+</svg>
+
+<div id="app">
+  <header id="hud">
+    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim</div>
+    <div class="stats" id="stats">
+      <div class="stat" title="Gold: pays for facilities and charting seas"><svg><use href="#i-gold"/></svg><b id="s-gold">0</b><small id="s-gold-r"></small></div>
+      <div class="stat" title="Troops: spent to claim countries"><svg><use href="#i-troops"/></svg><b id="s-troops">0</b><small id="s-troops-r"></small></div>
+      <div class="stat" title="Hint tokens"><svg><use href="#i-hint"/></svg><b id="s-hints">0</b></div>
+      <div class="stat" title="Countries you hold"><svg><use href="#i-land"/></svg><b id="s-lands">0</b><small id="s-lands-t"></small></div>
+      <div class="stat" title="Bodies of water you have charted"><svg><use href="#i-water"/></svg><b id="s-waters">0</b><small id="s-waters-t"></small></div>
+    </div>
+    <div class="hud-btns">
+      <button id="btn-pause" class="ghost">Pause</button>
+      <button id="btn-atlas" class="ghost">Atlas</button>
+      <button id="btn-menu" class="ghost">Menu</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <svg id="map" role="img" aria-label="World map without labels"></svg>
+    <div id="zoom">
+      <button data-z="in" aria-label="Zoom in">+</button>
+      <button data-z="out" aria-label="Zoom out">&minus;</button>
+      <button data-z="reset" aria-label="Whole map">&#9711;</button>
+    </div>
+    <div id="jump"></div>
+    <div id="alert" hidden>
+      <div class="alert-kind" id="alert-kind"></div>
+      <div class="alert-text" id="alert-text"></div>
+      <div class="alert-bar"><i id="alert-bar"></i></div>
+    </div>
+    <aside id="panel" hidden></aside>
+    <div id="log" aria-live="polite"></div>
+    <div id="paused-veil" hidden><div>Paused</div><button id="btn-resume">Resume</button></div>
+  </main>
+
+  <footer id="command">
+    <div id="prompt">Click a country to begin.</div>
+    <form id="answer-form" autocomplete="off">
+      <input id="answer" type="text" placeholder="Type a name, then Enter" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+      <button type="submit" id="btn-go">Claim</button>
+      <button type="button" id="btn-hint" class="ghost" title="Spend a hint token">Hint</button>
+      <button type="button" id="btn-skip" class="ghost" hidden>Skip</button>
+    </form>
+    <div id="feedback"></div>
+  </footer>
+</div>
+
+<!-- Title screen -->
+<section id="scr-title" class="screen">
+  <div class="title-card">
+    <div class="title-top">
+      <h1>Name <em>&amp;</em> Claim</h1>
+      <p class="lede">An empire game on a map with no labels. You can only take a country by typing its name. You only cross a sea once you can name it.</p>
+    </div>
+    <div class="title-cols">
+      <div class="title-main">
+        <button id="btn-continue" class="primary" hidden>Continue campaign</button>
+        <h2>New campaign</h2>
+        <div class="choice" id="pick-campaign">
+          <button data-c="world" class="on">Whole world<small>76 countries, 15 waters</small></button>
+          <button data-c="americas">The Americas<small>16 countries, 7 waters</small></button>
+          <button data-c="europe">Europe<small>20 countries, 4 waters</small></button>
+          <button data-c="africa">Africa<small>20 countries, 4 waters</small></button>
+          <button data-c="asia_oceania">Asia &amp; Oceania<small>20 countries, 8 waters</small></button>
+        </div>
+        <div class="choice slim" id="pick-diff">
+          <button data-d="easy">Easy</button>
+          <button data-d="normal" class="on">Normal</button>
+          <button data-d="hard">Hard</button>
+        </div>
+        <button id="btn-new" class="primary">Start campaign</button>
+      </div>
+      <div class="title-side">
+        <h2>Study</h2>
+        <button id="btn-practice" class="wide">Practice test<small>The list, one place at a time, like the real thing</small></button>
+        <button id="btn-atlas2" class="wide">Atlas<small>Every place you've learned, and how well</small></button>
+        <h2>How it works</h2>
+        <ol class="how">
+          <li>Click a country that touches your land, then type its name to claim it. This costs troops.</li>
+          <li>Build a <b>Port</b> on a coast. Then click a sea marker and name the water to chart it. Every country on that water is now in reach.</li>
+          <li><b>Markets</b> earn gold. <b>Barracks</b> train troops. A <b>Fort</b> saves a country once. A <b>Map Office</b> makes hint tokens.</li>
+          <li>Your lands rebel and storms hit your sea routes. Name the flashing place quickly to keep it.</li>
+          <li>Rival empires grow too. When they invade, name the country under attack to defend it.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Practice setup -->
+<section id="scr-practice" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2>Practice test</h2>
+    <p class="lede small">Each place lights up on the map. Type its name. Every place you miss comes back at the end.</p>
+    <div class="choice" id="pick-practice">
+      <button data-p="all" class="on">Everything<small>91 places</small></button>
+      <button data-p="americas">Americas<small>16</small></button>
+      <button data-p="europe">Europe<small>20</small></button>
+      <button data-p="asia">Asia<small>16</small></button>
+      <button data-p="africa">Africa<small>20</small></button>
+      <button data-p="oceania">Oceania<small>4</small></button>
+      <button data-p="waters">Bodies of water<small>15</small></button>
+      <button data-p="weak">My weak spots<small>least mastered first</small></button>
+    </div>
+    <div class="row-btns">
+      <button id="btn-practice-go" class="primary">Begin</button>
+      <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Atlas -->
+<section id="scr-atlas" class="screen" hidden>
+  <div class="atlas">
+    <div class="atlas-head">
+      <h2>Atlas</h2>
+      <div class="legend"><span class="lv lv0"></span>Not yet <span class="lv lv1"></span>Bronze <span class="lv lv2"></span>Silver <span class="lv lv3"></span>Gold</div>
+      <button class="ghost" data-back>Close</button>
+    </div>
+    <p class="lede small" id="atlas-sum"></p>
+    <div class="atlas-body">
+      <svg id="atlas-map" aria-label="Mastery map. Hover a place for its name."></svg>
+      <div id="atlas-list"></div>
+    </div>
+  </div>
+</section>
+
+<!-- End of campaign / practice -->
+<section id="scr-end" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2 id="end-title"></h2>
+    <div id="end-body"></div>
+    <div class="row-btns" id="end-btns"></div>
+  </div>
+</section>
+
+<script src="../vendor/d3-array.min.js"></script>
+<script src="../vendor/d3-geo.min.js"></script>
+<script src="../vendor/topojson-client.min.js"></script>
+<script src="../vendor/world-data.js"></script>
+<script src="data/places.js"></script>
+<script src="data/links.js"></script>
+<script src="answer.js"></script>
+<script src="map.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
