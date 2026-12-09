@@ -12,8 +12,8 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
   };
   const FAC = {
-    market: ["MARKET", "+1.2 gold/s"], barracks: ["BARRACKS", "+0.9 troops/s"], port: ["PORT", "chart the water here"],
-    fort: ["FORT", "+15 to attack it"], office: ["MAP OFFICE", "makes hint tokens"],
+    market: ["Market", "+1.2 gold a second"], barracks: ["Barracks", "+0.9 troops a second"], port: ["Port", "Lets you chart the water here"],
+    fort: ["Fort", "Makes it cost 15 more to attack"], office: ["Map Office", "Makes hint tokens"],
   };
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
@@ -82,7 +82,7 @@
     active = true;
     document.body.classList.add("world");
     show(null);
-    ui.go.textContent = "TAKE";
+    ui.go.textContent = "Take";
     ui.skip.hidden = true;
     ui.hint.hidden = false;
     $("#players").hidden = false;
@@ -119,7 +119,7 @@
     $("#players").hidden = true;
     $("#alert").hidden = true;
     ui.panel.hidden = true;
-    ui.go.textContent = "CLAIM";
+    ui.go.textContent = "Claim";
     sel = null;
     for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", style: null, "data-sel": false, "data-siege": false, "data-flash": false, "data-fort": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
@@ -202,7 +202,7 @@
 
     // players
     const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
-    $("#players").innerHTML = `<div class="pl-h">PLAYERS ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
+    $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
       `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}</span><span class="pc">${r.lands}</span></div>`).join("");
 
     // log
@@ -230,13 +230,13 @@
       }
       A.hidden = false;
       A.dataset.kind = "siege";
-      $("#alert-kind").textContent = `UNDER SIEGE: ${player(def.attacker)?.name || "someone"}`;
+      $("#alert-kind").textContent = `Under siege: ${player(def.attacker)?.name || "someone"}`;
       $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : "Type the name of the flashing country to break the siege.";
       $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / pub.rules.siegeMs) + "%";
     } else if (att) {
       A.hidden = false;
       A.dataset.kind = "attacking";
-      $("#alert-kind").textContent = `SIEGE: ${player(att.defender)?.name || "defender"} has ${Math.max(0, Math.ceil((att.ends - now()) / 1000))}s`;
+      $("#alert-kind").textContent = `Siege: ${player(att.defender)?.name || "defender"} has ${Math.max(0, Math.ceil((att.ends - now()) / 1000))}s`;
       $("#alert-text").textContent = player(att.defender)?.online ? "They're online. If they name it in time, the siege breaks." : "They're offline. Hold on.";
       $("#alert-bar").style.width = Math.max(0, (100 * (att.ends - now())) / pub.rules.siegeMs) + "%";
     } else {
@@ -288,21 +288,21 @@
     const k = sel.key;
     if (sel.type === "water") {
       if (charted().includes(k)) return `<h3>${WATERS[k].name}</h3><p class="sub">Charted. Ships reach every country on its shores.</p>`;
-      return `<h3>UNCHARTED WATER</h3><p class="sub">${canChart(k) ? `Name it to chart it. ${me.chartCost} gold.` : "Needs a Port on one of its shores."}</p>`;
+      return `<h3>Uncharted water</h3><p class="sub">${canChart(k) ? `Name it to chart it. ${me.chartCost} gold.` : "Needs a Port on one of its shores."}</p>`;
     }
     const o = pub.owner[k], g = pub.garrison[k] || 0, s = siegeOn(k);
     if (o === myId) {
       const d = defending();
       const hide = d && d.country === k;
       const p = myPlayer();
-      let h = `<h3>${hide ? "YOUR LAND" : COUNTRIES[k].name.toUpperCase()}${p && p.home === k ? ' <span class="tag">CAPITAL</span>' : ""}</h3>`;
-      h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " UNDER SIEGE." : ""}</p>`;
-      h += `<div class="reinf"><span>MOVE TROOPS IN</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
+      let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
+      h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
         if (t === "port" && !COAST[k].length) continue;
-        if (fac(k)[t]) { h += `<div class="fac built"><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>BUILT</span></div>`; continue; }
+        if (fac(k)[t]) { h += `<div class="fac built"><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>Built</span></div>`; continue; }
         const c = me ? me.facCost[t] : 0;
-        h += `<button class="fac" data-build="${t}" ${p && p.gold >= c ? "" : "disabled"}><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>${c}G</span></button>`;
+        h += `<button class="fac" data-build="${t}" ${p && p.gold >= c ? "" : "disabled"}><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>${c} gold</span></button>`;
       }
       return h + "</div>";
     }
@@ -315,8 +315,8 @@
       else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }
       return h;
     }
-    if (!myLands().length) return `<h3>UNCLAIMED</h3><p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
-    return `<h3>UNCLAIMED</h3><p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
+    if (!myLands().length) return `<h3>Unclaimed land</h3><p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
+    return `<h3>Unclaimed land</h3><p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
   }
 
   ui.panel.addEventListener("click", async (e) => {

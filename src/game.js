@@ -912,15 +912,15 @@
     const s = (mode === "campaign" && S && !S.over) ? S : load();
     const cont = $("#btn-continue");
     cont.hidden = !s;
-    if (s) $("#continue-info").textContent = `${CAMPAIGNS[s.campaign].name.toLowerCase()}, ${DIFF[s.diff].name.toLowerCase()}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}`;
+    if (s) $("#continue-info").textContent = `${CAMPAIGNS[s.campaign].name}, ${DIFF[s.diff].name}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}`;
     mode = mode === "campaign" ? "campaign" : "title";
     atlasReturn = "scr-title";
     show("scr-title");
     if (WM()) WM().probe();
     setTimeout(() => { const f = $$("#main-menu button").find((b) => !b.hidden); if (f && !coarse) f.focus(); }, 0);
   }
-  $("#btn-solo-open").addEventListener("click", () => show("scr-solo"));
-  $("#btn-help-open").addEventListener("click", () => show("scr-help"));
+  $("#btn-solo-open")?.addEventListener("click", () => show("scr-solo"));
+  $("#btn-help-open")?.addEventListener("click", () => show("scr-help"));
   $("#btn-join-open").addEventListener("click", () => {
     if (mode === "campaign") { save(); setPaused(true); }
     WM().openJoin();

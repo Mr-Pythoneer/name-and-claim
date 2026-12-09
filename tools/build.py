@@ -33,8 +33,8 @@ def inline_style(match):
 
 html = re.sub(r'<script src="([^"]+)"></script>', inline_script, html)
 html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', inline_style, html)
-icon = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#000"/>'
-        '<rect x="10" y="10" width="12" height="12" rx="0" fill="#2fbf5b"/></svg>')
+icon = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#112a3c"/>'
+        '<rect x="10" y="10" width="12" height="12" rx="2" fill="#e4572e" transform="rotate(45 16 16)"/></svg>')
 html = html.replace("<!--FAVICON-->", '<link rel="icon" href="data:image/svg+xml,' + icon.replace("#", "%23").replace('"', "'") + '">')
 
 assert not re.search(r'(src|href)="(https?:)?//', html), "external reference in page"
