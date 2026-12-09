@@ -49,8 +49,9 @@ const R = {
   offlineDefence: 1.5,         // and are harder to attack (cost x1.5), so nobody gets wiped overnight
   troopCap: 600, goldCap: 3000,
   hintMax: 4, officeEverySec: 110,
-  palette: ["#ffb000", "#00e5ff", "#ff4fd8", "#ff5555", "#f4f450", "#6f9bff", "#e6e6e6", "#ff8a3d",
-    "#b6ff3a", "#ff9ec7", "#3dd6b0", "#b18cff", "#c8a06a", "#7fffd4", "#ff7a7a", "#9ad1ff"],
+  // no cyans or teals: the map's own land colour is cyan, so players need to stand out from it
+  palette: ["#ffb000", "#ff4fd8", "#ff5555", "#f4f450", "#b6ff3a", "#e6e6e6", "#ff8a3d", "#b18cff",
+    "#ff9ec7", "#5bff8f", "#6f7dff", "#c8a06a", "#d94cff", "#ff7a7a", "#fff3a0", "#ffd1a1"],
 };
 if (process.argv.includes("--fast")) { R.shieldMs = 4e3; R.recaptureMs = 6e3; console.log("--fast: short shields for testing"); }
 const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60 };

@@ -243,6 +243,13 @@
     return {
       W, H,
       countryKeys: Object.keys(G.countries),
+      // [lon, lat] under a screen point, or null off the globe
+      lonLat(clientX, clientY) {
+        const [x, y] = toLocal(clientX, clientY);
+        const ll = G.proj.invert([(x - tx) / k, (y - ty) / k]);
+        return ll && isFinite(ll[0]) && isFinite(ll[1]) && d3.geoContains({ type: "Sphere" }, ll) ? ll : null;
+      },
+      get zoom() { return k; },
       setCountry(key, attrs) {
         const nodes = [cPaths[key], rings[key]].filter(Boolean);
         for (const n of nodes) for (const a in attrs) {

@@ -7,6 +7,7 @@
 <meta name="description" content="A world conquest game where you take each country by typing its name, solo or with friends on one shared map. Built from a 76-country, 15-water map test list.">
 <!--FAVICON-->
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme-sim.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -19,7 +20,7 @@
 
 <div id="app">
   <header id="hud">
-    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim</div>
+    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim<span class="sim-tag">SIM</span></div>
     <div class="stats" id="stats">
       <div class="stat" title="Gold: pays for facilities and charting seas"><svg><use href="#i-gold"/></svg><b id="s-gold">0</b><small id="s-gold-r"></small></div>
       <div class="stat" title="Troops: spent to claim countries"><svg><use href="#i-troops"/></svg><b id="s-troops">0</b><small id="s-troops-r"></small></div>
@@ -52,7 +53,12 @@
       <div id="players" hidden></div>
       <div id="log" aria-live="polite"></div>
     </div>
-    <div id="paused-veil" hidden><div>Paused</div><button id="btn-resume">Resume</button></div>
+    <div id="sim-fx" aria-hidden="true">
+      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+      <div id="sim-read"><span id="sim-mode">SIM 01</span><span id="sim-coord">--.-&deg; --.-&deg;</span><span id="sim-zoom">x1.0</span></div>
+      <div id="sim-enter">LOADING WORLD STATE</div>
+    </div>
+    <div id="paused-veil" hidden><div>Simulation paused</div><button id="btn-resume">Resume</button></div>
   </main>
 
   <footer id="command">
@@ -66,6 +72,16 @@
     <div id="feedback"></div>
   </footer>
 </div>
+
+<!-- Power-on screen -->
+<section id="scr-boot" class="screen" hidden>
+  <div class="boot">
+    <pre id="boot-text"></pre>
+    <p class="boot-skip">Press any key</p>
+  </div>
+</section>
+
+<div id="fx-off" hidden></div>
 
 <!-- Title screen -->
 <section id="scr-title" class="screen">
@@ -197,6 +213,7 @@ node server/server.js</pre>
 <script src="data/links.js"></script>
 <script src="answer.js"></script>
 <script src="map.js"></script>
+<script src="sim.js"></script>
 <script src="game.js"></script>
 <script src="world.js"></script>
 </body>

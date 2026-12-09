@@ -107,8 +107,10 @@
     setTimeout(() => d.remove(), 7600);
   }
   function show(id) {
+    const was = $$(".screen").find((s) => !s.hidden)?.id || null;
     $$(".screen").forEach((s) => (s.hidden = s.id !== id));
     document.body.classList.toggle("screen-open", !!id);
+    if (window.SimFX && was !== id) window.SimFX.screenChange(was, id);
   }
   function focusInput() { if (!coarse) ui.input.focus(); }
   const fmt = (n) => Math.floor(n).toLocaleString("en-US");
@@ -977,7 +979,10 @@
   buildJump();
   for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain" });
   for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain" });
-  toTitle();
+  if (window.SimFX) {
+    const lands = Object.keys(PLACES).filter((k) => Mastery.level(k) >= 1).length;
+    window.SimFX.boot(show, { known: lands, total: Object.keys(PLACES).length }).then(toTitle);
+  } else toTitle();
 
   // test hook for automated checks (no effect on play)
   window.__nc = { get S() { return S; }, get event() { return event; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
