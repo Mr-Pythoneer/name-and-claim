@@ -4,303 +4,397 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Name &amp; Claim</title>
-<meta name="description" content="A world conquest game where you take each country by typing its name. Built from a 76-country, 15-water map test list.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23112a3c'/><rect x='10' y='10' width='12' height='12' rx='2' fill='%23e4572e' transform='rotate(45 16 16)'/></svg>">
+<meta name="description" content="Take the world one country at a time by typing its name. 76 countries, 15 bodies of water, solo or with friends on one shared map.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23000'/><rect x='10' y='10' width='12' height='12' rx='0' fill='%232fbf5b'/></svg>">
 <style>
+/* NAME&CLAIM: green phosphor terminal.
+   One ink colour (green) for everything that is "the machine". Amber means attention, red means loss.
+   Player colours are the only other hues on screen, and they only ever appear as map fills and swatches. */
 :root {
-  --bg: #0b1823;
-  --sea: #112a3c;
-  --sea-edge: #1b3d55;
-  --ink: #e9eef2;
-  --ink-2: #a7b6c2;
-  --ink-3: #6f8291;
-  --line: #24475f;
-  --panel: #0f2231;
-  --panel-2: #163045;
-  --land: #b8b09c;
-  --land-reach: #efe6cd;
-  --wild: #33414c;
-  --me: #e4572e;
-  --me-soft: #f08a69;
-  --r0: #2a9d8f;
-  --r1: #d9a22b;
-  --r2: #7b93b8;
-  --good: #6fbf73;
-  --bad: #ef6f53;
-  --focus: #ffd166;
-  --bronze: #b07a45;
-  --silver: #c9d1d9;
-  --gold: #e6b422;
-  --display: "Avenir Next Condensed", "Avenir Next", "Futura", "Helvetica Neue", Arial, sans-serif;
-  --body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #000;
+  --bg-2: #020a04;
+  --ink: #7dff9b;        /* bright phosphor: text, active lines */
+  --ink-2: #2fbf5b;      /* normal green: map lines, secondary text */
+  --ink-3: #1a6b33;      /* dim: rules, unlisted land */
+  --ink-4: #0d3519;      /* very dim: grid, fills */
+  --land: #06210f;       /* listed neutral country */
+  --land-reach: #17632f; /* in reach */
+  --amber: #ffb000;
+  --bad: #ff5555;
+  --me: #7dff9b;
+  --r0: #00e5ff;
+  --r1: #ffb000;
+  --r2: #ff4fd8;
+  --bronze: #c8803a;
+  --silver: #b9c9bd;
+  --gold: #ffd84a;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.4 var(--body); }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink-2); font: 14px/1.45 var(--mono); }
 body { overflow: hidden; -webkit-font-smoothing: antialiased; }
-button { font: inherit; color: inherit; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--ink-3); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--me); border-color: var(--me); color: #fff; font-weight: 600; }
-button.primary:hover { background: #ef6740; }
-button.ghost { background: transparent; }
-button small { display: block; font-size: 12px; color: var(--ink-2); font-weight: 400; }
-button.primary small { color: #ffe3d8; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+::selection { background: var(--ink); color: #000; }
+
+/* Buttons are text in brackets. Hover and selection invert, the way a menu cursor did. */
+button {
+  font: inherit; color: var(--ink-2); background: none; border: 0; border-radius: 0;
+  padding: 2px 4px; cursor: pointer; text-transform: uppercase; letter-spacing: .02em;
+}
+button::before { content: "["; color: var(--ink-3); margin-right: 1px; }
+button::after { content: "]"; color: var(--ink-3); margin-left: 1px; }
+button:hover:not(:disabled), button:focus-visible { background: var(--ink-2); color: #000; outline: none; }
+button:hover:not(:disabled)::before, button:hover:not(:disabled)::after,
+button:focus-visible::before, button:focus-visible::after { color: #000; }
+button:disabled { color: var(--ink-4); cursor: default; }
+button:disabled::before, button:disabled::after { color: var(--ink-4); }
+button.go { color: var(--ink); font-weight: 700; }
+button em, button small { font-style: normal; text-transform: none; }
 
 #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; height: 100dvh; }
 
 /* ---------- HUD ---------- */
-#hud { display: flex; align-items: center; gap: 18px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
-.brand { font: 700 20px/1 var(--display); letter-spacing: .2px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.brand-mark { width: 12px; height: 12px; background: var(--me); transform: rotate(45deg); border-radius: 2px; }
-.stats { display: flex; gap: 16px; flex: 1; flex-wrap: wrap; }
-.stat { display: flex; align-items: baseline; gap: 5px; font-variant-numeric: tabular-nums; }
-.stat svg { width: 15px; height: 15px; align-self: center; color: var(--ink-2); }
-.stat b { font-size: 16px; }
-.stat small { color: var(--ink-3); font-size: 12px; }
-.hud-btns { display: flex; gap: 6px; }
-.hud-btns button { padding: 5px 10px; font-size: 13px; }
+#hud {
+  display: flex; align-items: center; gap: 4px 22px; padding: 6px 12px;
+  border-bottom: 1px solid var(--ink-3); background: var(--bg); flex-wrap: wrap;
+}
+.brand { color: var(--ink); font-weight: 700; letter-spacing: .12em; white-space: nowrap; }
+.stats { display: flex; gap: 4px 18px; flex: 1; flex-wrap: wrap; }
+.stat { color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stat b { color: var(--ink); font-weight: 400; margin-left: 2px; }
+.stat small { color: var(--ink-3); font-size: 12px; margin-left: 2px; }
+.hud-btns { display: flex; gap: 2px; margin-left: auto; }
 body.practicing .stats, body.practicing #btn-pause { display: none; }
+body.world #btn-pause { display: none; }
 
 /* ---------- map ---------- */
-#stage { position: relative; overflow: hidden; min-height: 0; }
-#map, #atlas-map { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
-#map:active { cursor: grabbing; }
-.sea { fill: var(--sea); stroke: var(--sea-edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.grat { fill: none; stroke: rgba(255, 255, 255, .045); stroke-width: .6; vector-effect: non-scaling-stroke; }
-.wild { fill: var(--wild); stroke: var(--sea); stroke-width: .5; vector-effect: non-scaling-stroke; }
-.land { fill: var(--land); stroke: var(--sea); stroke-width: .6; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill .25s; }
-.land:hover { filter: brightness(1.08); }
-.ring { fill: rgba(0, 0, 0, .001); stroke: var(--land); stroke-width: 1.6; vector-effect: non-scaling-stroke; cursor: pointer; }
+#stage { position: relative; overflow: hidden; min-height: 0; background: var(--bg); }
+#map, #atlas-map { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+.sea { fill: #000; stroke: var(--ink-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.grat { fill: none; stroke: var(--ink-4); stroke-width: .6; stroke-dasharray: 1 3; vector-effect: non-scaling-stroke; }
+.wild { fill: #010602; stroke: var(--ink-3); stroke-width: .5; vector-effect: non-scaling-stroke; }
+.land { fill: var(--land); stroke: var(--ink-2); stroke-width: .7; vector-effect: non-scaling-stroke; cursor: pointer; }
+.land:hover { fill: var(--land-reach); }
+.ring { fill: rgba(0, 0, 0, .001); stroke: var(--ink-2); stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
 
-[data-state="out"].land { fill: var(--wild); cursor: default; }
-[data-state="out"].land:hover { filter: none; }
+/* solo */
+[data-state="out"].land { fill: #010602; stroke: var(--ink-3); stroke-width: .5; cursor: default; }
+[data-state="out"].land:hover { fill: #010602; }
 [data-state="out"].ring { display: none; }
-[data-state="neutral"].land { fill: #8f897a; }
-[data-state="neutral"].ring { stroke: #8f897a; }
+[data-state="neutral"].land { fill: var(--land); stroke: var(--ink-3); }
+[data-state="neutral"].ring { stroke: var(--ink-3); }
+[data-state~="reach"].land, [data-state~="reach"].ring { stroke: var(--ink); stroke-width: 1.1; }
 [data-state~="reach"].land { fill: var(--land-reach); }
-[data-state~="reach"].ring { stroke: var(--land-reach); stroke-width: 2.2; }
-[data-state="mine"].land { fill: var(--me); }
-[data-state="mine"].ring { stroke: var(--me); stroke-width: 2.4; }
-[data-state~="r0"].land { fill: var(--r0); }
-[data-state~="r1"].land { fill: var(--r1); }
-[data-state~="r2"].land { fill: var(--r2); }
+[data-state="mine"].land { fill: var(--me); stroke: #000; stroke-width: .7; }
+[data-state="mine"].ring { stroke: var(--me); stroke-width: 2.2; }
+[data-state~="r0"].land { fill: var(--r0); stroke: #000; }
+[data-state~="r1"].land { fill: var(--r1); stroke: #000; }
+[data-state~="r2"].land { fill: var(--r2); stroke: #000; }
 [data-state~="r0"].ring { stroke: var(--r0); }
 [data-state~="r1"].ring { stroke: var(--r1); }
 [data-state~="r2"].ring { stroke: var(--r2); }
-[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land { stroke: var(--land-reach); stroke-width: 1.4; stroke-dasharray: 3 2; }
-[data-fort].land { stroke: #ffe1d6; stroke-width: 1.2; }
-[data-sel].land, [data-sel].ring { stroke: #fff; stroke-width: 2.4; filter: brightness(1.1); }
-[data-flash].land, [data-flash].ring { animation: flash .9s steps(2, jump-none) infinite; stroke: #fff; stroke-width: 2; }
-[data-flash="invasion"].land { animation-name: flash-inv; }
-@keyframes flash { 0% { fill: var(--focus); stroke: var(--focus); } 100% { fill: #fff; } }
-@keyframes flash-inv { 0% { fill: var(--focus); } 100% { fill: var(--bad); } }
+[data-state~="reach"][data-state~="r0"].land,
+[data-state~="reach"][data-state~="r1"].land,
+[data-state~="reach"][data-state~="r2"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 3 2; }
+
+/* shared world */
+[data-state~="free"].land { fill: var(--land); stroke: var(--ink-3); }
+[data-state~="free"].ring { stroke: var(--ink-3); }
+[data-state~="free"][data-state~="reach"].land { fill: var(--land-reach); stroke: var(--ink); stroke-width: 1.1; }
+[data-state~="free"][data-state~="reach"].ring { stroke: var(--ink); }
+[data-state~="owned"].land { fill: var(--pc, var(--ink-2)); stroke: #000; stroke-width: .7; }
+[data-state~="owned"].ring { stroke: var(--pc, var(--ink-2)); stroke-width: 2.2; }
+[data-state~="owned"][data-state~="reach"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 3 2; }
+[data-state~="owned"][data-state~="me"].land { stroke: #fff; stroke-width: 1.3; stroke-dasharray: none; }
+[data-state~="owned"][data-state~="me"].ring { stroke: #fff; }
+[data-siege].land, [data-siege].ring { stroke: #fff; stroke-width: 2; stroke-dasharray: 4 3; animation: march 1s linear infinite; }
+@keyframes march { to { stroke-dashoffset: -14; } }
+
+[data-fort].land { stroke-width: 1.8; }
+[data-sel].land, [data-sel].ring { stroke: #fff; stroke-width: 2.4; animation: blink-stroke 1s steps(1) infinite; }
+@keyframes blink-stroke { 50% { stroke: var(--ink-3); } }
+[data-flash].land, [data-flash].ring { animation: flash .8s steps(1) infinite; stroke: #fff; stroke-width: 2; }
+[data-flash="invasion"].land, [data-flash="siege"].land { animation-name: flash-red; }
+@keyframes flash { 50% { fill: var(--amber); stroke: var(--amber); } }
+@keyframes flash-red { 0% { fill: #fff; stroke: #fff; } 50% { fill: var(--bad); stroke: var(--bad); } }
 
 /* practice */
-[data-state="plain"].land { fill: var(--land); }
-[data-state="target"].land { fill: var(--focus); stroke: #fff; stroke-width: 2; animation: pulse 1.4s ease-in-out infinite; }
-[data-state="target"].ring { stroke: var(--focus); stroke-width: 3; }
-[data-state="done-ok"].land { fill: var(--good); }
-[data-state="done-miss"].land { fill: var(--bad); }
-[data-state="done-ok"].ring { stroke: var(--good); }
+[data-state="plain"].land { fill: var(--land); stroke: var(--ink-2); }
+[data-state="target"].land { fill: var(--amber); stroke: #fff; stroke-width: 1.6; animation: flash-target 1s steps(1) infinite; }
+[data-state="target"].ring { stroke: var(--amber); stroke-width: 3; }
+@keyframes flash-target { 50% { fill: #a06e00; } }
+[data-state="done-ok"].land { fill: var(--ink-2); stroke: #000; }
+[data-state="done-miss"].land { fill: var(--bad); stroke: #000; }
+[data-state="done-ok"].ring { stroke: var(--ink-2); }
 [data-state="done-miss"].ring { stroke: var(--bad); }
-@keyframes pulse { 50% { filter: brightness(1.25); } }
 
 /* water markers */
 .water { cursor: pointer; }
 .water .hit { fill: transparent; }
-.water .disc { fill: #0a1a26; stroke: #7fb3d5; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
-.water .wave { fill: none; stroke: #7fb3d5; stroke-width: 1.1; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.water .disc { fill: #000; stroke: var(--ink-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.water .wave { fill: none; stroke: var(--ink-2); stroke-width: 1; stroke-linecap: square; vector-effect: non-scaling-stroke; }
 .water[data-state="out"] { display: none; }
-.water[data-state="unknown"] { opacity: .55; }
-.water[data-state="chartable"] .disc { stroke: var(--focus); stroke-width: 2; }
-.water[data-state="chartable"] .wave { stroke: var(--focus); }
-.water[data-state="charted"] .disc { fill: var(--me); stroke: #ffd9cc; }
-.water[data-state="charted"] .wave { stroke: #fff; }
-.water[data-sel] .disc { stroke: #fff; stroke-width: 3; }
-.water[data-flash] .disc { animation: flash .9s steps(2, jump-none) infinite; }
-.water[data-state="target"] .disc { fill: var(--focus); stroke: #fff; stroke-width: 2.5; }
-.water[data-state="target"] .wave { stroke: #0a1a26; }
-.water[data-state="target"] .wm { animation: bob 1.2s ease-in-out infinite; }
-.water[data-state="done-ok"] .disc { fill: var(--good); }
+.water[data-state="unknown"] .disc, .water[data-state="unknown"] .wave { stroke: var(--ink-3); }
+.water[data-state="chartable"] .disc { stroke: var(--amber); stroke-width: 1.6; }
+.water[data-state="chartable"] .wave { stroke: var(--amber); }
+.water[data-state="charted"] .disc { fill: var(--ink); stroke: var(--ink); }
+.water[data-state="charted"] .wave { stroke: #000; }
+.water[data-sel] .disc { stroke: #fff; stroke-width: 2.4; }
+.water[data-flash] .disc { animation: flash .8s steps(1) infinite; }
+.water[data-state="target"] .disc { fill: var(--amber); stroke: #fff; stroke-width: 2; }
+.water[data-state="target"] .wave { stroke: #000; }
+.water[data-state="target"] .wm { animation: blink 1s steps(1) infinite; }
+.water[data-state="done-ok"] .disc { fill: var(--ink-2); }
 .water[data-state="done-miss"] .disc { fill: var(--bad); }
-@keyframes bob { 50% { opacity: .7; } }
+.water[data-state="done-ok"] .wave, .water[data-state="done-miss"] .wave { stroke: #000; }
+@keyframes blink { 50% { opacity: .35; } }
 
 /* atlas mastery colouring */
-#atlas-map [data-lv="0"].land { fill: #7d8a94; }
-#atlas-map [data-lv="1"].land { fill: var(--bronze); }
-#atlas-map [data-lv="2"].land { fill: var(--silver); }
-#atlas-map [data-lv="3"].land { fill: var(--gold); }
+#atlas-map [data-lv="0"].land { fill: var(--land); stroke: var(--ink-3); }
+#atlas-map [data-lv="1"].land { fill: var(--bronze); stroke: #000; }
+#atlas-map [data-lv="2"].land { fill: var(--silver); stroke: #000; }
+#atlas-map [data-lv="3"].land { fill: var(--gold); stroke: #000; }
+#atlas-map [data-lv="0"].ring { stroke: var(--ink-2); }
 #atlas-map [data-lv="1"].ring { stroke: var(--bronze); }
 #atlas-map [data-lv="2"].ring { stroke: var(--silver); }
 #atlas-map [data-lv="3"].ring { stroke: var(--gold); }
-#atlas-map [data-lv="0"].ring { stroke: #8a98a3; }
-#atlas-map .water[data-lv="1"] .disc { fill: var(--bronze); }
-#atlas-map .water[data-lv="2"] .disc { fill: var(--silver); }
-#atlas-map .water[data-lv="3"] .disc { fill: var(--gold); }
-#atlas-map .water[data-lv="2"] .wave, #atlas-map .water[data-lv="3"] .wave { stroke: #0a1a26; }
+#atlas-map .water[data-lv="1"] .disc { fill: var(--bronze); stroke: var(--bronze); }
+#atlas-map .water[data-lv="2"] .disc { fill: var(--silver); stroke: var(--silver); }
+#atlas-map .water[data-lv="3"] .disc { fill: var(--gold); stroke: var(--gold); }
+#atlas-map .water[data-lv="1"] .wave, #atlas-map .water[data-lv="2"] .wave, #atlas-map .water[data-lv="3"] .wave { stroke: #000; }
 
-/* pings & tooltip */
+/* pings & tooltip: black text on a solid block, like a highlighted label */
 .ping { pointer-events: none; }
-.ping .dot { fill: #fff; stroke: #0a1a26; stroke-width: 1.5; vector-effect: non-scaling-stroke; animation: ping 1s ease-out; }
-.ping text, .tip text { font: 600 11px var(--body); fill: #0a1a26; }
-.ping rect { fill: #fff; }
-.ping.reveal rect, .ping.reveal .dot { fill: var(--focus); }
-.ping.other rect { fill: #cfe3f1; }
-.ping.claim rect { fill: #ffd9cc; }
+.ping .dot { fill: var(--ink); stroke: #000; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.ping text, .tip text { font: 700 11px var(--mono); fill: #000; text-transform: uppercase; }
+.ping rect, .tip rect { fill: var(--ink); rx: 0; }
+.ping.reveal rect, .ping.reveal .dot { fill: var(--amber); }
+.ping.other rect { fill: #9ad1ff; }
+.ping.other .dot { fill: #9ad1ff; }
+.ping.claim rect { fill: #fff; }
 .ping.rival-r0 .dot { fill: var(--r0); } .ping.rival-r1 .dot { fill: var(--r1); } .ping.rival-r2 .dot { fill: var(--r2); }
-@keyframes ping { from { r: 14; opacity: .2; } }
+.ping .dot { animation: ping-blink .5s steps(1) 3; }
+@keyframes ping-blink { 50% { opacity: 0; } }
 .tip { pointer-events: none; }
-.tip rect { fill: #fff; }
 
 /* ---------- overlays on the map ---------- */
-#zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
-#zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; background: rgba(15, 34, 49, .92); }
-#jump { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 4px; flex-wrap: wrap; max-width: calc(100% - 70px); }
-#jump button { padding: 4px 9px; font-size: 12px; background: rgba(15, 34, 49, .88); }
+#zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 2px; background: #000; border: 1px solid var(--ink-3); padding: 2px; }
+#zoom button { width: 32px; height: 28px; padding: 0; color: var(--ink); }
+#zoom button::before, #zoom button::after { content: none; }
+#jump { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; max-width: calc(100% - 70px); background: #000; border: 1px solid var(--ink-3); padding: 2px 4px; }
+#jump:empty { display: none; }
+#jump button { font-size: 12px; }
 
-#alert { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); background: #2a1a12; border: 1px solid var(--me); border-radius: 8px; padding: 10px 14px 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
-#alert[data-kind="storm"] { background: #11263a; border-color: #7fb3d5; }
-.alert-kind { font: 700 17px var(--display); color: var(--me-soft); }
-#alert[data-kind="storm"] .alert-kind { color: #a9d2ef; }
-.alert-text { color: var(--ink-2); font-size: 14px; margin-top: 2px; }
-.alert-bar { height: 4px; background: rgba(255, 255, 255, .1); border-radius: 2px; margin-top: 9px; overflow: hidden; }
-.alert-bar i { display: block; height: 100%; background: var(--focus); width: 100%; transition: width .2s linear; }
-
-#panel { position: absolute; top: 12px; right: 12px; width: 300px; max-height: calc(100% - 70px); overflow: auto; background: rgba(15, 34, 49, .96); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-#panel h3 { margin: 0 0 2px; font: 700 19px var(--display); }
-#panel .sub { margin: 4px 0; color: var(--ink-2); font-size: 13.5px; }
-.tag { font: 600 11px var(--body); background: var(--me); color: #fff; padding: 2px 6px; border-radius: 3px; vertical-align: middle; }
-.facs { display: grid; gap: 6px; margin-top: 10px; }
-.fac { display: grid; grid-template-columns: 1fr auto; text-align: left; padding: 7px 10px; gap: 0 8px; }
-.fac b { font-size: 14px; }
-.fac small { grid-column: 1; color: var(--ink-2); font-size: 12px; }
-.fac span { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--focus); }
-.fac.built { border: 1px dashed var(--line); border-radius: 6px; opacity: .8; }
-.fac.built span { color: var(--good); }
-button.wide { width: 100%; text-align: left; margin-top: 8px; }
-
-#log { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 4px; max-width: 320px; pointer-events: none; }
-#log .entry { background: rgba(10, 24, 35, .88); border-left: 3px solid var(--ink-3); padding: 5px 9px; font-size: 13px; border-radius: 0 4px 4px 0; transition: opacity 1s; }
-#log .entry.ok { border-left-color: var(--good); }
+#side { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 260px; pointer-events: none; }
+#players { pointer-events: auto; background: #000; border: 1px solid var(--ink-3); padding: 4px 8px 6px; min-width: 190px; max-height: 40vh; overflow: auto; font-size: 13px; }
+.pl-h { color: var(--ink-3); border-bottom: 1px solid var(--ink-4); margin-bottom: 3px; padding-bottom: 2px; letter-spacing: .1em; }
+.pl { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.pl i { width: 9px; height: 9px; flex: none; }
+.pl .pn { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.pl .pc { color: var(--ink); font-variant-numeric: tabular-nums; }
+.pl.me .pn { color: var(--ink); }
+.pl.me .pn::before { content: "> "; }
+.pl.off { opacity: .45; }
+#log { display: flex; flex-direction: column; gap: 2px; }
+#log .entry { background: #000; border-left: 2px solid var(--ink-3); padding: 2px 8px; font-size: 12.5px; color: var(--ink-2); transition: opacity 1s; }
+#log .entry.ok { border-left-color: var(--ink); color: var(--ink); }
 #log .entry.fade { opacity: 0; }
 
-#paused-veil { position: absolute; inset: 0; z-index: 2; background: rgba(6, 14, 20, .72); display: grid; place-content: center; gap: 12px; text-align: center; font: 700 30px var(--display); }
-#paused-veil button { font: 600 15px var(--body); padding: 9px 22px; }
+#alert {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3;
+  width: min(480px, calc(100% - 20px)); background: #000; border: 1px solid var(--amber);
+  outline: 1px solid var(--amber); outline-offset: 2px; padding: 8px 12px 10px; color: var(--amber);
+}
+#alert[data-kind="storm"] { border-color: #9ad1ff; outline-color: #9ad1ff; color: #9ad1ff; }
+#alert[data-kind="invasion"], #alert[data-kind="siege"] { border-color: var(--bad); outline-color: var(--bad); color: var(--bad); }
+.alert-kind { font-weight: 700; letter-spacing: .08em; text-transform: uppercase; animation: blink 1s steps(1) infinite; }
+.alert-text { color: inherit; opacity: .85; font-size: 13px; margin-top: 2px; }
+.alert-bar { height: 6px; border: 1px solid currentColor; margin-top: 8px; }
+.alert-bar i { display: block; height: 100%; background: currentColor; width: 100%; transition: width .2s linear; }
+
+#panel {
+  position: absolute; top: 10px; right: 10px; width: 300px; max-height: calc(100% - 64px); overflow: auto;
+  background: #000; border: 1px solid var(--ink-2); padding: 8px 12px 10px;
+}
+#panel h3 { margin: 0 0 4px; font-size: 15px; font-weight: 700; color: var(--ink); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--ink-3); padding-bottom: 4px; }
+#panel .sub { margin: 4px 0; color: var(--ink-2); font-size: 13px; }
+#panel .sub b { color: var(--ink); font-weight: 400; }
+.tag { font-size: 11px; background: var(--ink); color: #000; padding: 0 4px; vertical-align: 1px; font-weight: 700; }
+.facs { display: grid; margin-top: 6px; border-top: 1px solid var(--ink-4); }
+.fac { display: grid; grid-template-columns: 1fr auto; text-align: left; padding: 4px 2px; gap: 0 8px; border-bottom: 1px solid var(--ink-4); width: 100%; }
+button.fac::before, button.fac::after { content: none; }
+.fac b { font-size: 13px; font-weight: 400; color: var(--ink); }
+.fac small { grid-column: 1; color: var(--ink-3); font-size: 12px; text-transform: none; }
+.fac span { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--amber); }
+button.fac:hover:not(:disabled) b, button.fac:hover:not(:disabled) small, button.fac:hover:not(:disabled) span { color: #000; }
+button.fac:disabled b, button.fac:disabled span { color: var(--ink-3); }
+.fac.built b::before { content: "* "; }
+.fac.built span { color: var(--ink-3); }
+button.wide { display: block; width: 100%; text-align: left; margin-top: 6px; }
+button.wide small { display: block; color: var(--ink-3); font-size: 12px; }
+.reinf { display: flex; flex-wrap: wrap; gap: 2px 6px; margin-top: 4px; align-items: center; }
+.reinf button { font-size: 12px; }
+
+#paused-veil { position: absolute; inset: 0; z-index: 2; background: rgba(0, 0, 0, .82); display: grid; place-content: center; gap: 12px; text-align: center; color: var(--ink); font-size: 22px; letter-spacing: .3em; }
+#paused-veil > div { animation: blink 1.2s steps(1) infinite; }
+#paused-veil button { font-size: 14px; letter-spacing: normal; }
 
 /* ---------- command bar ---------- */
-#command { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 4px 16px; align-items: center; }
-#prompt { font-size: 14.5px; color: var(--ink); }
-#prompt b { color: var(--focus); font-weight: 600; }
-#answer-form { display: flex; gap: 6px; grid-row: span 2; }
-#answer { flex: 1; min-width: 0; font: 17px var(--body); color: var(--ink); background: #0a1a26; border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; }
-#answer:focus { outline: none; border-color: var(--focus); }
-#feedback { font-size: 13.5px; min-height: 19px; color: var(--ink-2); }
-#feedback.ok { color: var(--good); }
+#command {
+  border-top: 1px solid var(--ink-3); background: #000;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 2px 18px; align-items: center;
+}
+#prompt { font-size: 13.5px; color: var(--ink-2); }
+#prompt b { color: var(--amber); font-weight: 400; text-transform: uppercase; }
+#answer-form { display: flex; gap: 4px; align-items: center; grid-row: span 2; }
+.caret { color: var(--ink); font-weight: 700; }
+#answer, #join-name {
+  flex: 1; min-width: 0; font: 16px var(--mono); color: var(--ink); background: #000;
+  border: 0; border-bottom: 1px solid var(--ink-3); border-radius: 0; padding: 6px 4px; caret-color: var(--ink);
+}
+#answer:focus, #join-name:focus { outline: none; border-bottom-color: var(--ink); }
+#answer::placeholder, #join-name::placeholder { color: var(--ink-4); }
+#feedback { font-size: 13px; min-height: 19px; color: var(--ink-2); }
+#feedback.ok { color: var(--ink); }
+#feedback.ok::before { content: "OK  "; }
 #feedback.bad { color: var(--bad); }
-#feedback.pop { animation: pop .3s ease-out; }
-@keyframes pop { from { transform: translateY(3px); opacity: .3; } }
+#feedback.bad::before { content: "ERR "; }
+#feedback.pop { animation: type-in .25s steps(4); }
+@keyframes type-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 
 /* ---------- screens ---------- */
-.screen { position: fixed; inset: 0; z-index: 10; background: rgba(6, 14, 20, .86); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); overflow: auto; padding: 24px 16px; display: flex; align-items: flex-start; justify-content: center; }
+.screen { position: fixed; inset: 0; z-index: 10; background: #000; overflow: auto; padding: 24px 16px; display: flex; align-items: flex-start; justify-content: center; }
 .screen[hidden] { display: none; }
-.title-card { width: min(980px, 100%); margin-top: 4vh; }
-.title-card.narrow { width: min(560px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; }
-.title-top { max-width: 640px; margin-bottom: 26px; }
-h1 { font: 700 clamp(44px, 8vw, 84px)/.95 var(--display); margin: 0 0 14px; letter-spacing: -1px; }
-h1 em { font-style: normal; color: var(--me); }
-h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
-.title-card h2:first-child { margin-top: 0; }
-.lede { font-size: 17px; color: var(--ink-2); margin: 0; max-width: 58ch; }
-.lede.small { font-size: 14px; margin-bottom: 12px; }
-.title-cols { display: grid; grid-template-columns: 1.15fr 1fr; gap: 34px; align-items: start; }
-.title-main { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px 20px; }
-.title-main > .primary { width: 100%; padding: 12px; font-size: 16px; margin-top: 14px; }
-#btn-continue { margin: 0 0 6px; text-align: left; }
-.choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
-.choice button { text-align: left; padding: 9px 11px; }
-.choice button.on { border-color: var(--me); background: #2a1d18; box-shadow: inset 3px 0 0 var(--me); }
-.choice.slim { grid-template-columns: repeat(3, 1fr); margin-top: 10px; }
-.choice.slim button { text-align: center; }
-.title-side button.wide { margin-top: 0; margin-bottom: 6px; }
-.how { padding-left: 20px; margin: 0; color: var(--ink-2); font-size: 14px; }
-.how li { margin-bottom: 6px; }
-.how b { color: var(--ink); }
-.row-btns { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-.endstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0 0; }
-.endstats div { background: var(--panel-2); border-radius: 6px; padding: 8px 10px; }
-.endstats dt { font-size: 12px; color: var(--ink-2); }
-.endstats dd { margin: 0; font: 700 22px var(--display); }
+.term { width: min(620px, 100%); margin-top: 6vh; border: 1px solid var(--ink-3); padding: 18px 22px 20px; position: relative; }
+.term.wide { width: min(760px, 100%); }
+.term > p { margin: 6px 0; }
+.logo {
+  margin: 0 0 10px; color: var(--ink); font: 700 clamp(30px, 7vw, 54px)/1 var(--mono); letter-spacing: .06em;
+  white-space: pre-wrap; border-bottom: 1px solid var(--ink-3); padding-bottom: 12px;
+}
+h2 { margin: 0 0 12px; font-size: 16px; font-weight: 700; color: var(--ink); letter-spacing: .12em; text-transform: uppercase; border-bottom: 1px solid var(--ink-3); padding-bottom: 8px; }
+.label { margin: 16px 0 6px !important; color: var(--ink-3); font-size: 12px; letter-spacing: .14em; }
+.label::after { content: " ----------------------------------------"; color: var(--ink-4); }
+.dim { color: var(--ink-3); }
+.dim b { color: var(--ink-2); font-weight: 400; }
+.small { font-size: 12px; }
+
+.menu { display: flex; flex-direction: column; margin: 16px 0 12px; }
+.menu button { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; text-align: left; padding: 5px 8px 5px 22px; position: relative; }
+.menu button::before { content: ""; position: absolute; left: 6px; margin: 0; }
+.menu button::after { content: none; }
+.menu button:hover::before, .menu button:focus-visible::before { content: ">"; color: #000; }
+.menu button span { color: var(--ink); }
+.menu button em { color: var(--ink-3); font-size: 12px; text-align: right; }
+.menu button:hover span, .menu button:hover em, .menu button:focus-visible span, .menu button:focus-visible em { color: #000; }
+
+.opts { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.opts.col { flex-direction: column; align-items: stretch; gap: 0; }
+.opts button { color: var(--ink-2); }
+.opts button em { color: var(--ink-3); font-size: 12px; margin-left: 4px; }
+.opts.col button { display: flex; justify-content: space-between; text-align: left; padding: 3px 6px; }
+.opts.col button::before, .opts.col button::after { content: none; }
+.opts.col button::before { content: "( )"; color: var(--ink-3); margin-right: 8px; }
+.opts.col button { justify-content: flex-start; }
+.opts.col button em { margin-left: auto; }
+.opts button.on { background: var(--ink); color: #000; }
+.opts button.on::before, .opts button.on::after, .opts button.on em { color: #000; }
+.opts.col button.on::before { content: "(*)"; }
+.opts button:hover em { color: #000; }
+.row-btns { display: flex; gap: 6px 14px; margin-top: 18px; flex-wrap: wrap; }
+
+.code { background: var(--bg-2); border-left: 2px solid var(--ink-3); padding: 8px 12px; color: var(--ink); margin: 8px 0; white-space: pre-wrap; font: 13px/1.5 var(--mono); }
+.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
+.tbl td { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--ink-4); vertical-align: top; }
+.tbl td:first-child { color: var(--ink); white-space: nowrap; width: 1%; padding-right: 18px; }
+
+#join-form { display: flex; align-items: center; gap: 6px; }
+#join-msg { min-height: 20px; }
+
+.endstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 4px 0 0; border-top: 1px solid var(--ink-4); }
+.endstats div { padding: 6px 0; border-bottom: 1px solid var(--ink-4); }
+.endstats dt { font-size: 11px; color: var(--ink-3); letter-spacing: .08em; text-transform: uppercase; }
+.endstats dd { margin: 0; font-size: 22px; color: var(--ink); }
 .sub { color: var(--ink-2); }
-.missed { columns: 2; padding-left: 18px; margin: 4px 0 0; }
+.missed { columns: 2; padding-left: 0; list-style: none; margin: 4px 0 0; color: var(--bad); }
+.missed li::before { content: "x "; color: var(--ink-3); }
 
 /* atlas */
+#scr-atlas { align-items: flex-start; }
 .atlas { width: min(1200px, 100%); }
-.atlas-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.atlas-head h2 { margin: 0; font-size: 28px; }
+.atlas-head { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; border-bottom: 1px solid var(--ink-3); padding-bottom: 6px; }
+.atlas-head h2 { margin: 0; border: 0; padding: 0; }
 .atlas-head button { margin-left: auto; }
-.legend { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
-.legend .lv { margin-left: 8px; }
-.lv { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #7d8a94; flex: none; }
-.lv1 { background: var(--bronze); } .lv2 { background: var(--silver); } .lv3 { background: var(--gold); }
+.legend { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.legend .lv { margin-left: 10px; }
+.lv { display: inline-block; width: 9px; height: 9px; background: var(--land); border: 1px solid var(--ink-3); flex: none; }
+.lv1 { background: var(--bronze); border-color: var(--bronze); }
+.lv2 { background: var(--silver); border-color: var(--silver); }
+.lv3 { background: var(--gold); border-color: var(--gold); }
 .atlas-body { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; align-items: start; }
-#atlas-map { height: auto; aspect-ratio: 1000 / 520; border-radius: 8px; border: 1px solid var(--line); }
+#atlas-map { height: auto; aspect-ratio: 1000 / 520; border: 1px solid var(--ink-3); }
 #atlas-list { columns: 2; column-gap: 18px; max-height: 70vh; overflow: auto; }
 .agroup { break-inside: avoid; margin-bottom: 12px; }
-.agroup h4 { margin: 0 0 4px; font: 700 14px var(--display); color: var(--ink-2); }
-.arow { display: flex; align-items: center; gap: 7px; font-size: 13.5px; padding: 1px 0; }
-.arow .an { flex: 1; }
+.agroup h4 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--ink-3); letter-spacing: .1em; text-transform: uppercase; border-bottom: 1px solid var(--ink-4); }
+.arow { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 1px 0; }
+.arow .an { flex: 1; color: var(--ink-2); }
 .arow .aa { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+
+/* faint scanlines over the whole screen; pointer-events none so they never get in the way */
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 100;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, .12) 2px 3px);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; }
+}
 
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
-  #hud { gap: 6px 12px; padding: 6px 10px; }
-  .brand { font-size: 17px; }
-  .stats { order: 3; flex-basis: 100%; gap: 12px; }
+  html, body { font-size: 13px; }
+  #hud { gap: 2px 12px; padding: 5px 8px; }
+  .stats { order: 3; flex-basis: 100%; gap: 2px 12px; }
   .stat small { display: none; }
-  .hud-btns { margin-left: auto; }
-  #command { grid-template-columns: 1fr; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
-  #answer-form { grid-row: auto; }
+  .hud-btns button { padding: 2px 2px; }
+  #command { grid-template-columns: 1fr; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  #answer-form { grid-row: auto; flex-wrap: nowrap; }
+  #answer-form button { padding: 2px 1px; }
   #answer { font-size: 16px; }
-  #panel { top: auto; bottom: 8px; right: 8px; left: 8px; width: auto; max-height: 42%; padding: 10px 12px; }
-  .fac { padding: 6px 9px; }
-  #log { max-width: calc(100% - 24px); }
+  #panel { top: auto; bottom: 6px; right: 6px; left: 6px; width: auto; max-height: 42%; padding: 6px 10px 8px; }
+  #side { max-width: calc(100% - 64px); }
+  #players { min-width: 0; max-height: 26vh; font-size: 12px; }
   #jump { display: none; }
-  #zoom { bottom: auto; top: 12px; }
-  #alert { top: 8px; }
-  .title-cols, .atlas-body { grid-template-columns: 1fr; }
+  #zoom { bottom: auto; top: 10px; }
+  #alert { top: 6px; }
+  .term { padding: 14px 14px 16px; margin-top: 2vh; }
+  .menu button { flex-direction: column; gap: 0; }
+  .menu button em { text-align: left; }
+  .atlas-body { grid-template-columns: 1fr; }
   #atlas-list { columns: 1; max-height: none; }
   .endstats { grid-template-columns: repeat(2, 1fr); }
   .missed { columns: 1; }
+  .label::after { content: " --------"; }
 }
 
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-gold" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v6.8M6.2 6.4c0-.9.8-1.4 1.8-1.4s1.8.5 1.8 1.3c0 1.9-3.6 1.1-3.6 3 0 .8.8 1.4 1.8 1.4s1.8-.5 1.8-1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
-  <symbol id="i-troops" viewBox="0 0 16 16"><path d="M8 1.8 13.2 4v4c0 3.2-2.2 5.3-5.2 6.4C5 13.3 2.8 11.2 2.8 8V4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
-  <symbol id="i-hint" viewBox="0 0 16 16"><circle cx="6.8" cy="6.8" r="4.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10.2 10.2 3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-  <symbol id="i-land" viewBox="0 0 16 16"><path d="M3 13V2.5M3 3h8.5l-2 3 2 3H3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
-  <symbol id="i-water" viewBox="0 0 16 16"><path d="M1.5 6c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8M1.5 10.5c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
-</svg>
-
 <div id="app">
   <header id="hud">
-    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim</div>
+    <div class="brand">NAME&amp;CLAIM</div>
     <div class="stats" id="stats">
-      <div class="stat" title="Gold: pays for facilities and charting seas"><svg><use href="#i-gold"/></svg><b id="s-gold">0</b><small id="s-gold-r"></small></div>
-      <div class="stat" title="Troops: spent to claim countries"><svg><use href="#i-troops"/></svg><b id="s-troops">0</b><small id="s-troops-r"></small></div>
-      <div class="stat" title="Hint tokens"><svg><use href="#i-hint"/></svg><b id="s-hints">0</b></div>
-      <div class="stat" title="Countries you hold"><svg><use href="#i-land"/></svg><b id="s-lands">0</b><small id="s-lands-t"></small></div>
-      <div class="stat" title="Bodies of water you have charted"><svg><use href="#i-water"/></svg><b id="s-waters">0</b><small id="s-waters-t"></small></div>
+      <span class="stat" title="Gold: buildings and charting seas">G <b id="s-gold">0</b><small id="s-gold-r"></small></span>
+      <span class="stat" title="Troops: spent to take countries">T <b id="s-troops">0</b><small id="s-troops-r"></small></span>
+      <span class="stat" title="Hint tokens">H <b id="s-hints">0</b></span>
+      <span class="stat" title="Countries you hold">LAND <b id="s-lands">0</b><small id="s-lands-t"></small></span>
+      <span class="stat" title="Waters you have charted">SEA <b id="s-waters">0</b><small id="s-waters-t"></small></span>
     </div>
     <div class="hud-btns">
-      <button id="btn-pause" class="ghost">Pause</button>
-      <button id="btn-atlas" class="ghost">Atlas</button>
-      <button id="btn-menu" class="ghost">Menu</button>
+      <button id="btn-pause">PAUSE</button>
+      <button id="btn-atlas">ATLAS</button>
+      <button id="btn-menu">MENU</button>
     </div>
   </header>
 
@@ -308,92 +402,144 @@ h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
     <svg id="map" role="img" aria-label="World map without labels"></svg>
     <div id="zoom">
       <button data-z="in" aria-label="Zoom in">+</button>
-      <button data-z="out" aria-label="Zoom out">&minus;</button>
-      <button data-z="reset" aria-label="Whole map">&#9711;</button>
+      <button data-z="out" aria-label="Zoom out">-</button>
+      <button data-z="reset" aria-label="Whole map">0</button>
     </div>
     <div id="jump"></div>
+    <div id="side">
+      <div id="players" hidden></div>
+      <div id="log" aria-live="polite"></div>
+    </div>
     <div id="alert" hidden>
       <div class="alert-kind" id="alert-kind"></div>
       <div class="alert-text" id="alert-text"></div>
       <div class="alert-bar"><i id="alert-bar"></i></div>
     </div>
     <aside id="panel" hidden></aside>
-    <div id="log" aria-live="polite"></div>
-    <div id="paused-veil" hidden><div>Paused</div><button id="btn-resume">Resume</button></div>
+    <div id="paused-veil" hidden><div>PAUSED</div><button id="btn-resume">RESUME</button></div>
   </main>
 
   <footer id="command">
     <div id="prompt">Click a country to begin.</div>
     <form id="answer-form" autocomplete="off">
-      <input id="answer" type="text" placeholder="Type a name, then Enter" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
-      <button type="submit" id="btn-go">Claim</button>
-      <button type="button" id="btn-hint" class="ghost" title="Spend a hint token">Hint</button>
-      <button type="button" id="btn-skip" class="ghost" hidden>Skip</button>
+      <span class="caret">&gt;</span>
+      <input id="answer" type="text" placeholder="type a name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+      <button type="submit" id="btn-go">CLAIM</button>
+      <button type="button" id="btn-hint" title="Spend a hint token">HINT</button>
+      <button type="button" id="btn-skip" hidden>SKIP</button>
     </form>
     <div id="feedback"></div>
   </footer>
 </div>
 
-<!-- Title screen -->
+<!-- Main menu -->
 <section id="scr-title" class="screen">
-  <div class="title-card">
-    <div class="title-top">
-      <h1>Name <em>&amp;</em> Claim</h1>
-      <p class="lede">An empire game on a map with no labels. You can only take a country by typing its name. You only cross a sea once you can name it.</p>
+  <div class="term">
+    <pre class="logo">NAME &amp; CLAIM</pre>
+    <p class="dim">76 countries. 15 bodies of water. You only get the ones you can name.</p>
+    <nav class="menu" id="main-menu">
+      <button id="btn-join-open"><span>JOIN THE WORLD</span><em id="world-status">checking...</em></button>
+      <button id="btn-continue" hidden><span>CONTINUE SOLO</span><em id="continue-info"></em></button>
+      <button id="btn-solo-open"><span>SOLO CAMPAIGN</span><em>you vs 2-3 computer empires</em></button>
+      <button id="btn-practice"><span>PRACTICE TEST</span><em>the list, one place at a time</em></button>
+      <button id="btn-atlas2"><span>ATLAS</span><em>what you know so far</em></button>
+      <button id="btn-help-open"><span>HOW TO PLAY</span><em></em></button>
+    </nav>
+    <p class="dim small">Arrow keys and Enter work here.</p>
+  </div>
+</section>
+
+<!-- Solo setup -->
+<section id="scr-solo" class="screen" hidden>
+  <div class="term">
+    <h2>SOLO CAMPAIGN</h2>
+    <p class="label">MAP</p>
+    <div class="opts" id="pick-campaign">
+      <button data-c="world" class="on">WORLD <em>76 + 15</em></button>
+      <button data-c="americas">AMERICAS <em>16 + 7</em></button>
+      <button data-c="europe">EUROPE <em>20 + 4</em></button>
+      <button data-c="africa">AFRICA <em>20 + 4</em></button>
+      <button data-c="asia_oceania">ASIA &amp; OCEANIA <em>20 + 8</em></button>
     </div>
-    <div class="title-cols">
-      <div class="title-main">
-        <button id="btn-continue" class="primary" hidden>Continue campaign</button>
-        <h2>New campaign</h2>
-        <div class="choice" id="pick-campaign">
-          <button data-c="world" class="on">Whole world<small>76 countries, 15 waters</small></button>
-          <button data-c="americas">The Americas<small>16 countries, 7 waters</small></button>
-          <button data-c="europe">Europe<small>20 countries, 4 waters</small></button>
-          <button data-c="africa">Africa<small>20 countries, 4 waters</small></button>
-          <button data-c="asia_oceania">Asia &amp; Oceania<small>20 countries, 8 waters</small></button>
-        </div>
-        <div class="choice slim" id="pick-diff">
-          <button data-d="easy">Easy</button>
-          <button data-d="normal" class="on">Normal</button>
-          <button data-d="hard">Hard</button>
-        </div>
-        <button id="btn-new" class="primary">Start campaign</button>
-      </div>
-      <div class="title-side">
-        <h2>Study</h2>
-        <button id="btn-practice" class="wide">Practice test<small>The list, one place at a time, like the real thing</small></button>
-        <button id="btn-atlas2" class="wide">Atlas<small>Every place you've learned, and how well</small></button>
-        <h2>How it works</h2>
-        <ol class="how">
-          <li>Click a country that touches your land, then type its name to claim it. This costs troops.</li>
-          <li>Build a <b>Port</b> on a coast. Then click a sea marker and name the water to chart it. Every country on that water is now in reach.</li>
-          <li><b>Markets</b> earn gold. <b>Barracks</b> train troops. A <b>Fort</b> saves a country once. A <b>Map Office</b> makes hint tokens.</li>
-          <li>Your lands rebel and storms hit your sea routes. Name the flashing place quickly to keep it.</li>
-          <li>Rival empires grow too. When they invade, name the country under attack to defend it.</li>
-        </ol>
-      </div>
+    <p class="label">DIFFICULTY</p>
+    <div class="opts" id="pick-diff">
+      <button data-d="easy">EASY</button>
+      <button data-d="normal" class="on">NORMAL</button>
+      <button data-d="hard">HARD</button>
     </div>
+    <div class="row-btns">
+      <button id="btn-new" class="go">START</button>
+      <button data-back>BACK</button>
+    </div>
+  </div>
+</section>
+
+<!-- Join the shared world -->
+<section id="scr-join" class="screen" hidden>
+  <div class="term">
+    <h2>JOIN THE WORLD</h2>
+    <div id="join-body">
+      <p class="label">YOUR NAME</p>
+      <form id="join-form" autocomplete="off">
+        <span class="caret">&gt;</span><input id="join-name" maxlength="16" placeholder="2 to 16 letters" autocapitalize="off" spellcheck="false">
+        <button type="submit" class="go">JOIN</button>
+      </form>
+      <p id="join-msg" class="dim"></p>
+    </div>
+    <div id="join-offline" hidden>
+      <p>There's no world server at this address.</p>
+      <p class="dim">One person hosts the world on their computer:</p>
+      <pre class="code">cd world-map-game
+node server/server.js</pre>
+      <p class="dim">It prints an address like <b>http://192.168.1.20:8790</b>. Everyone on the same Wi-Fi opens that address and picks JOIN THE WORLD.</p>
+    </div>
+    <div class="row-btns"><button data-back>BACK</button></div>
+  </div>
+</section>
+
+<!-- Help -->
+<section id="scr-help" class="screen" hidden>
+  <div class="term wide">
+    <h2>HOW TO PLAY</h2>
+    <p>The map has no labels. To take a country, click it and type its name.</p>
+    <p class="label">BASICS</p>
+    <p>You can only reach countries that touch yours. Taking one costs troops. A wrong name costs some troops too, and after two misses you're shown the answer.</p>
+    <p>Build a PORT on a coast. Then click the wave marker on that water and type the water's name. Every country on that water is now in reach.</p>
+    <p class="label">BUILDINGS</p>
+    <table class="tbl">
+      <tr><td>MARKET</td><td>more gold</td></tr>
+      <tr><td>BARRACKS</td><td>more troops</td></tr>
+      <tr><td>PORT</td><td>lets you chart the water next to it</td></tr>
+      <tr><td>FORT</td><td>solo: saves the country once. world: makes it cost 15 more to attack</td></tr>
+      <tr><td>MAP OFFICE</td><td>makes hint tokens</td></tr>
+    </table>
+    <p class="label">THE SHARED WORLD</p>
+    <p>Everyone plays on one map. To attack another player's country, name it. That starts a 20 second siege. If the owner types the name in time, the siege breaks and you lose the troops you sent. If not, it's yours.</p>
+    <p>Attacking costs 10 + the garrison inside + 15 if there's a fort. Move troops into a country to make it more expensive to attack. Players who are offline are 50% harder to attack, new players are protected for 5 minutes, and a capital can't be attacked while its owner holds anything else.</p>
+    <p class="label">SOLO</p>
+    <p>Your countries sometimes rebel and storms close your sea routes. Name the flashing place before the timer runs out. Computer empires grow and invade. Name the country under attack to hold it.</p>
+    <div class="row-btns"><button data-back>BACK</button></div>
   </div>
 </section>
 
 <!-- Practice setup -->
 <section id="scr-practice" class="screen" hidden>
-  <div class="title-card narrow">
-    <h2>Practice test</h2>
-    <p class="lede small">Each place lights up on the map. Type its name. Every place you miss comes back at the end.</p>
-    <div class="choice" id="pick-practice">
-      <button data-p="all" class="on">Everything<small>91 places</small></button>
-      <button data-p="americas">Americas<small>16</small></button>
-      <button data-p="europe">Europe<small>20</small></button>
-      <button data-p="asia">Asia<small>16</small></button>
-      <button data-p="africa">Africa<small>20</small></button>
-      <button data-p="oceania">Oceania<small>4</small></button>
-      <button data-p="waters">Bodies of water<small>15</small></button>
-      <button data-p="weak">My weak spots<small>least mastered first</small></button>
+  <div class="term">
+    <h2>PRACTICE TEST</h2>
+    <p class="dim">Each place lights up. Type its name. Misses come back at the end.</p>
+    <div class="opts col" id="pick-practice">
+      <button data-p="all" class="on">EVERYTHING <em>91</em></button>
+      <button data-p="americas">AMERICAS <em>16</em></button>
+      <button data-p="europe">EUROPE <em>20</em></button>
+      <button data-p="asia">ASIA <em>16</em></button>
+      <button data-p="africa">AFRICA <em>20</em></button>
+      <button data-p="oceania">OCEANIA <em>4</em></button>
+      <button data-p="waters">BODIES OF WATER <em>15</em></button>
+      <button data-p="weak">MY WEAK SPOTS <em>20</em></button>
     </div>
     <div class="row-btns">
-      <button id="btn-practice-go" class="primary">Begin</button>
-      <button class="ghost" data-back>Back</button>
+      <button id="btn-practice-go" class="go">BEGIN</button>
+      <button data-back>BACK</button>
     </div>
   </div>
 </section>
@@ -402,11 +548,11 @@ h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
 <section id="scr-atlas" class="screen" hidden>
   <div class="atlas">
     <div class="atlas-head">
-      <h2>Atlas</h2>
-      <div class="legend"><span class="lv lv0"></span>Not yet <span class="lv lv1"></span>Bronze <span class="lv lv2"></span>Silver <span class="lv lv3"></span>Gold</div>
-      <button class="ghost" data-back>Close</button>
+      <h2>ATLAS</h2>
+      <div class="legend"><span class="lv lv0"></span>not yet <span class="lv lv1"></span>bronze <span class="lv lv2"></span>silver <span class="lv lv3"></span>gold</div>
+      <button data-back>CLOSE</button>
     </div>
-    <p class="lede small" id="atlas-sum"></p>
+    <p class="dim" id="atlas-sum"></p>
     <div class="atlas-body">
       <svg id="atlas-map" aria-label="Mastery map. Hover a place for its name."></svg>
       <div id="atlas-list"></div>
@@ -416,7 +562,7 @@ h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
 
 <!-- End of campaign / practice -->
 <section id="scr-end" class="screen" hidden>
-  <div class="title-card narrow">
+  <div class="term">
     <h2 id="end-title"></h2>
     <div id="end-body"></div>
     <div class="row-btns" id="end-btns"></div>
@@ -1340,22 +1486,27 @@ window.LAND_LINKS = [
     updatePanel();
     focusInput();
   }
+  const WM = () => window.WorldMode;
   function deselect() {
+    if (mode === "world") return WM().onEmpty();
     if (mode !== "campaign") return;
     sel = null; bonus = false;
     paint(); updatePanel();
   }
   function onCountryClick(k) {
+    if (mode === "world") return WM().onCountry(k);
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
     if (!camp.countries.has(k)) return onWildClick(true);
     select("country", k);
   }
   function onWaterClick(k) {
+    if (mode === "world") return WM().onWater(k);
     if (mode !== "campaign" || S.over || !camp.waters.has(k)) return;
     select("water", k);
   }
   function onWildClick(listedElsewhere) {
+    if (mode === "world") return WM().onWild();
     if (mode !== "campaign") return;
     sel = null; paint(); updatePanel();
     feedback(listedElsewhere ? "That country isn't part of this campaign." : "Wild land. It isn't on the study list, so nobody can claim it.", "info");
@@ -1458,6 +1609,7 @@ window.LAND_LINKS = [
     if (!text.trim()) return;
     ui.input.value = "";
     if (mode === "practice") return practiceAnswer(text);
+    if (mode === "world") return WM().submit(text);
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
     if (bonus) return lakeAnswer(text);
@@ -1579,6 +1731,7 @@ window.LAND_LINKS = [
   }
 
   $("#btn-hint").addEventListener("click", () => {
+    if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
     const k = event ? event.key : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
@@ -1813,7 +1966,18 @@ window.LAND_LINKS = [
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!$("#scr-atlas").hidden) return closeAtlas();
+      if (mode === "world") return WM().onEmpty();
       if (mode === "campaign") { if (bonus) { bonus = false; updatePanel(); } else deselect(); }
+    }
+    // arrow keys move through menu lines and option rows
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.body.classList.contains("screen-open")) {
+      const scr = $$(".screen").find((s) => !s.hidden);
+      const btns = scr ? $$("button", scr).filter((b) => !b.hidden && b.offsetParent) : [];
+      if (btns.length && document.activeElement?.tagName !== "INPUT") {
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        btns[(i + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus();
+      }
     }
     if (e.key === " " && document.activeElement !== ui.input && mode === "campaign" && !document.body.classList.contains("screen-open")) {
       e.preventDefault(); setPaused(!S.paused);
@@ -1943,7 +2107,7 @@ window.LAND_LINKS = [
       .join("")}</div>`).join("");
   }
   function closeAtlas() {
-    if (mode === "campaign") show(null);
+    if (mode === "campaign" || mode === "world") show(null);
     else show(atlasReturn);
   }
   let atlasReturn = "scr-title";
@@ -1967,24 +2131,34 @@ window.LAND_LINKS = [
     const s = (mode === "campaign" && S && !S.over) ? S : load();
     const cont = $("#btn-continue");
     cont.hidden = !s;
-    if (s) cont.innerHTML = `Continue campaign<small>${CAMPAIGNS[s.campaign].name}, ${DIFF[s.diff].name}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}</small>`;
+    if (s) $("#continue-info").textContent = `${CAMPAIGNS[s.campaign].name.toLowerCase()}, ${DIFF[s.diff].name.toLowerCase()}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}`;
     mode = mode === "campaign" ? "campaign" : "title";
     atlasReturn = "scr-title";
     show("scr-title");
+    if (WM()) WM().probe();
+    setTimeout(() => { const f = $$("#main-menu button").find((b) => !b.hidden); if (f && !coarse) f.focus(); }, 0);
   }
+  $("#btn-solo-open").addEventListener("click", () => show("scr-solo"));
+  $("#btn-help-open").addEventListener("click", () => show("scr-help"));
+  $("#btn-join-open").addEventListener("click", () => {
+    if (mode === "campaign") { save(); setPaused(true); }
+    WM().openJoin();
+  });
   $("#btn-continue").addEventListener("click", () => {
     if (!(S && !S.over && mode === "campaign")) { S = load(); if (!S) return; setCamp(); }
     startCampaignView();
     feedback(S.started ? "Welcome back." : "Choose your homeland.", "info");
   });
-  $("#btn-new").addEventListener("click", () => newCampaign(pickC, pickD));
+  $("#btn-new").addEventListener("click", () => { if (mode === "world") WM().leave(); newCampaign(pickC, pickD); });
   $("#btn-menu").addEventListener("click", () => {
     if (mode === "practice") { mode = "title"; document.body.classList.remove("practicing"); }
+    if (mode === "world") WM().leave();
     toTitle();
   });
   $("#btn-practice").addEventListener("click", () => { atlasReturn = "scr-practice"; show("scr-practice"); });
   $("#btn-practice-go").addEventListener("click", () => {
     if (mode === "campaign") { save(); setPaused(true); mode = "title"; }
+    if (mode === "world") WM().leave();
     startPractice(practiceItems(practiceFilter));
   });
   $("#btn-atlas").addEventListener("click", () => { atlasReturn = mode === "practice" ? null : "scr-title"; openAtlas(); });
@@ -2004,6 +2178,20 @@ window.LAND_LINKS = [
     if (go === "retry") startPractice(JSON.parse($("#end-btns").dataset.retry || "[]"));
   });
 
+  // shared pieces for world.js (multiplayer)
+  window.NC = {
+    map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
+    theName, letterHint, placeXY, coarse, buildJump, toTitle,
+    get mode() { return mode; },
+    setMode(m) {
+      if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
+      mode = m;
+      $("#alert").hidden = true;
+      $("#paused-veil").hidden = true;
+      document.body.classList.remove("practicing");
+    },
+  };
+
   // boot
   buildJump();
   for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain" });
@@ -2012,6 +2200,390 @@ window.LAND_LINKS = [
 
   // test hook for automated checks (no effect on play)
   window.__nc = { get S() { return S; }, get event() { return event; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
+})();
+
+</script>
+<script>
+// The shared world: one map, everyone on it. Talks to server/server.js
+// (live state over Server-Sent Events, moves as POSTs). The server checks every answer.
+(function () {
+  "use strict";
+  const N = window.NC;
+  const { map, ui, feedback, show, Mastery, PLACES, COUNTRIES, WATERS, LAND, COAST } = N;
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const TOKEN_KEY = "nameclaim.world.token", NAME_KEY = "nameclaim.world.name";
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
+  };
+  const FAC = {
+    market: ["MARKET", "+1.2 gold/s"], barracks: ["BARRACKS", "+0.9 troops/s"], port: ["PORT", "chart the water here"],
+    fort: ["FORT", "+15 to attack it"], office: ["MAP OFFICE", "makes hint tokens"],
+  };
+
+  let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
+  let skew = 0, sel = null, lastLogT = 0, hadLands = false;
+  const missedOnce = new Set(), assisted = new Set();
+  let mySieges = {}; // country -> siege I was running, to report the outcome
+  let shownSiege = null;
+
+  // ---------- server calls ----------
+  const hasServer = () => location.protocol === "http:" || location.protocol === "https:";
+  async function api(path, body) {
+    try {
+      const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+      return await r.json();
+    } catch {
+      return { ok: false, msg: "Can't reach the world server.", down: true };
+    }
+  }
+  const move = (type, extra) => api("/api/move", { token, type, ...extra });
+
+  async function probe() {
+    const st = $("#world-status");
+    if (!hasServer()) { st.textContent = "needs a host"; return null; }
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 2500);
+    try {
+      const r = await fetch("/api/hello", { cache: "no-store", signal: ctl.signal });
+      const d = await r.json();
+      st.textContent = d.ok ? `${d.online} online` : "needs a host";
+      return d.ok ? d : null;
+    } catch {
+      st.textContent = "needs a host";
+      return null;
+    } finally { clearTimeout(t); }
+  }
+
+  async function openJoin() {
+    show("scr-join");
+    $("#join-body").hidden = false;
+    $("#join-offline").hidden = true;
+    $("#join-msg").textContent = "Connecting...";
+    const ok = await probe();
+    if (!ok) { $("#join-body").hidden = true; $("#join-offline").hidden = false; return; }
+    $("#join-name").value = store.get(NAME_KEY) || "";
+    if (token) {
+      const r = await api("/api/join", { token });
+      if (r.ok) return enter(r);
+    }
+    $("#join-msg").textContent = `${ok.players} ${ok.players === 1 ? "player has" : "players have"} joined this world so far.`;
+    if (!N.coarse) $("#join-name").focus();
+  }
+  $("#join-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#join-name").value.trim();
+    $("#join-msg").textContent = "Joining...";
+    const r = await api("/api/join", { name });
+    if (!r.ok) { $("#join-msg").textContent = r.msg; return; }
+    store.set(NAME_KEY, r.name);
+    enter(r);
+  });
+
+  function enter(r) {
+    token = r.token; myId = r.id;
+    store.set(TOKEN_KEY, token);
+    N.setMode("world");
+    active = true;
+    document.body.classList.add("world");
+    show(null);
+    ui.go.textContent = "TAKE";
+    ui.skip.hidden = true;
+    ui.hint.hidden = false;
+    $("#players").hidden = false;
+    $("#s-lands-t").textContent = "/76";
+    $("#s-waters-t").textContent = "/15";
+    sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3;
+    N.buildJump();
+    map.reset();
+    feedback(`Welcome, ${r.name}.`, "info");
+    connect();
+  }
+  let firstState = true;
+  function connect() {
+    if (es) es.close();
+    firstState = true;
+    es = new EventSource("/api/stream?token=" + encodeURIComponent(token));
+    es.onmessage = (e) => {
+      const d = JSON.parse(e.data);
+      pub = d.pub; me = d.me;
+      skew = Date.now() - pub.now;
+      if (firstState) {
+        firstState = false;
+        const p = myPlayer();
+        if (p && p.home && mine(p.home)) map.focusCountry(p.home, { pad: 3, minZoom: 2, maxZoom: 3 });
+      }
+      render();
+    };
+    es.onerror = () => { if (active) feedback("Lost the connection. Retrying...", "bad"); };
+  }
+  function leave() {
+    if (es) { es.close(); es = null; }
+    active = false;
+    document.body.classList.remove("world");
+    $("#players").hidden = true;
+    $("#alert").hidden = true;
+    ui.panel.hidden = true;
+    ui.go.textContent = "CLAIM";
+    sel = null;
+    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", style: null, "data-sel": false, "data-siege": false, "data-flash": false, "data-fort": false });
+    for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
+  }
+
+  // ---------- reading the world ----------
+  const now = () => Date.now() - skew;
+  const player = (id) => pub && pub.players.find((p) => p.id === id);
+  const myPlayer = () => player(myId);
+  const mine = (k) => pub && pub.owner[k] === myId;
+  const myLands = () => (pub ? Object.keys(pub.owner).filter(mine) : []);
+  const fac = (k) => (pub && pub.fac[k]) || {};
+  const charted = () => (pub && pub.charted[myId]) || [];
+  const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
+  function reach(k) {
+    if (!pub || mine(k)) return null;
+    if (!myLands().length) return pub.owner[k] ? null : "start";
+    for (const n of LAND[k]) if (mine(n)) return "land";
+    for (const w of COAST[k]) if (charted().includes(w) && WATERS[w].coasts.some((c) => mine(c) && fac(c).port)) return "sea";
+    return null;
+  }
+  const canChart = (w) => myLands().length && !charted().includes(w) && WATERS[w].coasts.some((c) => mine(c) && fac(c).port);
+  function whyNot(k) {
+    const d = player(pub.owner[k]);
+    if (!d) return null;
+    if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
+    if (k === d.home && d.lands > 1) return `This is ${esc(d.name)}'s capital. Take the rest of their land first.`;
+    if (siegeOn(k)) return "Already under siege.";
+    const left = (pub.changed[k] || 0) + pub.rules.recaptureMs - now();
+    if (left > 0) return `Just changed hands. Attackable in ${Math.ceil(left / 1000)}s.`;
+    if (pub.sieges.some((s) => s.attacker === myId)) return "Finish your current siege first.";
+    return null;
+  }
+  const defending = () => pub && pub.sieges.filter((s) => s.defender === myId && s.ends > now()).sort((a, b) => a.ends - b.ends)[0];
+  const attacking = () => pub && pub.sieges.find((s) => s.attacker === myId);
+
+  // ---------- drawing ----------
+  let raf = 0;
+  // setTimeout, not requestAnimationFrame: background tabs must keep up with sieges too
+  function render() { if (!raf) raf = setTimeout(() => { raf = 0; draw(); }, 16); }
+  function draw() {
+    if (!active || !pub) return;
+    const p = myPlayer();
+    const def = defending();
+    if (myLands().length) hadLands = true;
+
+    // map
+    for (const k of map.countryKeys) {
+      const o = pub.owner[k];
+      let st = o ? "owned" + (o === myId ? " me" : "") : "free";
+      if (reach(k)) st += " reach";
+      const s = siegeOn(k);
+      map.setCountry(k, {
+        "data-state": st,
+        style: o ? `--pc:${player(o)?.color || "#888"}` : null,
+        "data-sel": sel && sel.type === "country" && sel.key === k,
+        "data-siege": s ? "1" : false,
+        "data-flash": def && def.country === k ? "siege" : false,
+        "data-fort": o && fac(k).fort ? "1" : false,
+      });
+    }
+    for (const w of window.WATER_ROWS) {
+      map.setWater(w.key, {
+        "data-state": charted().includes(w.key) ? "charted" : canChart(w.key) ? "chartable" : "unknown",
+        "data-sel": sel && sel.type === "water" && sel.key === w.key,
+        "data-flash": false,
+      });
+    }
+
+    // HUD
+    if (p) {
+      $("#s-gold").textContent = p.gold;
+      $("#s-gold-r").textContent = "+" + p.rates.gold.toFixed(1) + "/s";
+      $("#s-troops").textContent = p.troops;
+      $("#s-troops-r").textContent = "+" + p.rates.troops.toFixed(1) + "/s";
+      $("#s-hints").textContent = p.hints;
+      $("#s-lands").textContent = p.lands;
+      $("#s-waters").textContent = charted().length;
+    }
+
+    // players
+    const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
+    $("#players").innerHTML = `<div class="pl-h">PLAYERS ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
+      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}</span><span class="pc">${r.lands}</span></div>`).join("");
+
+    // log
+    for (const e of pub.log) if (e.t > lastLogT) { lastLogT = e.t; N.log(e.text); }
+
+    // siege outcomes for my attacks
+    for (const k in mySieges) {
+      if (siegeOn(k)) continue;
+      const s = mySieges[k];
+      delete mySieges[k];
+      if (mine(k)) { feedback(`The siege worked. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2500); }
+      else feedback(`${esc(player(s.defender)?.name || "They")} held ${COUNTRIES[k].name}. You lost ${s.cost} troops.`, "bad");
+    }
+    const att = attacking();
+    if (att) mySieges[att.country] = att;
+
+    // alert
+    const A = $("#alert");
+    if (def) {
+      if (shownSiege !== def.country + def.started) {
+        shownSiege = def.country + def.started;
+        map.ensureVisible(def.country, false);
+        map.raise(def.country);
+        if (!N.coarse) ui.input.focus();
+      }
+      A.hidden = false;
+      A.dataset.kind = "siege";
+      $("#alert-kind").textContent = `UNDER SIEGE: ${player(def.attacker)?.name || "someone"}`;
+      $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : "Type the name of the flashing country to break the siege.";
+      $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / pub.rules.siegeMs) + "%";
+    } else if (att) {
+      A.hidden = false;
+      A.dataset.kind = "attacking";
+      $("#alert-kind").textContent = `SIEGE: ${player(att.defender)?.name || "defender"} has ${Math.max(0, Math.ceil((att.ends - now()) / 1000))}s`;
+      $("#alert-text").textContent = player(att.defender)?.online ? "They're online. If they name it in time, the siege breaks." : "They're offline. Hold on.";
+      $("#alert-bar").style.width = Math.max(0, (100 * (att.ends - now())) / pub.rules.siegeMs) + "%";
+    } else {
+      A.hidden = true;
+      shownSiege = null;
+    }
+
+    ui.prompt.innerHTML = prompt();
+    panel();
+  }
+  setInterval(() => { if (active && pub) render(); }, 400);
+
+  function prompt() {
+    const def = defending();
+    if (def) return "<b>Siege:</b> name the flashing country.";
+    if (!myLands().length) {
+      const lead = hadLands ? "Your empire fell. " : "";
+      return sel && sel.type === "country" && !pub.owner[sel.key]
+        ? `${lead}Type this country's name to start your empire here.`
+        : `${lead}Pick a starting country: click any unclaimed one.`;
+    }
+    if (!sel) return "Click a lit country next to your land, or a sea marker.";
+    const k = sel.key;
+    if (sel.type === "water") {
+      if (charted().includes(k)) return `${WATERS[k].name} is charted.`;
+      if (canChart(k)) return `Name this water to chart it (${me ? me.chartCost : "?"} gold).`;
+      return "You need a Port on this water's coast to chart it.";
+    }
+    if (mine(k)) return "Your land.";
+    const how = reach(k);
+    if (!how) return "Out of reach. Take a country next to it, or chart a sea that touches it.";
+    const cd = me && me.cooldown[k] ? Math.ceil((me.cooldown[k] - now()) / 1000) : 0;
+    if (cd > 0) return `Scouts regrouping. ${cd}s.`;
+    if (pub.owner[k]) {
+      const why = whyNot(k);
+      return why || `Name it to lay siege (${pub.costs[k]} troops).`;
+    }
+    return `Name it to take it (${me ? me.claimCost + (how === "sea" ? 3 : 0) : "?"} troops${how === "sea" ? ", by sea" : ""}).`;
+  }
+
+  let panelSig = "";
+  function panel() {
+    if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
+    const html = panelHTML();
+    if (html !== panelSig) { panelSig = html; ui.panel.innerHTML = html; }
+    ui.panel.hidden = false;
+  }
+  function panelHTML() {
+    const k = sel.key;
+    if (sel.type === "water") {
+      if (charted().includes(k)) return `<h3>${WATERS[k].name}</h3><p class="sub">Charted. Ships reach every country on its shores.</p>`;
+      return `<h3>UNCHARTED WATER</h3><p class="sub">${canChart(k) ? `Name it to chart it. ${me.chartCost} gold.` : "Needs a Port on one of its shores."}</p>`;
+    }
+    const o = pub.owner[k], g = pub.garrison[k] || 0, s = siegeOn(k);
+    if (o === myId) {
+      const d = defending();
+      const hide = d && d.country === k;
+      const p = myPlayer();
+      let h = `<h3>${hide ? "YOUR LAND" : COUNTRIES[k].name.toUpperCase()}${p && p.home === k ? ' <span class="tag">CAPITAL</span>' : ""}</h3>`;
+      h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " UNDER SIEGE." : ""}</p>`;
+      h += `<div class="reinf"><span>MOVE TROOPS IN</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
+      for (const t in FAC) {
+        if (t === "port" && !COAST[k].length) continue;
+        if (fac(k)[t]) { h += `<div class="fac built"><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>BUILT</span></div>`; continue; }
+        const c = me ? me.facCost[t] : 0;
+        h += `<button class="fac" data-build="${t}" ${p && p.gold >= c ? "" : "disabled"}><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>${c}G</span></button>`;
+      }
+      return h + "</div>";
+    }
+    if (o) {
+      const d = player(o);
+      let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
+      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
+      if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
+      else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }
+      return h;
+    }
+    if (!myLands().length) return `<h3>UNCLAIMED</h3><p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
+    return `<h3>UNCLAIMED</h3><p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
+  }
+
+  ui.panel.addEventListener("click", async (e) => {
+    if (!active || !sel) return;
+    const b = e.target.closest("button");
+    if (!b) return;
+    let r;
+    if (b.dataset.build) r = await move("build", { country: sel.key, type: b.dataset.build });
+    else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
+    if (r) feedback(r.msg, r.ok ? "ok" : "bad");
+  });
+
+  // ---------- input ----------
+  function select(type, key) { sel = { type, key }; render(); if (!N.coarse) ui.input.focus(); }
+  function onCountry(k) { if (active) select("country", k); }
+  function onWater(k) { if (active) select("water", k); }
+  function onWild() { if (!active) return; sel = null; render(); feedback("Not on the list. Nobody can claim it.", "info"); }
+  function onEmpty() { if (!active) return; sel = null; render(); }
+
+  function handle(r, key) {
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    const g = r.grade;
+    if (g) {
+      if (g.right) { Mastery.record(g.key, true, assisted.has(g.key)); missedOnce.delete(g.key); assisted.delete(g.key); }
+      else if (!missedOnce.has(g.key)) { Mastery.record(g.key, false); missedOnce.add(g.key); }
+      if (g.typed && PLACES[g.typed]) map.ping(N.placeXY(g.typed), `${PLACES[g.typed].name} is here`, "other", 3000);
+    }
+    if (r.reveal) map.ping(N.placeXY(key), r.reveal, "reveal", 4200);
+    if (r.ok && g && g.right) {
+      map.ping(N.placeXY(key), PLACES[key].name, "claim", 2200);
+      sel = null;
+    }
+    render();
+  }
+
+  async function submit(text) {
+    if (!pub) return;
+    const def = defending();
+    if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country);
+    if (!sel) return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
+    const k = sel.key;
+    if (!myLands().length) {
+      if (sel.type !== "country") return feedback("Pick a country to start in.", "info");
+      return handle(await move("found", { country: k, answer: text }), k);
+    }
+    if (sel.type === "water") return handle(await move("chart", { water: k, answer: text }), k);
+    if (mine(k)) return feedback("Already yours.", "info");
+    return handle(await move("claim", { country: k, answer: text }), k);
+  }
+
+  async function hint() {
+    const def = defending();
+    const k = def ? def.country : sel && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
+    if (!k) return feedback("Select something you're trying to name first.", "info");
+    const r = await move("hint", { key: k });
+    if (r.ok) assisted.add(k);
+    feedback(r.msg, r.ok ? "info" : "bad");
+  }
+
+  window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
+  probe();
 })();
 
 </script>

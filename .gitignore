@@ -1,2 +1,4 @@
 vendor/world-data.js
 .DS_Store
+server/world.json
+server/world.json.tmp

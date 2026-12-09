@@ -1,6 +1,6 @@
 # Name & Claim
 
-A world conquest game played on a map with no labels. To take a country you have to type its name.
+A world conquest game played on a map with no labels, solo or with friends on one shared map. To take a country you have to type its name.
 To sail across a body of water you have to name that too.
 
 It covers exactly the places on a class map test: 76 countries and 15 bodies of water.
@@ -15,6 +15,33 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   Places you've missed come up more often.
 - Rival empires grow and invade. Name the country under attack to defend it.
 - Campaigns: the whole world, or one region (Americas, Europe, Africa, Asia & Oceania). Easy, Normal or Hard.
+
+## The shared world (multiplayer)
+One map, everyone on it. One computer hosts it:
+
+```
+node server/server.js
+```
+
+No installs are needed beyond Node. The server prints addresses like `http://192.168.1.20:8790`.
+Everyone on the same Wi-Fi opens that address, picks **JOIN THE WORLD** and types a name.
+The world is saved to `server/world.json`, so stopping and starting the server keeps it.
+`node server/server.js --reset` wipes it.
+
+The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
+
+Rules (all the numbers live at the top of `server/server.js`):
+- Pick any unclaimed country and name it to start. You get 5 minutes of protection.
+- To take an unclaimed country, name it (costs troops). To take another player's country, name it to start a
+  **20-second siege**. If the owner types the name in time, the siege breaks and you lose the troops you sent.
+- Siege cost = 10 + the garrison inside + 15 for a fort. Offline players are 50% harder to attack, and they earn at a quarter of the normal rate.
+- Move troops into a country to make it more expensive to attack.
+- A capital can't be attacked while its owner holds anything else. A country that just changed hands is safe for 2 minutes.
+- If you lose everything you can start again anywhere unclaimed.
+- The server checks every answer, so nobody can claim land from the browser console.
+
+Some school and office Wi-Fi blocks devices from reaching each other. If friends can't connect, try a phone hotspot,
+or put the same server on any host that runs Node.
 
 ## Study tools
 - **Practice test**: each place lights up one at a time and you type its name. Your misses come back at the end.

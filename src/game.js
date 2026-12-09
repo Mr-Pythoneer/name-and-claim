@@ -267,22 +267,27 @@
     updatePanel();
     focusInput();
   }
+  const WM = () => window.WorldMode;
   function deselect() {
+    if (mode === "world") return WM().onEmpty();
     if (mode !== "campaign") return;
     sel = null; bonus = false;
     paint(); updatePanel();
   }
   function onCountryClick(k) {
+    if (mode === "world") return WM().onCountry(k);
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
     if (!camp.countries.has(k)) return onWildClick(true);
     select("country", k);
   }
   function onWaterClick(k) {
+    if (mode === "world") return WM().onWater(k);
     if (mode !== "campaign" || S.over || !camp.waters.has(k)) return;
     select("water", k);
   }
   function onWildClick(listedElsewhere) {
+    if (mode === "world") return WM().onWild();
     if (mode !== "campaign") return;
     sel = null; paint(); updatePanel();
     feedback(listedElsewhere ? "That country isn't part of this campaign." : "Wild land. It isn't on the study list, so nobody can claim it.", "info");
@@ -385,6 +390,7 @@
     if (!text.trim()) return;
     ui.input.value = "";
     if (mode === "practice") return practiceAnswer(text);
+    if (mode === "world") return WM().submit(text);
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
     if (bonus) return lakeAnswer(text);
@@ -506,6 +512,7 @@
   }
 
   $("#btn-hint").addEventListener("click", () => {
+    if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
     const k = event ? event.key : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
@@ -740,7 +747,18 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!$("#scr-atlas").hidden) return closeAtlas();
+      if (mode === "world") return WM().onEmpty();
       if (mode === "campaign") { if (bonus) { bonus = false; updatePanel(); } else deselect(); }
+    }
+    // arrow keys move through menu lines and option rows
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.body.classList.contains("screen-open")) {
+      const scr = $$(".screen").find((s) => !s.hidden);
+      const btns = scr ? $$("button", scr).filter((b) => !b.hidden && b.offsetParent) : [];
+      if (btns.length && document.activeElement?.tagName !== "INPUT") {
+        e.preventDefault();
+        const i = btns.indexOf(document.activeElement);
+        btns[(i + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus();
+      }
     }
     if (e.key === " " && document.activeElement !== ui.input && mode === "campaign" && !document.body.classList.contains("screen-open")) {
       e.preventDefault(); setPaused(!S.paused);
@@ -870,7 +888,7 @@
       .join("")}</div>`).join("");
   }
   function closeAtlas() {
-    if (mode === "campaign") show(null);
+    if (mode === "campaign" || mode === "world") show(null);
     else show(atlasReturn);
   }
   let atlasReturn = "scr-title";
@@ -894,24 +912,34 @@
     const s = (mode === "campaign" && S && !S.over) ? S : load();
     const cont = $("#btn-continue");
     cont.hidden = !s;
-    if (s) cont.innerHTML = `Continue campaign<small>${CAMPAIGNS[s.campaign].name}, ${DIFF[s.diff].name}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}</small>`;
+    if (s) $("#continue-info").textContent = `${CAMPAIGNS[s.campaign].name.toLowerCase()}, ${DIFF[s.diff].name.toLowerCase()}, ${(n => n + (n === 1 ? " country" : " countries"))(Object.values(s.owner).filter((o) => o === "p").length)}, ${mmss(s.t)}`;
     mode = mode === "campaign" ? "campaign" : "title";
     atlasReturn = "scr-title";
     show("scr-title");
+    if (WM()) WM().probe();
+    setTimeout(() => { const f = $$("#main-menu button").find((b) => !b.hidden); if (f && !coarse) f.focus(); }, 0);
   }
+  $("#btn-solo-open").addEventListener("click", () => show("scr-solo"));
+  $("#btn-help-open").addEventListener("click", () => show("scr-help"));
+  $("#btn-join-open").addEventListener("click", () => {
+    if (mode === "campaign") { save(); setPaused(true); }
+    WM().openJoin();
+  });
   $("#btn-continue").addEventListener("click", () => {
     if (!(S && !S.over && mode === "campaign")) { S = load(); if (!S) return; setCamp(); }
     startCampaignView();
     feedback(S.started ? "Welcome back." : "Choose your homeland.", "info");
   });
-  $("#btn-new").addEventListener("click", () => newCampaign(pickC, pickD));
+  $("#btn-new").addEventListener("click", () => { if (mode === "world") WM().leave(); newCampaign(pickC, pickD); });
   $("#btn-menu").addEventListener("click", () => {
     if (mode === "practice") { mode = "title"; document.body.classList.remove("practicing"); }
+    if (mode === "world") WM().leave();
     toTitle();
   });
   $("#btn-practice").addEventListener("click", () => { atlasReturn = "scr-practice"; show("scr-practice"); });
   $("#btn-practice-go").addEventListener("click", () => {
     if (mode === "campaign") { save(); setPaused(true); mode = "title"; }
+    if (mode === "world") WM().leave();
     startPractice(practiceItems(practiceFilter));
   });
   $("#btn-atlas").addEventListener("click", () => { atlasReturn = mode === "practice" ? null : "scr-title"; openAtlas(); });
@@ -930,6 +958,20 @@
     if (go === "atlas") { atlasReturn = "scr-end"; openAtlas(); }
     if (go === "retry") startPractice(JSON.parse($("#end-btns").dataset.retry || "[]"));
   });
+
+  // shared pieces for world.js (multiplayer)
+  window.NC = {
+    map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
+    theName, letterHint, placeXY, coarse, buildJump, toTitle,
+    get mode() { return mode; },
+    setMode(m) {
+      if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
+      mode = m;
+      $("#alert").hidden = true;
+      $("#paused-veil").hidden = true;
+      document.body.classList.remove("practicing");
+    },
+  };
 
   // boot
   buildJump();
