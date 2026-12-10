@@ -46,7 +46,7 @@ for (const w of D.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
 const R = {
   startGold: 40, startTroops: 20,
   shieldMs: 5 * 60e3,          // new empires can't be attacked for 5 minutes
-  siegeMs: 20e3,               // owner has 20 s to name the country and break a siege
+  siegeMs: 10e3,               // owner (or an ally) has 10 s to name the country and break a siege
   recaptureMs: 2 * 60e3,       // a country that just changed hands can't be attacked again for 2 minutes
   revealAfter: 2, scoutCooldownMs: 6e3,
   missPenalty: 0.3,
