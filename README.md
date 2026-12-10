@@ -39,6 +39,11 @@ Rules (all the numbers live at the top of `server/server.js`):
 - A capital can't be attacked while its owner holds anything else. A country that just changed hands is safe for 2 minutes.
 - If you lose everything you can start again anywhere unclaimed. You can also **Surrender** (top bar, click twice):
   all your land goes back to the world and you restart with starting gold and troops.
+- **Alliances** (Alliance button, top bar): start one with a name and invite up to 3 other players. Allies can't
+  attack each other, can expand through each other's land, can send each other gold and troops, and can break a siege
+  on each other's land by naming the country. Leaving or being removed starts a 2-minute truce. Alliances last across
+  simulations, and the end screen ranks them by land.
+- There's no player limit. The first 16 players get hand-picked colours, then new colours are generated.
 - **Nuclear war:** once 95% of the world is claimed (73 of 76 countries), a 60-second countdown starts for everyone.
   When it ends, whoever holds the most land wins that simulation (ties share it), the map is wiped, and the next
   simulation begins. Players keep their names, colours and win counts.
@@ -51,6 +56,8 @@ Type these into the terminal where the server is running (`help` lists them):
 |---|---|
 | `status` | simulation number, players online, how much is claimed |
 | `players` | every player's land, gold, troops and wins |
+| `alliances` | every alliance, its land and its members |
+| `disband <alliance name>` | break up an alliance |
 | `nuke [seconds]` | start the nuclear-war countdown now (default 60 s) |
 | `nuke now` | end this simulation immediately and start the next |
 | `cancel` | stop a countdown |

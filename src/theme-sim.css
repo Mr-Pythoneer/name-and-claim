@@ -174,6 +174,9 @@ html, body { background: var(--sim-bg); }
 [data-state="neutral"].land { fill: #2a3b42; fill-opacity: .8; }
 [data-state~="reach"].land { fill: var(--land-reach); fill-opacity: .5; stroke: #b8f4ff; stroke-width: 1; }
 [data-state~="reach"].ring { stroke: #b8f4ff; }
+/* someone else's land in reach keeps its owner's colour, with a dashed edge */
+[data-state~="owned"][data-state~="reach"].land { fill: var(--pc, var(--r2)); fill-opacity: .82; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
+[data-state~="ally"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 2 2; }
 [data-state="mine"].land { fill: var(--me); fill-opacity: .85; stroke: #ffd2bf; stroke-width: .8; }
 [data-state~="r0"].land, [data-state~="r1"].land, [data-state~="r2"].land { fill-opacity: .8; stroke: rgba(255, 255, 255, .45); }
 [data-state~="owned"].land { fill-opacity: .82; stroke: rgba(255, 255, 255, .5); }

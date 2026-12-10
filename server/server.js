@@ -87,7 +87,7 @@ function rates(pid) {
 
 // ---------- world state ----------
 function blankWorld() {
-  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
+  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
 }
 let W = blankWorld();
 if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
@@ -107,6 +107,22 @@ function save() {
   }, 1500);
 }
 
+// after the 16 hand-picked colours: spread hues by the golden angle, skipping the cyans the map is drawn in
+const lastJoin = new Map();
+function extraColor(used) {
+  for (let i = Object.keys(W.players).length; ; i++) {
+    let h = (i * 137.508) % 360;
+    if (h > 165 && h < 210) continue;
+    const l = [62, 52, 72][i % 3];
+    const c = hsl(h, 88, l);
+    if (!used.has(c) || i > 5000) return c;
+  }
+}
+function hsl(h, s, l) {
+  s /= 100; l /= 100;
+  const f = (n) => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
+  return "#" + f(0) + f(8) + f(4);
+}
 const landsOf = (pid) => Object.keys(W.owner).filter((k) => W.owner[k] === pid);
 const streams = new Map(); // pid -> Set(res)
 const anon = new Set();    // spectator streams
@@ -115,6 +131,25 @@ function log(text) {
   W.log.push({ t: Date.now(), text });
   if (W.log.length > 40) W.log.shift();
 }
+
+// ---------- alliances ----------
+const ALLY_MAX = 4;            // small enough that the whole server can't team up
+const TRUCE_MS = 2 * 60e3;     // after a split, ex-allies can't attack each other for 2 minutes
+const INVITE_MS = 5 * 60e3;
+const allianceOf = (pid) => Object.values(W.alliances).find((a) => a.members.includes(pid)) || null;
+const allied = (a, b) => !!a && !!b && a !== b && !!allianceOf(a) && allianceOf(a) === allianceOf(b);
+const pairKey = (a, b) => [a, b].sort().join(":");
+const truceLeft = (a, b) => Math.max(0, (W.truces[pairKey(a, b)] || 0) - Date.now());
+function removeMember(pid) {
+  const al = allianceOf(pid);
+  if (!al) return null;
+  al.members = al.members.filter((m) => m !== pid);
+  for (const m of al.members) W.truces[pairKey(pid, m)] = Date.now() + TRUCE_MS;
+  if (!al.members.length) delete W.alliances[al.id];
+  else if (al.leader === pid) al.leader = al.members[0];
+  return al;
+}
+const allianceLands = (al) => al.members.reduce((n, m) => n + landsOf(m).length, 0);
 
 // give every country a player holds back to the world
 function freeLands(pid) {
@@ -137,10 +172,13 @@ function endSimulation(now) {
     .slice(0, 8);
   const best = top.filter((r) => r.lands === top[0].lands); // a tie shares the win
   for (const r of best) if (W.players[r.id]) W.players[r.id].wins = (W.players[r.id].wins || 0) + 1;
-  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top };
+  const allies = Object.values(W.alliances).map((a) => ({ name: a.name, lands: allianceLands(a), size: a.members.length }))
+    .filter((a) => a.lands > 0).sort((a, b) => b.lands - a.lands).slice(0, 3);
+  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies };
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
+  W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.log = [];
   const names = best.map((r) => r.name);
   log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
@@ -152,6 +190,7 @@ function endSimulation(now) {
 function reach(pid, key) {
   if (!COUNTRIES[key] || W.owner[key] === pid) return null;
   for (const n of LAND[key]) if (W.owner[n] === pid) return "land";
+  for (const n of LAND[key]) if (allied(pid, W.owner[n])) return "ally"; // march through an ally's land
   const charted = W.charted[pid] || [];
   for (const w of COAST[key]) {
     if (charted.includes(w) && WATERS[w].coasts.some((c) => W.owner[c] === pid && (W.fac[c] || {}).port)) return "sea";
@@ -164,6 +203,9 @@ function whyNotAttackable(pid, key) {
   const def = W.owner[key];
   const p = W.players[def];
   if (!p) return null;
+  if (allied(pid, def)) return `That's your ally ${p.name}'s land.`;
+  const tl = truceLeft(pid, def);
+  if (tl) return `You and ${p.name} just split up. Truce for ${Math.ceil(tl / 1000)}s more.`;
   if (Date.now() < (p.shieldUntil || 0)) return `${p.name} is new here and protected for ${Math.ceil((p.shieldUntil - Date.now()) / 60e3)} more min.`;
   if (key === p.home && landsOf(def).length > 1) return `That's ${p.name}'s capital. Take the rest of their land first.`;
   if (W.sieges[key]) return "That country is already under siege.";
@@ -245,8 +287,8 @@ const moves = {
 
   defend(p, { country, answer }) {
     const s = W.sieges[country];
-    if (!s || s.defender !== p.id) return { ok: false, msg: "No siege there." };
-    if (s.tries >= 2) return { ok: false, msg: "Your defenders are out of chances." };
+    if (!s || (s.defender !== p.id && !allied(p.id, s.defender))) return { ok: false, msg: "No siege there." };
+    if (s.tries >= 2) return { ok: false, msg: "The defenders are out of chances." };
     const res = Answer.check(INDEX, answer, country);
     if (!res.ok) {
       s.tries++;
@@ -256,8 +298,9 @@ const moves = {
     W.garrison[country] = (W.garrison[country] || 0) + 5;
     W.changed[country] = Date.now();
     p.stats.defended++;
-    const a = W.players[s.attacker];
-    if (a) log(`${p.name} broke ${a.name}'s siege.`);
+    const a = W.players[s.attacker], d = W.players[s.defender];
+    const helped = s.defender !== p.id && d;
+    if (a) log(helped ? `${p.name} came to ${d.name}'s aid and broke ${a.name}'s siege.` : `${p.name} broke ${a.name}'s siege.`);
     return { ok: true, msg: `Siege broken. ${a ? a.name : "The attacker"} lost ${s.cost} troops. +5 garrison.`, grade: graded(country, res) };
   },
 
@@ -303,6 +346,73 @@ const moves = {
     freshStart(p);
     log(`${p.name} surrendered. ${n} ${n === 1 ? "country is" : "countries are"} free.`);
     return { ok: true, msg: "You surrendered. Pick any unclaimed country to start again." };
+  },
+
+  allyCreate(p, { name }) {
+    if (allianceOf(p.id)) return { ok: false, msg: "Leave your alliance first." };
+    const n = cleanName(name);
+    if (n.length < 2) return { ok: false, msg: "Alliance names are 2 to 16 letters." };
+    if (Object.values(W.alliances).some((a) => a.name.toLowerCase() === n.toLowerCase())) return { ok: false, msg: "That alliance name is taken." };
+    const id = crypto.randomBytes(4).toString("hex");
+    W.alliances[id] = { id, name: n, leader: p.id, members: [p.id], created: Date.now() };
+    delete W.invites[p.id];
+    log(`${p.name} founded the alliance ${n}.`);
+    return { ok: true, msg: `You lead ${n}. Invite up to ${ALLY_MAX - 1} more players.` };
+  },
+
+  allyInvite(p, { player }) {
+    const al = allianceOf(p.id);
+    if (!al) return { ok: false, msg: "Start or join an alliance first." };
+    const t = W.players[player];
+    if (!t || t.id === p.id) return { ok: false, msg: "Pick a player to invite." };
+    if (allianceOf(t.id)) return { ok: false, msg: `${t.name} is already in an alliance.` };
+    if (al.members.length >= ALLY_MAX) return { ok: false, msg: `An alliance holds ${ALLY_MAX} players at most.` };
+    (W.invites[t.id] = W.invites[t.id] || {})[al.id] = { from: p.id, until: Date.now() + INVITE_MS };
+    return { ok: true, msg: `Invited ${t.name}. The invite lasts 5 minutes.` };
+  },
+
+  allyAnswer(p, { alliance, accept }) {
+    const mine = W.invites[p.id] || {};
+    const inv = mine[alliance], al = W.alliances[alliance];
+    delete mine[alliance];
+    if (!inv || inv.until < Date.now() || !al) return { ok: false, msg: "That invite has expired." };
+    if (!accept) return { ok: true, msg: `Declined ${al.name}.` };
+    if (allianceOf(p.id)) return { ok: false, msg: "Leave your alliance first." };
+    if (al.members.length >= ALLY_MAX) return { ok: false, msg: `${al.name} is full.` };
+    al.members.push(p.id);
+    delete W.invites[p.id];
+    for (const k in W.sieges) if (allied(W.sieges[k].attacker, W.sieges[k].defender)) delete W.sieges[k]; // no fighting inside
+    log(`${p.name} joined ${al.name}.`);
+    return { ok: true, msg: `You joined ${al.name}.` };
+  },
+
+  allyLeave(p) {
+    const al = removeMember(p.id);
+    if (!al) return { ok: false, msg: "You're not in an alliance." };
+    log(`${p.name} left ${al.name}.`);
+    return { ok: true, msg: `You left ${al.name}. Neither side can attack the other for 2 minutes.` };
+  },
+
+  allyRemove(p, { player }) {
+    const al = allianceOf(p.id), t = W.players[player];
+    if (!al || al.leader !== p.id) return { ok: false, msg: "Only the alliance leader can remove members." };
+    if (!t || t.id === p.id || !al.members.includes(t.id)) return { ok: false, msg: "They're not in your alliance." };
+    removeMember(t.id);
+    log(`${t.name} was removed from ${al.name}.`);
+    return { ok: true, msg: `Removed ${t.name}.` };
+  },
+
+  send(p, { player, what, amount }) {
+    const t = W.players[player];
+    if (!t || !allied(p.id, t.id)) return { ok: false, msg: "You can only send to allies." };
+    if (what !== "gold" && what !== "troops") return { ok: false, msg: "Send gold or troops." };
+    const room = Math.floor((what === "gold" ? R.goldCap : R.troopCap) - t[what]);
+    const n = Math.min(Math.floor(Number(amount) || 0), Math.floor(p[what]), room);
+    if (n <= 0) return { ok: false, msg: room <= 0 ? `${t.name} can't hold any more ${what}.` : `You don't have ${what} to send.` };
+    p[what] -= n;
+    t[what] += n;
+    log(`${p.name} sent ${n} ${what} to ${t.name}.`);
+    return { ok: true, msg: `Sent ${n} ${what} to ${t.name}.` };
   },
 
   hint(p, { key }) {
@@ -363,8 +473,10 @@ function publicState() {
     players: Object.values(W.players).map((p) => ({
       id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(p.troops), hints: p.hints,
       lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
-      rates: rates(p.id), stats: p.stats, wins: p.wins || 0,
+      rates: rates(p.id), stats: p.stats, wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
     })),
+    alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
+    allyMax: ALLY_MAX,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL,
     owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
@@ -377,6 +489,9 @@ function privateState(pid) {
   if (!p) return null;
   return {
     id: p.id, claimCost: claimCost(pid), chartCost: chartCost(pid),
+    invites: Object.entries(W.invites[pid] || {}).filter(([aid, v]) => v.until > Date.now() && W.alliances[aid])
+      .map(([aid, v]) => ({ id: aid, name: W.alliances[aid].name, from: (W.players[v.from] || {}).name || "?" })),
+    truces: Object.fromEntries(Object.keys(W.players).filter((o) => truceLeft(pid, o) > 0).map((o) => [o, Date.now() + truceLeft(pid, o)])),
     facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])),
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
   };
@@ -437,9 +552,12 @@ const server = http.createServer(async (req, res) => {
       const name = cleanName(b.name);
       if (name.length < 2) return json(res, 400, { ok: false, msg: "Pick a name, 2 to 16 letters." });
       if (Object.values(W.players).some((p) => p.name.toLowerCase() === name.toLowerCase())) return json(res, 409, { ok: false, msg: "Someone already has that name." });
-      if (Object.keys(W.players).length >= 60) return json(res, 403, { ok: false, msg: "The world is full (60 players)." });
+      // no player limit; just stop one device from creating players in a tight loop
+      const ip = req.socket.remoteAddress || "?";
+      if (Date.now() - (lastJoin.get(ip) || 0) < 1500) return json(res, 429, { ok: false, msg: "One moment, then try again." });
+      lastJoin.set(ip, Date.now());
       const used = new Set(Object.values(W.players).map((p) => p.color));
-      const color = R.palette.find((c) => !used.has(c)) || R.palette[Object.keys(W.players).length % R.palette.length];
+      const color = R.palette.find((c) => !used.has(c)) || extraColor(used);
       const p = {
         id: crypto.randomBytes(5).toString("hex"), token: crypto.randomBytes(18).toString("hex"), name, color,
         gold: R.startGold, troops: R.startTroops, hints: 1, hintClock: 0, home: null, shieldUntil: 0, joined: Date.now(),
@@ -482,6 +600,8 @@ server.listen(PORT, "0.0.0.0", () => {
 const HELP = `
   status                        simulation number, players, how much is claimed
   players                       every player: land, gold, troops, wins, online
+  alliances                     every alliance, its land and members
+  disband <alliance name>       break up an alliance
   nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
   nuke now                      end this simulation right away and start the next
   cancel                        stop a countdown (it won't come back until claims drop below the line)
@@ -529,6 +649,20 @@ const admin = {
       "  " + p.name.padEnd(16) + String(landsOf(p.id).length).padStart(6) + String(Math.floor(p.gold)).padStart(7) +
       String(Math.floor(p.troops)).padStart(8) + String(p.wins || 0).padStart(6) + (online(p.id) ? "  online" : "")).join("\n");
   },
+  alliances() {
+    const list = Object.values(W.alliances);
+    if (!list.length) return "  No alliances yet.";
+    return list.map((a) => `  ${a.name.padEnd(16)} ${String(allianceLands(a)).padStart(3)} land   ` +
+      a.members.map((m) => (W.players[m] || {}).name + (m === a.leader ? " (leader)" : "")).join(", ")).join("\n");
+  },
+  disband(...words) {
+    const n = words.join(" ").toLowerCase();
+    const a = Object.values(W.alliances).find((x) => x.name.toLowerCase() === n);
+    if (!a) return '  No alliance by that name. Type "alliances" to see them.';
+    delete W.alliances[a.id];
+    log(`The alliance ${a.name} was disbanded.`);
+    return `  ${a.name} disbanded.`;
+  },
   nuke(arg) {
     const now = Date.now();
     if (arg === "now") { endSimulation(now); return `  Simulation ${String(W.sim - 1).padStart(2, "0")} is over. Simulation ${sim2()} has begun.`; }
@@ -569,6 +703,8 @@ const admin = {
   kick(name) {
     const f = findPlayer(name); if (f.err) return "  " + f.err;
     freeLands(f.p.id);
+    removeMember(f.p.id);
+    delete W.invites[f.p.id];
     delete W.players[f.p.id];
     dropStreams(f.p.id);
     log(`${f.p.name} was removed from the world.`);

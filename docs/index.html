@@ -341,6 +341,32 @@ body.doom #alert { top: 118px; }
 #nuke-go:hover, #nuke-go:focus-visible { background: #ffb238; color: #140c00; outline: none; }
 @media (prefers-reduced-motion: reduce) { #nuke.go .nuke-flash { animation-duration: .01s; } #doom { animation: none; } }
 
+/* alliances */
+body:not(.world) #btn-ally { display: none; }
+#btn-ally.has-invite { border-color: var(--me); color: #fff; animation: ally-ping 1.2s steps(1) infinite; }
+@keyframes ally-ping { 50% { background: rgba(255, 176, 0, .18); } }
+[data-state~="ally"].land { stroke: #fff; stroke-width: 1; stroke-dasharray: 2 2; }
+.tag.ally { background: transparent; border: 1px solid currentColor; color: var(--ink-2); }
+.pl .pa { margin-left: 6px; font-size: 10.5px; color: var(--ink-2); }
+.pl.al .pn { text-decoration: underline dotted; text-underline-offset: 3px; }
+#panel .wide { display: block; width: 100%; margin-top: 10px; }
+#panel .row { display: flex; gap: 6px; }
+#panel .row button { flex: 1; }
+.invite { border: 1px solid var(--me); padding: 6px 8px; margin-bottom: 10px; }
+.ally-form { display: flex; gap: 6px; margin-top: 10px; }
+.ally-form input { flex: 1; min-width: 0; }
+.members { margin: 6px 0; }
+.mem { display: flex; align-items: center; gap: 7px; padding: 3px 0; font-size: 13px; }
+.mem.off { opacity: .6; }
+.mem .sw { width: 10px; height: 10px; flex: none; }
+.mem .mn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem .mn small { color: var(--ink-2); }
+.mem .ml { color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 2ch; text-align: right; }
+.mem .mb { display: flex; gap: 4px; }
+.mem .mb button { padding: 2px 6px; font-size: 11.5px; }
+#panel button.armed { background: #5a1410; border-color: #ff5a4a; color: #fff; }
+.pl-more { padding: 2px 0 0 17px; font-size: 11.5px; color: var(--ink-2); }
+
 </style>
 <style>
 /* Two looks on top of style.css:
@@ -519,6 +545,9 @@ html, body { background: var(--sim-bg); }
 [data-state="neutral"].land { fill: #2a3b42; fill-opacity: .8; }
 [data-state~="reach"].land { fill: var(--land-reach); fill-opacity: .5; stroke: #b8f4ff; stroke-width: 1; }
 [data-state~="reach"].ring { stroke: #b8f4ff; }
+/* someone else's land in reach keeps its owner's colour, with a dashed edge */
+[data-state~="owned"][data-state~="reach"].land { fill: var(--pc, var(--r2)); fill-opacity: .82; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
+[data-state~="ally"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 2 2; }
 [data-state="mine"].land { fill: var(--me); fill-opacity: .85; stroke: #ffd2bf; stroke-width: .8; }
 [data-state~="r0"].land, [data-state~="r1"].land, [data-state~="r2"].land { fill-opacity: .8; stroke: rgba(255, 255, 255, .45); }
 [data-state~="owned"].land { fill-opacity: .82; stroke: rgba(255, 255, 255, .5); }
@@ -660,6 +689,7 @@ body.doom #sim-mode { color: #ff8a7a; }
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
       <button id="btn-atlas" class="ghost">Atlas</button>
+      <button id="btn-ally" class="ghost" hidden title="Make alliances">Alliance</button>
       <button id="btn-surrender" class="ghost" hidden title="Give up all your land and start again">Surrender</button>
       <button id="btn-menu" class="ghost">Menu</button>
     </div>
@@ -2743,6 +2773,7 @@ window.LAND_LINKS = [
     $("#players").hidden = true;
     $("#alert").hidden = true;
     $("#btn-surrender").hidden = true;
+    $("#btn-ally").hidden = true;
     $("#doom").hidden = true;
     $("#nuke").hidden = true;
     document.body.classList.remove("doom");
@@ -2762,10 +2793,15 @@ window.LAND_LINKS = [
   const fac = (k) => (pub && pub.fac[k]) || {};
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
+  const myAlliance = () => pub && (pub.alliances || []).find((a) => a.members.includes(myId));
+  const allianceOfP = (pid) => pub && (pub.alliances || []).find((a) => a.members.includes(pid));
+  const isAlly = (pid) => !!pid && pid !== myId && !!myAlliance() && myAlliance().members.includes(pid);
+  const truceLeft = (pid) => Math.max(0, ((me && me.truces && me.truces[pid]) || 0) - now());
   function reach(k) {
-    if (!pub || mine(k)) return null;
+    if (!pub || mine(k) || isAlly(pub.owner[k])) return null; // can't take your own or an ally's land
     if (!myLands().length) return pub.owner[k] ? null : "start";
     for (const n of LAND[k]) if (mine(n)) return "land";
+    for (const n of LAND[k]) if (isAlly(pub.owner[n])) return "ally";
     for (const w of COAST[k]) if (charted().includes(w) && WATERS[w].coasts.some((c) => mine(c) && fac(c).port)) return "sea";
     return null;
   }
@@ -2773,6 +2809,8 @@ window.LAND_LINKS = [
   function whyNot(k) {
     const d = player(pub.owner[k]);
     if (!d) return null;
+    if (isAlly(d.id)) return `That's your ally ${esc(d.name)}'s land.`;
+    if (truceLeft(d.id)) return `You and ${esc(d.name)} just split up. Truce for ${Math.ceil(truceLeft(d.id) / 1000)}s more.`;
     if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
     if (k === d.home && d.lands > 1) return `This is ${esc(d.name)}'s capital. Take the rest of their land first.`;
     if (siegeOn(k)) return "Already under siege.";
@@ -2781,7 +2819,8 @@ window.LAND_LINKS = [
     if (pub.sieges.some((s) => s.attacker === myId)) return "Finish your current siege first.";
     return null;
   }
-  const defending = () => pub && pub.sieges.filter((s) => s.defender === myId && s.ends > now()).sort((a, b) => a.ends - b.ends)[0];
+  const defending = () => pub && pub.sieges.filter((s) => (s.defender === myId || isAlly(s.defender)) && s.ends > now() && s.tries < 2)
+    .sort((a, b) => (a.defender === myId ? 0 : 1) - (b.defender === myId ? 0 : 1) || a.ends - b.ends)[0];
   const attacking = () => pub && pub.sieges.find((s) => s.attacker === myId);
 
   // ---------- drawing ----------
@@ -2798,7 +2837,7 @@ window.LAND_LINKS = [
     // map
     for (const k of map.countryKeys) {
       const o = pub.owner[k];
-      let st = o ? "owned" + (o === myId ? " me" : "") : "free";
+      let st = o ? "owned" + (o === myId ? " me" : isAlly(o) ? " ally" : "") : "free";
       if (reach(k)) st += " reach";
       const s = siegeOn(k);
       map.setCountry(k, {
@@ -2829,13 +2868,21 @@ window.LAND_LINKS = [
       $("#s-waters").textContent = charted().length;
     }
     $("#btn-surrender").hidden = !myLands().length;
+    allianceHUD();
     if (window.SimFX) window.SimFX.setSim(pub.sim || 1);
 
     // players
     const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
     const claimed = Object.keys(pub.owner).length;
-    $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+    // top 12 by land (online players first among the landless), and always you
+    const ranked = rows.slice().sort((a, b) => b.lands - a.lands || b.online - a.online || a.name.localeCompare(b.name));
+    let shown = ranked.slice(0, 12);
+    const meRow = ranked.find((r) => r.id === myId);
+    if (meRow && !shown.includes(meRow)) shown = [...shown.slice(0, 11), meRow];
+    const more = rows.length - shown.length;
+    $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length} online, ${rows.length} in all</div>` + shown.map((r) =>
+      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      (more > 0 ? `<div class="pl-more">and ${more} more</div>` : "") +
       `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
       `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
 
@@ -2880,8 +2927,10 @@ window.LAND_LINKS = [
       }
       A.hidden = false;
       A.dataset.kind = "siege";
-      $("#alert-kind").textContent = `Under siege: ${player(def.attacker)?.name || "someone"}`;
-      $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : "Type the name of the flashing country to break the siege.";
+      const forAlly = def.defender !== myId;
+      $("#alert-kind").textContent = forAlly ? `Ally under siege: ${player(def.attacker)?.name || "someone"} is attacking ${player(def.defender)?.name || "your ally"}`
+        : `Under siege: ${player(def.attacker)?.name || "someone"}`;
+      $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege." : "Type the name of the flashing country to break the siege.";
       $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / pub.rules.siegeMs) + "%";
     } else if (att) {
       A.hidden = false;
@@ -2901,14 +2950,14 @@ window.LAND_LINKS = [
 
   function prompt() {
     const def = defending();
-    if (def) return "<b>Siege:</b> name the flashing country.";
+    if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
         ? `${lead}Type this country's name to start your empire here.`
         : `${lead}Pick a starting country: click any unclaimed one.`;
     }
-    if (!sel) return "Click a lit country next to your land, or a sea marker.";
+    if (!sel || sel.type === "alliance") return "Click a lit country next to your land, or a sea marker.";
     const k = sel.key;
     if (sel.type === "water") {
       if (charted().includes(k)) return `${WATERS[k].name} is charted.`;
@@ -2916,6 +2965,7 @@ window.LAND_LINKS = [
       return "You need a Port on this water's coast to chart it.";
     }
     if (mine(k)) return "Your land.";
+    if (isAlly(pub.owner[k])) return siegeOn(k) ? "Your ally is under siege here. Name it to help." : "Your ally's land. You can expand through it.";
     const how = reach(k);
     if (!how) return "Out of reach. Take a country next to it, or chart a sea that touches it.";
     const cd = me && me.cooldown[k] ? Math.ceil((me.cooldown[k] - now()) / 1000) : 0;
@@ -2931,10 +2981,17 @@ window.LAND_LINKS = [
   function panel() {
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     const html = panelHTML();
-    if (html !== panelSig) { panelSig = html; ui.panel.innerHTML = html; }
+    if (html !== panelSig) {
+      const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
+      panelSig = html;
+      ui.panel.innerHTML = html;
+      const g = keep && document.getElementById(keep[0]);
+      if (g) { g.value = keep[1]; g.focus(); try { g.setSelectionRange(keep[2], keep[2]); } catch { /* not a text box */ } }
+    }
     ui.panel.hidden = false;
   }
   function panelHTML() {
+    if (sel.type === "alliance") return allianceHTML();
     const k = sel.key;
     if (sel.type === "water") {
       if (charted().includes(k)) return `<h3>${WATERS[k].name}</h3><p class="sub">Charted. Ships reach every country on its shores.</p>`;
@@ -2956,9 +3013,19 @@ window.LAND_LINKS = [
       }
       return h + "</div>";
     }
+    if (o && isAlly(o)) {
+      const d = player(o);
+      let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>`;
+      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Countries next to it are in your reach.</p>`;
+      if (s) h += `<p class="sub"><b>Under siege by ${esc(player(s.attacker)?.name || "?")}.</b> Type the country's name to help break it.</p>`;
+      return h;
+    }
     if (o) {
       const d = player(o);
+      const al = allianceOfP(o), mineA = myAlliance();
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
+      if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
+      else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
@@ -2974,10 +3041,71 @@ window.LAND_LINKS = [
     const b = e.target.closest("button");
     if (!b) return;
     let r;
-    if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
+    const d = b.dataset;
+    if (d.invite) r = await move("allyInvite", { player: d.invite });
+    else if (d.accept || d.decline) r = await move("allyAnswer", { alliance: d.accept || d.decline, accept: !!d.accept });
+    else if (d.sendTo) r = await move("send", { player: d.sendTo, what: d.what, amount: 20 });
+    else if (d.remove) r = await move("allyRemove", { player: d.remove });
+    else if (d.create !== undefined) r = await move("allyCreate", { name: $("#ally-name").value });
+    else if (d.leave !== undefined) {
+      if (Date.now() > leaveArmed) { leaveArmed = Date.now() + 6000; b.textContent = "Click again to leave"; b.classList.add("armed"); return; }
+      leaveArmed = 0;
+      r = await move("allyLeave");
+    }
+    else if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
+    render();
   });
+  ui.panel.addEventListener("submit", (e) => { // Enter in the alliance name box
+    e.preventDefault();
+    ui.panel.querySelector("[data-create]")?.click();
+  });
+
+  // ---------- alliances ----------
+  let leaveArmed = 0, seenInvites = new Set();
+  function allianceHTML() {
+    const a = myAlliance(), inv = (me && me.invites) || [];
+    let h = "";
+    for (const i of inv) h += `<div class="invite"><p class="sub"><b>${esc(i.from)}</b> invited you to <b>${esc(i.name)}</b>.</p>` +
+      `<div class="row"><button data-accept="${i.id}" ${a ? "disabled" : ""}>Join</button><button class="ghost" data-decline="${i.id}">No thanks</button></div></div>`;
+    if (!a) {
+      return h + `<h3>Alliance</h3><p class="sub">Allies can't attack each other, can expand through each other's land, can send each other gold and troops, and can break each other's sieges. Up to ${pub.allyMax} players.</p>` +
+        `<form class="ally-form"><input id="ally-name" maxlength="16" placeholder="Alliance name" autocomplete="off" spellcheck="false"><button data-create type="button">Start</button></form>` +
+        (inv.length ? "" : `<p class="sub">Or wait for someone to invite you.</p>`);
+    }
+    const lead = a.leader === myId;
+    h += `<h3>${esc(a.name)}</h3><p class="sub">${a.members.length} of ${pub.allyMax} players. ${a.lands} countries together.</p><div class="members">`;
+    for (const m of a.members) {
+      const p = player(m);
+      if (!p) continue;
+      h += `<div class="mem"><i class="sw" style="background:${p.color}"></i><span class="mn">${esc(p.name)}${m === myId ? " (you)" : ""}${m === a.leader ? " <small>leader</small>" : ""}</span><span class="ml">${p.lands}</span>`;
+      if (m !== myId) h += `<span class="mb"><button data-send-to="${m}" data-what="troops" title="Send 20 troops">+20 T</button><button data-send-to="${m}" data-what="gold" title="Send 20 gold">+20 G</button>${lead ? `<button class="ghost" data-remove="${m}" title="Remove from the alliance">x</button>` : ""}</span>`;
+      h += `</div>`;
+    }
+    h += `</div>`;
+    if (a.members.length < pub.allyMax) {
+      const free = pub.players.filter((p) => p.id !== myId && !allianceOfP(p.id)).sort((x, y) => y.online - x.online || y.lands - x.lands);
+      h += `<p class="sub">Invite</p><div class="members">` + (free.length ? free.slice(0, 8).map((p) =>
+        `<div class="mem${p.online ? "" : " off"}"><i class="sw" style="background:${p.color}"></i><span class="mn">${esc(p.name)}</span><span class="ml">${p.lands}</span><span class="mb"><button data-invite="${p.id}">Invite</button></span></div>`).join("")
+        : `<p class="sub">Everyone else is already in an alliance.</p>`) + `</div>`;
+    }
+    return h + `<button class="wide ghost" data-leave>${lead && a.members.length > 1 ? "Leave (someone else becomes leader)" : "Leave alliance"}</button>`;
+  }
+  const allyBtn = $("#btn-ally");
+  allyBtn.addEventListener("click", () => {
+    if (!active) return;
+    sel = sel && sel.type === "alliance" ? null : { type: "alliance" };
+    leaveArmed = 0;
+    render();
+  });
+  function allianceHUD() {
+    const inv = (me && me.invites) || [];
+    allyBtn.hidden = false;
+    allyBtn.textContent = inv.length ? `Alliance (${inv.length})` : "Alliance";
+    allyBtn.classList.toggle("has-invite", inv.length > 0);
+    for (const i of inv) if (!seenInvites.has(i.id)) { seenInvites.add(i.id); feedback(`${i.from} invited you to ${i.name}. Open Alliance to answer.`, "info"); }
+  }
 
   // ---------- giving up ----------
   let armedUntil = 0;
@@ -3016,6 +3144,7 @@ window.LAND_LINKS = [
       "",
       "FINAL STANDINGS",
       ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
+      ...((e.allies || []).length ? ["", "TOP ALLIANCES", ...e.allies.map((a, i) => `${String(i + 1).padStart(2)}. ${(a.name + " ").padEnd(18, ".")} ${String(a.lands).padStart(2)}`)] : []),
       "",
       `LOADING SIMULATION ${pad(e.sim + 1)}...`,
     ];
@@ -3069,7 +3198,7 @@ window.LAND_LINKS = [
     if (!pub) return;
     const def = defending();
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country);
-    if (!sel) return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
+    if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
     if (!myLands().length) {
       if (sel.type !== "country") return feedback("Pick a country to start in.", "info");
@@ -3082,7 +3211,7 @@ window.LAND_LINKS = [
 
   async function hint() {
     const def = defending();
-    const k = def ? def.country : sel && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
+    const k = def ? def.country : sel && sel.type !== "alliance" && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
     if (!k) return feedback("Select something you're trying to name first.", "info");
     const r = await move("hint", { key: k });
     if (r.ok) assisted.add(k);
