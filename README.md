@@ -10,6 +10,9 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 ## How it plays
 - Pick a homeland and name it. Then expand into countries that touch your land, spending troops.
 - Build Markets (gold), Barracks (troops), Forts (survive one loss), Map Offices (hint tokens) and Ports.
+- Every country pays in by its size and position. Big countries give more troops and supplies (Russia gives about
+  twice what Japan does). Countries on more seas, or with more land neighbours, give more gold through trade. Click
+  any country to see what it yields before you take it. Areas are measured from the map shapes (`src/data/geo.js`).
 - Click a building again to upgrade it. Markets, Barracks, Factories and Plazas go to level 10, Map Offices to 5,
   Forts to 3. Each level adds the same amount again (a level 3 Market makes 3.6 gold a second). A Plaza adds +20 happiness
   at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
@@ -149,5 +152,6 @@ or put the same server on any host that runs Node.
 python3 tools/build.py      # bundles src/ + vendor/ into docs/index.html (one offline file, no network requests)
 node tools/check_data.js    # every place has a shape, all campaigns are connected, aliases don't collide
 node tools/make_full_links.js  # rebuilds src/data/full-links.js (borders for the entire world) after editing full.js
+node tools/make_geo.js         # rebuilds src/data/geo.js (each country's area, for its yields) after editing the place lists
 ```
 Map data comes from world-atlas 2.0.2 (Natural Earth 1:50m), and d3-geo / topojson-client are vendored in `vendor/`.

@@ -70,6 +70,26 @@
       plaza: { name: "Plaza", cost: 30, desc: "+20 happiness here" },
     },
 
+    // --- what a country yields depends on it: size gives troops and supplies, coasts and neighbours give gold ---
+    // area: km² (src/data/geo.js); coasts: how many of the seas it touches; neighbours: land links
+    sizeFactor(area) { return Math.max(0.4, Math.min(3.2, Math.pow((area || 150000) / 150000, 0.4))); },
+    sizeWord(area) { const f = E.sizeFactor(area); return f >= 2.5 ? "Huge" : f >= 1.5 ? "Large" : f >= 0.8 ? "Mid-sized" : f >= 0.5 ? "Small" : "Tiny"; },
+    yieldOf({ area, coasts, neighbours }) {
+      const f = E.sizeFactor(area);
+      return {
+        gold: 0.22 * (0.6 + 0.2 * Math.min(4, coasts || 0) + 0.06 * Math.min(5, neighbours || 0)), // trade by sea and by land
+        troops: 0.08 * f,          // people
+        supplies: 0.01 * f,        // farmland, mines, timber (upkeep is 0.04, so you still need Factories)
+      };
+    },
+    // one line for the panel: "Large, on 2 seas, 4 neighbours: +0.3 gold, +0.2 troops, +0.04 supplies a second"
+    yieldLine(info, mult) {
+      const y = E.yieldOf(info), m = mult == null ? 1 : mult, n = (x) => (Math.round(x * m * 100) / 100).toString();
+      const seas = info.coasts ? `on ${info.coasts} ${info.coasts === 1 ? "sea" : "seas"}` : "landlocked";
+      const nb = info.neighbours ? `${info.neighbours} ${info.neighbours === 1 ? "neighbour" : "neighbours"}` : "no land neighbours";
+      return `${E.sizeWord(info.area)}, ${seas}, ${nb}. Yields +${n(y.gold)} gold, +${n(y.troops)} troops, +${n(y.supplies)} supplies a second.`;
+    },
+
     // --- building levels: a building is stored as its level (old saves hold 1 or true) ---
     maxLevel: { market: 10, barracks: 10, factory: 10, plaza: 10, office: 5, fort: 3, port: 1 },
     lv(v) { return v === true ? 1 : Math.max(0, Math.floor(Number(v) || 0)); },

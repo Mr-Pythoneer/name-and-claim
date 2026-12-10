@@ -163,6 +163,9 @@
   const mine = (k) => pub && pub.owner[k] === myId;
   const myLands = () => (pub ? Object.keys(pub.owner).filter(mine) : []);
   const fac = (k) => (pub && pub.fac[k]) || {};
+  // size, seas and neighbours decide what a country pays in (same rule as the server)
+  const geoOf = (k) => ({ area: (window.COUNTRY_AREA || {})[k], coasts: COAST[k].length, neighbours: LAND[k].size });
+  const worth = (k, mult) => `<p class="sub">${ECON.yieldLine(geoOf(k), mult)}</p>`;
   const fortWord = (k) => { const l = ECON.levelOf(fac(k), "fort"); return l > 1 ? `, level ${l} fort` : l ? ", fort" : ""; };
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
@@ -424,6 +427,7 @@
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
       let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       if (p && p.home === k && me) {
         const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital garrison ${g} of ${need} needed.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}${p.lands >= ECON.capitalOpenAt ? " Others can besiege your capital now. If it falls, far-off land breaks away." : ""}</p>`;
@@ -451,6 +455,7 @@
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
+      h += worth(k);
       h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
@@ -460,8 +465,8 @@
       else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }
       return h;
     }
-    if (!myLands().length) return `<h3>Unclaimed land</h3><p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
-    return `<h3>Unclaimed land</h3><p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
+    if (!myLands().length) return `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
+    return `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
   }
 
   function moodHTML(k, p) {

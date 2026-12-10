@@ -28,7 +28,7 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/economy.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
@@ -36,6 +36,8 @@ const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, su
 // filled in place, so the host can switch maps while the server runs (admin "map").
 const COUNTRIES = {}, WATERS = {}, PLACES = {}, LAND = {}, COAST = {};
 const hopCache = new Map(); // capital -> hops to every country
+const YIELD = {};              // country -> what it pays in a second (size, seas, neighbours); rebuilt with the map
+const yieldOf = (k) => YIELD[k] || (YIELD[k] = E.yieldOf({ area: D.COUNTRY_AREA[k], coasts: COAST[k].length, neighbours: LAND[k].size }));
 let INDEX = null, TOTAL = 0, MAP = "study";
 function loadMap(name) {
   MAP = name === "full" ? "full" : "study";
@@ -49,6 +51,7 @@ function loadMap(name) {
   for (const w of m.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
   TOTAL = Object.keys(COUNTRIES).length;
   hopCache.clear();
+  for (const k in YIELD) delete YIELD[k];
 }
 loadMap("study");
 
@@ -95,15 +98,16 @@ function attackCost(country) {
 const happyOf = (k) => (W.happy[k] === undefined ? E.happyStart : W.happy[k]);
 function rates(pid) {
   const lands = landsOf(pid);
-  let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5;
-  for (const k of lands) { // each country pays in according to its mood
-    const m = E.incomeMult(happyOf(k)), f = W.fac[k] || {};
-    gold += (0.22 + E.marketGold(E.levelOf(f, "market"))) * m;
-    troops += (0.12 + E.barracksTroops(E.levelOf(f, "barracks"))) * m;
+  let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5, land = 0;
+  for (const k of lands) { // each country pays in by its size and position, and according to its mood
+    const m = E.incomeMult(happyOf(k)), f = W.fac[k] || {}, y = yieldOf(k);
+    gold += (y.gold + E.marketGold(E.levelOf(f, "market"))) * m;
+    troops += (y.troops + E.barracksTroops(E.levelOf(f, "barracks"))) * m;
+    land += y.supplies * m;
   }
   const factories = lands.reduce((a, k) => a + lvOf(k, "factory"), 0); // levels, not buildings
   const im = W.admin.income ?? 1;
-  return { gold: gold * im, troops: troops * im, supplies: E.baseSupplies + E.factorySupplies * factories - E.upkeep * lands.length };
+  return { gold: gold * im, troops: troops * im, supplies: E.baseSupplies + land + E.factorySupplies * factories - E.upkeep * lands.length };
 }
 const adminCap = (pid) => E.adminCap(landsOf(pid).reduce((a, k) => a + E.officeAdmin(lvOf(k, "office")), 0));
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));

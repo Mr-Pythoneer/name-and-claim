@@ -8,7 +8,7 @@ const vm = require("vm");
 const root = path.join(__dirname, "..");
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
 }
 const W = ctx.window;
@@ -128,5 +128,7 @@ for (const [key, typed, want] of cases) {
   }
   console.log(`entire world: ${keys.size} countries, ${F.LAND_LINKS.length} borders, connected=${!lost.length}`);
 }
+// every country on either map has an area (tools/make_geo.js), so its yields can be worked out
+for (const [k] of W.COUNTRY_ROWS.concat(W.EXTRA_ROWS)) if (!(W.COUNTRY_AREA[k] > 0)) fail(`no area for ${k}: run node tools/make_geo.js`);
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);

@@ -230,6 +230,13 @@
   const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
   const chartCost = () => 15 + 5 * chartedCount();
   // cost of the next level of a building in country k (level 1 = building it)
+  // what a country is worth: its size, the campaign's seas it touches, its land neighbours (ECON.yieldOf)
+  const geoOf = (k) => ({ area: (window.COUNTRY_AREA || {})[k], coasts: campCoasts(k).length, neighbours: [...LAND[k]].filter((n) => camp.countries.has(n)).length });
+  let yieldCache = { camp: null, y: {} };
+  function yieldOf(k) {
+    if (yieldCache.camp !== camp) yieldCache = { camp, y: {} };
+    return yieldCache.y[k] || (yieldCache.y[k] = ECON.yieldOf(geoOf(k)));
+  }
   const facCost = (type, k) => { const l = k ? lvOf(k, type) : 0; return ECON.levelCost(FAC[type].cost, l, countFac(type) - (l ? 1 : 0)); };
   function facDesc(type, l) {
     if (type === "port") return FAC.port.desc;
@@ -241,13 +248,14 @@
   }
   function rates() {
     const lands = myLands();
-    let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5;
+    let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5, land = 0;
     for (const k of lands) {
-      const m = ECON.incomeMult(happyOf(k)), f = facOf(k);
-      gold += m * (0.22 + ECON.marketGold(ECON.levelOf(f, "market")));
-      troops += m * (0.12 + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
+      const m = ECON.incomeMult(happyOf(k)), f = facOf(k), y = yieldOf(k);
+      gold += m * (y.gold + ECON.marketGold(ECON.levelOf(f, "market")));
+      troops += m * (y.troops + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
+      land += m * y.supplies;
     }
-    return { gold, troops, supplies: ECON.baseSupplies + sumLv("factory", ECON.factoryAt) - ECON.upkeep * lands.length };
+    return { gold, troops, supplies: ECON.baseSupplies + land + sumLv("factory", ECON.factoryAt) - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
@@ -431,7 +439,7 @@
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${hidden ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
-      h += `<p class="sub">${coasts ? `Coastal: on ${coasts} of the listed waters.` : "Landlocked."}</p>`;
+      h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)))}</p>`;
       h += moodHTML(k) + `<div class="facs">`;
       for (const type in FAC) {
         const def = FAC[type];
@@ -443,6 +451,7 @@
     const owner = S.owner[k];
     const how = reach(k);
     let h = `<h3>${owner ? `Held by the ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
+    h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.</p>`;
     if (!how) return h + `<p class="sub">Out of reach.</p>`;
     h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? " Rival lands cost double." : ""}</p>`;
