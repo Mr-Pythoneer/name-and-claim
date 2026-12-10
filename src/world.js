@@ -437,8 +437,10 @@
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
         if (t === "port" && !COAST[k].length) continue;
-        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] || 0 : me.facCost[t];
-        h += N.facCard(t, FAC[t], l, facDesc, c, p ? p.gold : 0);
+        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] : me.facCost[t];
+        // a server started before upgrades existed sends no upgrade prices and refuses them: say so, never "0 gold"
+        const old = me && l && !me.upCost ? "Host must restart the server to upgrade" : "";
+        h += N.facCard(t, FAC[t], l, facDesc, c > 0 ? c : Infinity, p ? p.gold : 0, old);
       }
       return h + "</div>";
     }

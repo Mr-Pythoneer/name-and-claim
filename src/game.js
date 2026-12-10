@@ -461,8 +461,10 @@
 
   // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
   // Shared with world.js through NC.facCard.
-  function facCard(type, name, l, desc, cost, gold) {
+  // note: shown instead of a price, with the card disabled (e.g. a shared-world server too old for upgrades)
+  function facCard(type, name, l, desc, cost, gold, note) {
     const max = ECON.maxLevel[type] || 1, tag = max > 1 && l ? ` <em>Lv ${l}/${max}</em>` : "";
+    if (note && l && l < max) return `<div class="fac built stale"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${note}</span></div>`;
     if (l >= max) return `<div class="fac built"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${max > 1 ? "Top level" : "Built"}</span></div>`;
     if (!l) return `<button class="fac" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}</b><small>${desc(type, 1)}</small><span>${cost} gold</span></button>`;
     return `<button class="fac up" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}${tag}</b><small>${desc(type, l)}</small>` +

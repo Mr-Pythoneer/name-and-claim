@@ -183,6 +183,7 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 .fac span { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--focus); }
 .fac.built { border: 1px dashed var(--line); border-radius: 6px; opacity: .8; }
 .fac.built span { color: var(--good); }
+.fac.stale span { color: var(--ink-2); max-width: 9em; text-align: right; font-size: 11px; line-height: 1.3; }
 .fac b em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-2); margin-left: 6px; letter-spacing: 0; text-transform: none; }
 .fac small.next { color: var(--focus); }
 .fac.up span { text-align: right; line-height: 1.25; }
@@ -2545,8 +2546,10 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
 
   // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
   // Shared with world.js through NC.facCard.
-  function facCard(type, name, l, desc, cost, gold) {
+  // note: shown instead of a price, with the card disabled (e.g. a shared-world server too old for upgrades)
+  function facCard(type, name, l, desc, cost, gold, note) {
     const max = ECON.maxLevel[type] || 1, tag = max > 1 && l ? ` <em>Lv ${l}/${max}</em>` : "";
+    if (note && l && l < max) return `<div class="fac built stale"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${note}</span></div>`;
     if (l >= max) return `<div class="fac built"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${max > 1 ? "Top level" : "Built"}</span></div>`;
     if (!l) return `<button class="fac" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}</b><small>${desc(type, 1)}</small><span>${cost} gold</span></button>`;
     return `<button class="fac up" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}${tag}</b><small>${desc(type, l)}</small>` +
@@ -3738,8 +3741,10 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
         if (t === "port" && !COAST[k].length) continue;
-        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] || 0 : me.facCost[t];
-        h += N.facCard(t, FAC[t], l, facDesc, c, p ? p.gold : 0);
+        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] : me.facCost[t];
+        // a server started before upgrades existed sends no upgrade prices and refuses them: say so, never "0 gold"
+        const old = me && l && !me.upCost ? "Host must restart the server to upgrade" : "";
+        h += N.facCard(t, FAC[t], l, facDesc, c > 0 ? c : Infinity, p ? p.gold : 0, old);
       }
       return h + "</div>";
     }
