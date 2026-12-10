@@ -313,7 +313,7 @@ body:not(.world) #btn-surrender { display: none; }
 
 #doom { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; width: min(520px, calc(100% - 24px)); padding: 10px 14px 12px; background: rgba(40, 6, 4, .95); border: 1px solid #ff5a4a; box-shadow: 0 0 40px rgba(255, 50, 30, .3); animation: doom-pulse 1s steps(1) infinite; }
 .doom-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; color: #ff8a7a; text-transform: uppercase; letter-spacing: 1px; }
-.doom-head span { font-size: 11px; color: #c46a5e; }
+.doom-head > span { font-size: 11px; color: #c46a5e; }
 .doom-text { margin-top: 4px; font-size: 13px; color: #f0c4bc; }
 .doom-bar { height: 4px; margin-top: 9px; background: rgba(255, 255, 255, .1); }
 .doom-bar i { display: block; height: 100%; background: #ff5a4a; transition: width .3s linear; }

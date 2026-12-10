@@ -322,7 +322,7 @@ body:not(.world) #btn-surrender { display: none; }
 
 #doom { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; width: min(520px, calc(100% - 24px)); padding: 10px 14px 12px; background: rgba(40, 6, 4, .95); border: 1px solid #ff5a4a; box-shadow: 0 0 40px rgba(255, 50, 30, .3); animation: doom-pulse 1s steps(1) infinite; }
 .doom-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; color: #ff8a7a; text-transform: uppercase; letter-spacing: 1px; }
-.doom-head span { font-size: 11px; color: #c46a5e; }
+.doom-head > span { font-size: 11px; color: #c46a5e; }
 .doom-text { margin-top: 4px; font-size: 13px; color: #f0c4bc; }
 .doom-bar { height: 4px; margin-top: 9px; background: rgba(255, 255, 255, .1); }
 .doom-bar i { display: block; height: 100%; background: #ff5a4a; transition: width .3s linear; }
@@ -2644,7 +2644,17 @@ window.LAND_LINKS = [
       return { ok: false, msg: "Can't reach the world server.", down: true };
     }
   }
-  const move = (type, extra) => api("/api/move", { token, type, ...extra });
+  async function move(type, extra) {
+    const r = await api("/api/move", { token, type, ...extra });
+    if (r.msg === "Unknown player. Join again." && active) gone();
+    return r;
+  }
+  // kicked by the host, or the world was wiped
+  function gone() {
+    store.set(TOKEN_KEY, ""); token = null;
+    leave();
+    openJoin().then(() => { $("#join-msg").textContent = "You're no longer in this world. Join again with a name."; });
+  }
 
   async function probe() {
     const st = $("#world-status");
@@ -2713,6 +2723,7 @@ window.LAND_LINKS = [
     es = new EventSource("/api/stream?token=" + encodeURIComponent(token));
     es.onmessage = (e) => {
       const d = JSON.parse(e.data);
+      if (!d.me && active) return gone();
       pub = d.pub; me = d.me;
       skew = Date.now() - pub.now;
       if (firstState) {
@@ -2854,7 +2865,7 @@ window.LAND_LINKS = [
       $("#doom-text").textContent = `${claimed} of ${pub.total} countries are claimed. When the timer hits zero the map is wiped and the next simulation starts.` +
         (!lead ? "" : rows[1] && rows[1].lands === lead.lands ? ` Most land wins. It's tied at ${lead.lands}.`
           : ` Most land wins: ${lead.id === myId ? "you are" : lead.name + " is"} ahead with ${lead.lands}.`);
-      $("#doom-bar").style.width = Math.max(0, (100 * left) / pub.rules.endWarnMs) + "%";
+      $("#doom-bar").style.width = Math.max(0, (100 * left) / (pub.doom.ends - pub.doom.started)) + "%";
     } else $("#doom").hidden = true;
     if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
@@ -3001,7 +3012,7 @@ window.LAND_LINKS = [
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
       "CAUSE: NUCLEAR EXCHANGE",
-      `${e.claimed} OF ${pub.total} COUNTRIES WERE CLAIMED`,
+      `COUNTRIES CLAIMED: ${e.claimed} OF ${pub.total}`,
       "",
       "FINAL STANDINGS",
       ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),

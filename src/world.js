@@ -34,7 +34,17 @@
       return { ok: false, msg: "Can't reach the world server.", down: true };
     }
   }
-  const move = (type, extra) => api("/api/move", { token, type, ...extra });
+  async function move(type, extra) {
+    const r = await api("/api/move", { token, type, ...extra });
+    if (r.msg === "Unknown player. Join again." && active) gone();
+    return r;
+  }
+  // kicked by the host, or the world was wiped
+  function gone() {
+    store.set(TOKEN_KEY, ""); token = null;
+    leave();
+    openJoin().then(() => { $("#join-msg").textContent = "You're no longer in this world. Join again with a name."; });
+  }
 
   async function probe() {
     const st = $("#world-status");
@@ -103,6 +113,7 @@
     es = new EventSource("/api/stream?token=" + encodeURIComponent(token));
     es.onmessage = (e) => {
       const d = JSON.parse(e.data);
+      if (!d.me && active) return gone();
       pub = d.pub; me = d.me;
       skew = Date.now() - pub.now;
       if (firstState) {
@@ -244,7 +255,7 @@
       $("#doom-text").textContent = `${claimed} of ${pub.total} countries are claimed. When the timer hits zero the map is wiped and the next simulation starts.` +
         (!lead ? "" : rows[1] && rows[1].lands === lead.lands ? ` Most land wins. It's tied at ${lead.lands}.`
           : ` Most land wins: ${lead.id === myId ? "you are" : lead.name + " is"} ahead with ${lead.lands}.`);
-      $("#doom-bar").style.width = Math.max(0, (100 * left) / pub.rules.endWarnMs) + "%";
+      $("#doom-bar").style.width = Math.max(0, (100 * left) / (pub.doom.ends - pub.doom.started)) + "%";
     } else $("#doom").hidden = true;
     if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
@@ -391,7 +402,7 @@
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
       "CAUSE: NUCLEAR EXCHANGE",
-      `${e.claimed} OF ${pub.total} COUNTRIES WERE CLAIMED`,
+      `COUNTRIES CLAIMED: ${e.claimed} OF ${pub.total}`,
       "",
       "FINAL STANDINGS",
       ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),

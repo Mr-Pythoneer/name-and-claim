@@ -44,6 +44,27 @@ Rules (all the numbers live at the top of `server/server.js`):
   simulation begins. Players keep their names, colours and win counts.
 - The server checks every answer, so nobody can claim land from the browser console.
 
+### Host commands
+Type these into the terminal where the server is running (`help` lists them):
+
+| Command | What it does |
+|---|---|
+| `status` | simulation number, players online, how much is claimed |
+| `players` | every player's land, gold, troops and wins |
+| `nuke [seconds]` | start the nuclear-war countdown now (default 60 s) |
+| `nuke now` | end this simulation immediately and start the next |
+| `cancel` | stop a countdown |
+| `say <message>` | put a message in everyone's log |
+| `give <name> <amount> <gold\|troops\|hints>` | hand out (or take away, with a minus) resources |
+| `surrender <name>` | make a player give up all their land |
+| `kick <name>` | remove a player; their land is freed |
+| `rename <name> <new name>` | change a player's name |
+| `shield <name> <minutes>` | protect a player from attacks (0 removes it) |
+| `endat <percent>` | change when nuclear war starts, until the server restarts |
+| `wipe` | delete everything, players too (asks you to type `wipe yes`) |
+
+Names can be shortened as long as only one player matches (`kick bo` finds Bobby).
+
 Some school and office Wi-Fi blocks devices from reaching each other. If friends can't connect, try a phone hotspot,
 or put the same server on any host that runs Node.
 

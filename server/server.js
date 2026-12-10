@@ -15,6 +15,7 @@ const os = require("os");
 const path = require("path");
 const vm = require("vm");
 const crypto = require("crypto");
+const readline = require("readline");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = Number(process.env.PORT) || 8790;
@@ -139,7 +140,7 @@ function endSimulation(now) {
   W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top };
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
-  W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null;
+  W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
   W.log = [];
   const names = best.map((r) => r.name);
   log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
@@ -344,7 +345,8 @@ setInterval(() => {
     if (d && !landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
   }
   const claimed = Object.keys(W.owner).length;
-  if (!W.doom && claimed >= endAt()) {
+  if (claimed < endAt()) W.doomHold = false; // an admin "cancel" lasts until claims drop below the line
+  if (!W.doom && !W.doomHold && claimed >= endAt()) {
     W.doom = { started: now, ends: now + R.endWarnMs };
     log(`${claimed} of ${TOTAL} countries are claimed. Nuclear war in ${Math.round(R.endWarnMs / 1000)} seconds.`);
   }
@@ -472,5 +474,151 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log(`Name & Claim world is running.`);
   console.log(`  You:      http://localhost:${PORT}`);
   for (const a of addrs) console.log(`  Friends:  http://${a}:${PORT}   (same Wi-Fi)`);
-  console.log(`  Simulation ${String(W.sim).padStart(2, "0")}, ${endAt()} of ${TOTAL} claimed ends it. Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in server/world.json.`);
+  console.log(`  Simulation ${String(W.sim).padStart(2, "0")}, ${endAt()} of ${TOTAL} claimed ends it. Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in ${path.relative(process.cwd(), SAVE).startsWith("..") ? SAVE : path.relative(process.cwd(), SAVE)}.`);
 });
+
+
+// ---------- admin console: type commands into this terminal ----------
+const HELP = `
+  status                        simulation number, players, how much is claimed
+  players                       every player: land, gold, troops, wins, online
+  nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
+  nuke now                      end this simulation right away and start the next
+  cancel                        stop a countdown (it won't come back until claims drop below the line)
+  say <message>                 put a message in everyone's log
+  give <name> <amount> <gold|troops|hints>
+  surrender <name>              make a player give up all their land
+  kick <name>                   remove a player completely; their land is freed
+  rename <name> <new name>
+  shield <name> <minutes>       nobody can attack this player for a while
+  endat <percent>               change when nuclear war starts (now ${Math.round(R.endShare * 100)}%)
+  wipe                          delete the whole world, players too (asks first)
+  help                          this list
+`;
+function findPlayer(q) {
+  const all = Object.values(W.players), n = String(q || "").toLowerCase();
+  if (!n) return { err: "Which player?" };
+  const exact = all.find((p) => p.name.toLowerCase() === n);
+  if (exact) return { p: exact };
+  const some = all.filter((p) => p.name.toLowerCase().startsWith(n));
+  if (some.length === 1) return { p: some[0] };
+  return { err: some.length ? `"${q}" could be ${some.map((p) => p.name).join(", ")}.` : `No player called "${q}". Type "players" to see everyone.` };
+}
+function dropStreams(pid) {
+  for (const res of streams.get(pid) || []) res.end();
+  streams.delete(pid);
+}
+const sim2 = () => String(W.sim).padStart(2, "0");
+let wipeAsked = 0;
+const admin = {
+  help: () => HELP,
+  status() {
+    const claimed = Object.keys(W.owner).length;
+    const on = Object.keys(W.players).filter(online).length;
+    const np = Object.keys(W.players).length;
+    let out = `  Simulation ${sim2()}. ${np} ${np === 1 ? "player" : "players"}, ${on} online. ${claimed} of ${TOTAL} countries claimed; nuclear war at ${endAt()}.`;
+    if (W.doom) out += `\n  Nuclear war in ${Math.max(0, Math.ceil((W.doom.ends - Date.now()) / 1000))} s.`;
+    if (W.doomHold) out += `\n  The countdown is held (cancelled by you).`;
+    if ((W.history || []).length) out += `\n  Past simulations: ` + W.history.map((h) => `${String(h.sim).padStart(2, "0")}: ${(h.winners || [h.winner]).filter(Boolean).join(" & ") || "nobody"}`).join(", ");
+    return out;
+  },
+  players() {
+    const rows = Object.values(W.players).sort((a, b) => landsOf(b.id).length - landsOf(a.id).length);
+    if (!rows.length) return "  Nobody has joined yet.";
+    return "  NAME              LAND   GOLD  TROOPS  WINS  \n" + rows.map((p) =>
+      "  " + p.name.padEnd(16) + String(landsOf(p.id).length).padStart(6) + String(Math.floor(p.gold)).padStart(7) +
+      String(Math.floor(p.troops)).padStart(8) + String(p.wins || 0).padStart(6) + (online(p.id) ? "  online" : "")).join("\n");
+  },
+  nuke(arg) {
+    const now = Date.now();
+    if (arg === "now") { endSimulation(now); return `  Simulation ${String(W.sim - 1).padStart(2, "0")} is over. Simulation ${sim2()} has begun.`; }
+    const sec = arg ? Number(arg) : R.endWarnMs / 1000;
+    if (!(sec > 0 && sec <= 3600)) return "  Usage: nuke [seconds]   or   nuke now";
+    W.doom = { started: now, ends: now + sec * 1000 };
+    log(`Nuclear war in ${Math.round(sec)} seconds. Most land wins this simulation.`);
+    return `  Countdown started: ${Math.round(sec)} s. Type "cancel" to stop it.`;
+  },
+  cancel() {
+    if (!W.doom) return "  There's no countdown running.";
+    W.doom = null; W.doomHold = true;
+    log("The nuclear war was called off.");
+    return "  Countdown cancelled.";
+  },
+  say(...words) {
+    const msg = words.join(" ").trim().slice(0, 140);
+    if (!msg) return "  Usage: say <message>";
+    log(`Admin: ${msg}`);
+    return "  Sent.";
+  },
+  give(name, amount, what = "troops") {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const n = Number(amount);
+    if (!isFinite(n) || !["gold", "troops", "hints"].includes(what)) return "  Usage: give <name> <amount> <gold|troops|hints>";
+    const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99 }[what];
+    f.p[what] = Math.max(0, Math.min(cap, f.p[what] + n));
+    return `  ${f.p.name} now has ${Math.floor(f.p[what])} ${what}.`;
+  },
+  surrender(name) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const n = landsOf(f.p.id).length;
+    if (!n) return `  ${f.p.name} has no land.`;
+    freeLands(f.p.id); freshStart(f.p);
+    log(`${f.p.name} surrendered. ${n} ${n === 1 ? "country is" : "countries are"} free.`);
+    return `  Done. ${n} ${n === 1 ? "country" : "countries"} freed.`;
+  },
+  kick(name) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    freeLands(f.p.id);
+    delete W.players[f.p.id];
+    dropStreams(f.p.id);
+    log(`${f.p.name} was removed from the world.`);
+    return `  ${f.p.name} removed. They can join again with a new name.`;
+  },
+  rename(name, ...rest) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const nn = cleanName(rest.join(" "));
+    if (nn.length < 2) return "  Usage: rename <name> <new name>  (2 to 16 letters)";
+    if (Object.values(W.players).some((p) => p !== f.p && p.name.toLowerCase() === nn.toLowerCase())) return "  Someone already has that name.";
+    log(`${f.p.name} is now called ${nn}.`);
+    f.p.name = nn;
+    return "  Renamed.";
+  },
+  shield(name, minutes) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const m = Number(minutes);
+    if (!(m >= 0 && m <= 24 * 60)) return "  Usage: shield <name> <minutes>   (0 removes it)";
+    f.p.shieldUntil = m ? Date.now() + m * 60e3 : 0;
+    return m ? `  ${f.p.name} is protected for ${m} min.` : `  ${f.p.name}'s protection is off.`;
+  },
+  endat(pct) {
+    const v = Number(String(pct).replace("%", ""));
+    if (!(v >= 1 && v <= 100)) return `  Usage: endat <percent>   (now ${Math.round(R.endShare * 100)}%, which is ${endAt()} countries)`;
+    R.endShare = v / 100;
+    W.doomHold = false;
+    return `  Nuclear war now starts at ${v}% claimed (${endAt()} of ${TOTAL}). This lasts until the server restarts.`;
+  },
+  wipe(arg) {
+    if (arg !== "yes" || Date.now() > wipeAsked + 30e3) {
+      wipeAsked = Date.now();
+      return `  This deletes every player and all land, and can't be undone. Type "wipe yes" within 30 s to do it.`;
+    }
+    wipeAsked = 0;
+    for (const pid of [...streams.keys()]) dropStreams(pid);
+    W = blankWorld();
+    log("The world was wiped. Everyone starts fresh.");
+    return "  World wiped. Everyone will need to join again.";
+  },
+};
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "admin> " });
+rl.on("line", (line) => {
+  const [cmd, ...args] = line.trim().split(/\s+/);
+  if (cmd) {
+    const fn = admin[cmd.toLowerCase()];
+    try { console.log(fn ? fn(...args) : `  Unknown command "${cmd}". Type "help".`); }
+    catch (e) { console.log("  That didn't work: " + e.message); }
+    save(); broadcastSoon();
+  }
+  rl.prompt();
+});
+rl.on("close", () => {}); // no terminal attached (e.g. started in the background): the world keeps running
+setTimeout(() => { console.log('  Type "help" here for admin commands.'); rl.prompt(); }, 50);
