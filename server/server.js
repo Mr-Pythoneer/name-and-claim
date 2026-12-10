@@ -54,7 +54,7 @@ const R = {
   offlineDefence: 1.5,         // and are harder to attack (cost x1.5), so nobody gets wiped overnight
   troopCap: 600, goldCap: 3000,
   hintMax: 4, officeEverySec: 110,
-  endShare: 0.75,              // once 75% of the countries are claimed, nuclear war ends the simulation
+  endShare: 0.95,              // once 95% of the countries are claimed, nuclear war ends the simulation
   endWarnMs: 60e3,             // after a 60 s countdown everyone can see
   // no cyans or teals: the map's own land colour is cyan, so players need to stand out from it
   palette: ["#ffb000", "#ff4fd8", "#ff5555", "#f4f450", "#b6ff3a", "#e6e6e6", "#ff8a3d", "#b18cff",

@@ -39,7 +39,7 @@ Rules (all the numbers live at the top of `server/server.js`):
 - A capital can't be attacked while its owner holds anything else. A country that just changed hands is safe for 2 minutes.
 - If you lose everything you can start again anywhere unclaimed. You can also **Surrender** (top bar, click twice):
   all your land goes back to the world and you restart with starting gold and troops.
-- **Nuclear war:** once 75% of the world is claimed (57 of 76 countries), a 60-second countdown starts for everyone.
+- **Nuclear war:** once 95% of the world is claimed (73 of 76 countries), a 60-second countdown starts for everyone.
   When it ends, whoever holds the most land wins that simulation (ties share it), the map is wiped, and the next
   simulation begins. Players keep their names, colours and win counts.
 - The server checks every answer, so nobody can claim land from the browser console.
