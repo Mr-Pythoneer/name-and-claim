@@ -357,3 +357,21 @@ body:not(.world) #btn-ally { display: none; }
 .mem .mb button { padding: 2px 6px; font-size: 11.5px; }
 #panel button.armed { background: #5a1410; border-color: #ff5a4a; color: #fff; }
 .pl-more { padding: 2px 0 0 17px; font-size: 11.5px; color: var(--ink-2); }
+
+/* happiness, morale, supplies */
+.stat small.low, .stat b.low { color: #ff7a5c; }
+#stat-lands.over b, #stat-lands.over #s-admin { color: #ff7a5c; }
+#s-admin::before { content: "limit "; }
+#s-admin { margin-left: 4px; }
+@media (max-width: 1280px) { .stats { gap: 11px; } .stat small:not(#s-admin):not(#s-lands-t):not(#s-waters-t) { display: none; } }
+[data-mood="angry"].land { stroke: #ff7a5c; stroke-width: 1.4; }
+[data-mood="revolt"].land { stroke: #ff3b30; stroke-width: 2; animation: revolt-blink .8s steps(1) infinite; }
+@keyframes revolt-blink { 50% { stroke-opacity: .2; } }
+.mood { margin: 8px 0 4px; font-size: 13px; color: var(--ink-2); }
+.mood .bar { position: relative; height: 5px; margin-top: 4px; background: rgba(255, 255, 255, .1); }
+.mood .bar i { position: absolute; inset: 0 auto 0 0; background: #8fd18a; }
+.mood .bar i.mid { background: #e8c35a; }
+.mood .bar i.bad { background: #ff7a5c; }
+.mood .bar b { position: absolute; top: -3px; width: 2px; height: 11px; background: #fff; opacity: .7; }
+#panel .fest { display: block; width: 100%; margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { [data-mood="revolt"].land { animation: none; } }

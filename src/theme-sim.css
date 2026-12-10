@@ -177,6 +177,8 @@ html, body { background: var(--sim-bg); }
 /* someone else's land in reach keeps its owner's colour, with a dashed edge */
 [data-state~="owned"][data-state~="reach"].land { fill: var(--pc, var(--r2)); fill-opacity: .82; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-state~="ally"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 2 2; }
+[data-state~="reach"][data-state~="r0"].land { fill: var(--r0); } [data-state~="reach"][data-state~="r1"].land { fill: var(--r1); } [data-state~="reach"][data-state~="r2"].land { fill: var(--r2); }
+[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land { fill-opacity: .8; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-state="mine"].land { fill: var(--me); fill-opacity: .85; stroke: #ffd2bf; stroke-width: .8; }
 [data-state~="r0"].land, [data-state~="r1"].land, [data-state~="r2"].land { fill-opacity: .8; stroke: rgba(255, 255, 255, .45); }
 [data-state~="owned"].land { fill-opacity: .82; stroke: rgba(255, 255, 255, .5); }
@@ -293,3 +295,27 @@ body.doom #sim-fx::after { background: linear-gradient(to bottom, transparent, r
 body.doom #sim-fx::before { background-image: linear-gradient(rgba(255, 80, 60, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 80, 60, .06) 1px, transparent 1px); }
 body.doom .sea { stroke: rgba(255, 90, 74, .5); }
 body.doom #sim-mode { color: #ff8a7a; }
+
+/* training coach: the simulation operator talking to you */
+#coach { position: absolute; left: 12px; bottom: 64px; z-index: 6; width: min(340px, calc(100% - 24px)); padding: 12px 14px;
+  background: rgba(2, 12, 18, .96); border: 1px solid var(--sim); box-shadow: 0 0 18px rgba(92, 211, 234, .18); font-size: 13.5px; }
+#coach-step { font: 11px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--sim-3); }
+#coach h3 { margin: 4px 0 6px; font: 700 15px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: #e6f8fc; }
+#coach p { margin: 0 0 10px; line-height: 1.45; color: var(--sim-2); }
+#coach b { color: #fff; }
+#coach-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+body.training #side { display: none; }
+.coach-hl { outline: 1px solid var(--sim); outline-offset: 3px; animation: coach-hl 1s steps(1) infinite; }
+@keyframes coach-hl { 50% { outline-color: transparent; } }
+.train-card { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(0, 0, 0, .7); }
+.train-box { width: min(460px, calc(100% - 32px)); padding: 20px 22px; background: #0d0a03; border: 1px solid #ffb000; color: #ffcf6b;
+  font-family: var(--mono); box-shadow: 0 0 40px rgba(255, 176, 0, .15); }
+.train-tag { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #b98a2a; }
+.train-box h2 { margin: 6px 0 10px; font: 700 20px var(--mono); color: #ffd27a; }
+.train-box p { margin: 0 0 14px; line-height: 1.5; font-size: 13.5px; }
+.train-box .small { margin: 12px 0 0; font-size: 12px; color: #b98a2a; }
+.train-box .row { display: flex; gap: 10px; }
+.train-box button { font-family: var(--mono); border: 1px solid #ffb000; background: transparent; color: #ffd27a; padding: 8px 14px; cursor: pointer; }
+.train-box button.primary { background: #ffb000; color: #120c00; }
+@media (max-width: 760px) { #coach { position: fixed; bottom: auto; top: 110px; padding: 10px 12px; font-size: 13px; } #coach p { margin-bottom: 8px; } }
+@media (prefers-reduced-motion: reduce) { .coach-hl { animation: none; } }

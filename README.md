@@ -15,6 +15,19 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   Places you've missed come up more often.
 - Rival empires grow and invade. Name the country under attack to defend it.
 - Campaigns: the whole world, or one region (Americas, Europe, Africa, Asia & Oceania). Easy, Normal or Hard.
+- **Training (Simulation 00)**: a guided three-minute run on a corner of Africa. It's offered the first time someone
+  opens the site and can be replayed from Training on the menu.
+
+### Running an empire (solo and the shared world use the same rules, in `src/data/economy.js`)
+- **Supplies**: every claim costs supplies as well as troops, and every country you hold uses a little each second.
+  Your capital makes a trickle; **Factories** make more. Past about seven countries you need Factories to keep growing.
+- **Limit**: you can run 6 countries comfortably, plus 3 for each Map Office. Every country past the limit makes all
+  your land less happy.
+- **Happiness** (per country, 0–100): drops with distance from your capital, going past your limit and running out of
+  supplies; land you conquer starts unhappy. A **Plaza** raises it, and so does a **festival**: pay some gold and type
+  the country's name. Unhappy land pays less gold and troops. Below 15 it revolts: name it within 12 seconds or it breaks away.
+- **Morale** (per empire): right answers, won sieges and held invasions raise it; wrong answers and lost land lower it.
+  High morale makes claims cheaper and gives defenders less time against you (and you more time to defend in solo).
 
 ## The shared world (multiplayer)
 One map, everyone on it. One computer hosts it:
@@ -64,7 +77,8 @@ Type these into the terminal where the server is running (`help` lists them):
 | `nuke now` | end this simulation immediately and start the next |
 | `cancel` | stop a countdown |
 | `say <message>` | put a message in everyone's log |
-| `give <name> <amount> <gold\|troops\|hints>` | hand out (or take away, with a minus) resources |
+| `give <name> <amount> <gold\|troops\|hints\|supplies\|morale>` | hand out (or take away, with a minus) resources |
+| `mood <name> <0-100>` | set the happiness of all a player's land (under 15 starts revolts) |
 | `surrender <name>` | make a player give up all their land |
 | `kick <name>` | remove a player; their land is freed |
 | `rename <name> <new name>` | change a player's name |

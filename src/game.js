@@ -29,6 +29,9 @@
     americas: { name: "The Americas", regions: ["americas"], waters: window.REGION_WATERS.americas, rivals: 2 },
     europe: { name: "Europe", regions: ["europe"], waters: window.REGION_WATERS.europe, rivals: 2 },
     africa: { name: "Africa", regions: ["africa"], waters: window.REGION_WATERS.africa, rivals: 2 },
+    // Simulation 00, the guided training run (src/tutorial.js): a few countries, one scripted rival, never saved
+    training: { name: "Training", countries: ["kenya", "tanzania", "uganda", "ethiopia", "somalia", "sudan", "egypt", "drcongo", "malawi", "mozambique", "madagascar"],
+      regions: ["africa"], waters: ["indian", "redsea"], rivals: 1, training: true },
     asia_oceania: { name: "Asia & Oceania", regions: ["asia", "oceania"], waters: window.REGION_WATERS.asia_oceania, rivals: 2 },
   };
   const DIFF = {
@@ -41,8 +44,11 @@
     barracks: { name: "Barracks", cost: 25, desc: "+0.9 troops a second" },
     port: { name: "Port", cost: 30, desc: "Lets you chart the seas on this coast", coastal: true },
     fort: { name: "Fort", cost: 35, desc: "Saves this country from one rebellion or invasion" },
-    office: { name: "Map Office", cost: 60, desc: "Makes a hint token every couple of minutes", hints: true },
+    office: { name: "Map Office", cost: 60, desc: `Makes a hint token every couple of minutes. Raises your administration limit by ${ECON.adminPerOffice}`, hints: true },
+    factory: { ...ECON.buildings.factory },
+    plaza: { ...ECON.buildings.plaza },
   };
+  const REVOLT_GAP = 60; // game seconds before the same country can revolt again
   const RIVALS = [
     { id: "r0", name: "Teal Empire" },
     { id: "r1", name: "Ochre Empire" },
@@ -131,13 +137,14 @@
   let sel = null; // { type: "country"|"water", key }
   let event = null;
   let bonus = false;
+  let fest = null; // key of the country waiting for its festival answer
   let P = null; // practice state
   let camp = { countries: new Set(), waters: new Set() };
 
   function setCamp() {
     const c = CAMPAIGNS[S.campaign];
     camp = {
-      countries: new Set(Object.values(COUNTRIES).filter((x) => c.regions.includes(x.region)).map((x) => x.key)),
+      countries: new Set(c.countries || Object.values(COUNTRIES).filter((x) => c.regions.includes(x.region)).map((x) => x.key)),
       waters: new Set(c.waters),
     };
   }
@@ -147,8 +154,10 @@
       v: 1, campaign, diff, t: 0, gold: 30, troops: 18, hints: DIFF[diff].startHints, hintClock: 0,
       owner: {}, fac: {}, charted: {}, rivals: [], misses: {}, cooldown: {}, scouted: {}, hinted: {},
       nextReview: 1e9, recent: [], queue: [], started: false, homeland: null, lakes: [], over: false, paused: false,
+      supplies: ECON.startSupplies, morale: ECON.moraleStart, happy: {}, festCd: {}, revoltCd: {},
       stats: { right: 0, wrong: 0, claimed: 0, defended: 0, lost: 0, charted: 0 },
     };
+    if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -156,7 +165,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; sel = null;
+    event = null; bonus = false; fest = null; sel = null;
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -200,21 +209,61 @@
     let c = 6 + Math.floor(myLands().length * 1.1);
     if (S.owner[key]) c = c * 2 + 4;
     if (how === "sea") c += 3;
-    return c;
+    return Math.ceil(c * ECON.costMult(S.morale));
   }
+  const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
   const chartCost = () => 15 + 5 * chartedCount();
   const facCost = (type) => Math.round(FAC[type].cost * (1 + 0.15 * countFac(type)));
   function rates() {
-    const owned = myLands().length;
-    return {
-      gold: 0.6 + 0.22 * owned + 1.2 * countFac("market") + 0.7 * chartedCount(),
-      troops: 0.5 + 0.12 * owned + 0.9 * countFac("barracks"),
-    };
+    const lands = myLands();
+    let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5;
+    for (const k of lands) {
+      const m = ECON.incomeMult(happyOf(k)), f = facOf(k);
+      gold += m * (0.22 + (f.market ? 1.2 : 0));
+      troops += m * (0.12 + (f.barracks ? 0.9 : 0));
+    }
+    return { gold, troops, supplies: ECON.baseSupplies + ECON.factorySupplies * countFac("factory") - ECON.upkeep * lands.length };
+  }
+
+  // ---------- happiness, morale, administration ----------
+  const happyOf = (k) => (S.happy[k] == null ? ECON.happyStart : S.happy[k]);
+  const adminCap = () => ECON.adminCap(countFac("office"));
+  const overCap = () => Math.max(0, myLands().length - adminCap());
+  const isShort = (r) => S.supplies <= 0 && (r || rates()).supplies < 0;
+  const addMorale = (what) => { S.morale = ECON.clampMorale(S.morale + ECON.morale[what]); };
+  const moraleWord = (m) => (m >= 75 ? "high" : m >= 45 ? "steady" : "low");
+  let hopCache = { home: undefined, dist: {} };
+  function hopsTo(k) {
+    if (!S.homeland) return 6;
+    if (hopCache.home !== S.homeland) hopCache = { home: S.homeland, dist: ECON.hops(S.homeland, LAND) };
+    return ECON.hopsOf(hopCache.dist, k);
+  }
+  const happyTarget = (k, r) => ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over: overCap(), short: isShort(r) });
+  const festCost = () => ECON.festivalCost(myLands().length);
+  function moodOf(k) {
+    if (!mine(k)) return false;
+    if (event && event.key === k && event.kind === "revolt") return "revolt";
+    return happyOf(k) < 30 ? "angry" : false;
+  }
+  let moodShown = {};
+  function happyTick(dt, r) {
+    const over = overCap(), short = isShort(r), step = ECON.happyDrift * dt;
+    for (const k of myLands()) {
+      const h = happyOf(k);
+      const t = ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over, short });
+      S.happy[k] = h < t ? Math.min(t, h + step) : Math.max(t, h - step);
+      if (k !== S.homeland && S.happy[k] < ECON.revoltBelow && (S.revoltCd[k] || 0) <= S.t && !(event && event.key === k)) {
+        if (queueEvent({ kind: "revolt", type: "country", key: k })) S.revoltCd[k] = S.t + REVOLT_GAP;
+      }
+      const m = moodOf(k);
+      if (moodShown[k] !== m) { moodShown[k] = m; map.setCountry(k, { "data-mood": m }); }
+    }
   }
 
   // ---------- painting ----------
   function paint() {
     if (mode === "campaign") {
+      moodShown = {};
       for (const k of map.countryKeys) {
         let st;
         if (!camp.countries.has(k)) st = "out";
@@ -227,6 +276,7 @@
           "data-sel": sel && sel.type === "country" && sel.key === k,
           "data-flash": event && event.key === k ? event.kind : false,
           "data-fort": mine(k) && facOf(k).fort ? "1" : false,
+          "data-mood": (moodShown[k] = moodOf(k)),
         });
       }
       for (const w of window.WATER_ROWS) {
@@ -252,7 +302,16 @@
     $("#s-troops").textContent = fmt(S.troops);
     $("#s-troops-r").textContent = "+" + r.troops.toFixed(1) + "/s";
     $("#s-hints").textContent = S.hints;
-    $("#s-lands").textContent = myLands().length;
+    const lands = myLands().length, sr = r.supplies.toFixed(Math.abs(r.supplies) < 0.1 && r.supplies ? 2 : 1);
+    $("#s-supplies").textContent = fmt(S.supplies);
+    $("#s-supplies").classList.toggle("low", S.started && S.supplies < ECON.claimSupplies(lands, false));
+    $("#s-supplies-r").textContent = (sr.startsWith("-") ? sr : "+" + sr) + "/s";
+    $("#s-morale").textContent = Math.round(S.morale);
+    $("#s-morale").classList.toggle("low", S.morale < 35);
+    $("#s-morale-w").textContent = moraleWord(S.morale);
+    $("#s-admin").textContent = adminCap();
+    $("#stat-lands").classList.toggle("over", lands > adminCap());
+    $("#s-lands").textContent = lands;
     $("#s-waters").textContent = chartedCount();
     if (event) {
       const left = Math.max(0, event.until - S.t);
@@ -263,7 +322,7 @@
 
   // ---------- selection & panel ----------
   function select(type, key) {
-    if (bonus) bonus = false;
+    bonus = false; fest = null;
     sel = { type, key };
     paint();
     updatePanel();
@@ -273,7 +332,7 @@
   function deselect() {
     if (mode === "world") return WM().onEmpty();
     if (mode !== "campaign") return;
-    sel = null; bonus = false;
+    sel = null; bonus = false; fest = null;
     paint(); updatePanel();
   }
   function onCountryClick(k) {
@@ -309,7 +368,8 @@
   }
 
   function currentPrompt() {
-    if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
+    if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
+    if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
     if (!sel) return "Click a lit country next to your land, or a sea marker.";
@@ -324,7 +384,7 @@
     if (!how) return "Out of reach. Claim a country next to it, or chart a sea that touches it.";
     const left = (S.cooldown[k] || 0) - S.t;
     if (left > 0) return `Your scouts are regrouping. Try again in ${Math.ceil(left)}s.`;
-    return `Name this country to claim it (${claimCost(k, how)} troops${how === "sea" ? ", by sea" : ""}).`;
+    return `Name this country to claim it (${claimCost(k, how)} troops, ${supplyCost(k)} supplies${how === "sea" ? ", by sea" : ""}).`;
   }
 
   function panelHTML() {
@@ -342,18 +402,20 @@
       return `<h3>Uncharted water</h3><p class="sub">${canChart(k) ? `Name it to chart a route. Costs ${chartCost()} gold.` : "You need a Port on one of its shores."}</p>`;
     }
     if (mine(k)) {
-      const hidden = event && event.key === k;
+      const hidden = (event && event.key === k) || fest === k;
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${hidden ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
-      h += `<p class="sub">${coasts ? `Coastal: on ${coasts} of the listed waters.` : "Landlocked."}</p><div class="facs">`;
+      h += `<p class="sub">${coasts ? `Coastal: on ${coasts} of the listed waters.` : "Landlocked."}</p>`;
+      h += moodHTML(k) + `<div class="facs">`;
       for (const type in FAC) {
         const def = FAC[type];
         if (def.coastal && !coasts) continue;
-        if (def.hints && DIFF[S.diff].hintMax === 0) continue;
-        if (f[type]) { h += `<div class="fac built"><b>${def.name}</b><small>${def.desc}</small><span>Built</span></div>`; continue; }
+        // on Hard there are no hints, but a Map Office still raises the administration limit
+        const desc = def.hints && DIFF[S.diff].hintMax === 0 ? `Raises your administration limit by ${ECON.adminPerOffice}` : def.desc;
+        if (f[type]) { h += `<div class="fac built"><b>${def.name}</b><small>${desc}</small><span>Built</span></div>`; continue; }
         const cost = facCost(type);
-        h += `<button class="fac" data-build="${type}" ${S.gold < cost ? "disabled" : ""}><b>${def.name}</b><small>${def.desc}</small><span>${cost} gold</span></button>`;
+        h += `<button class="fac" data-build="${type}" ${S.gold < cost ? "disabled" : ""}><b>${def.name}</b><small>${desc}</small><span>${cost} gold</span></button>`;
       }
       return h + "</div>";
     }
@@ -362,16 +424,74 @@
     let h = `<h3>${owner ? `Held by the ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.</p>`;
     if (!how) return h + `<p class="sub">Out of reach.</p>`;
-    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops.${owner ? " Rival lands cost double." : ""}</p>`;
+    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? " Rival lands cost double." : ""}</p>`;
     if (S.scouted[k]) h += `<p class="sub">Scouted. You've seen its name.</p>`;
     return h;
+  }
+
+  function moodHTML(k) {
+    const h = Math.round(happyOf(k)), t = Math.round(happyTarget(k));
+    const why = [];
+    if (S.homeland === k) why.push("your capital");
+    else if (!S.homeland) why.push("you have no capital");
+    else {
+      const n = hopsTo(k);
+      why.push(hopCache.dist[k] === undefined ? "overseas, no land route to your capital" : `${n} ${n === 1 ? "hop" : "hops"} from your capital`);
+    }
+    if (facOf(k).plaza) why.push("a Plaza");
+    const over = overCap();
+    if (over) why.push(`${over} over your limit`);
+    if (isShort()) why.push("no supplies");
+    let out = `<div class="mood">Happiness ${h} · ${ECON.moodWord(h)}<div class="bar"><i class="${h >= 60 ? "" : h >= 30 ? "mid" : "bad"}" style="width:${h}%"></i><b style="left:${t}%"></b></div></div>`;
+    out += `<p class="sub">Heading for ${t}: ${why.join(", ")}.</p>`;
+    const cd = Math.ceil((S.festCd[k] || 0) - S.t), cost = festCost();
+    if (fest === k) out += `<button class="fest" disabled>Type this country's name to hold the festival</button>`;
+    else if (cd > 0) out += `<button class="fest" disabled>Festival again in ${cd}s</button>`;
+    else out += `<button class="fest" data-act="festival" ${S.gold < cost ? "disabled" : ""}>Hold a festival <small>${cost} gold, +${ECON.festivalBoost} happiness</small></button>`;
+    return out;
+  }
+
+  function startFestival(k) {
+    if (!mine(k) || event) return;
+    const cost = festCost();
+    if ((S.festCd[k] || 0) > S.t) return feedback("Too soon for another festival here.", "info");
+    if ((S.cooldown[k] || 0) > S.t) return feedback(`Wait ${Math.ceil(S.cooldown[k] - S.t)}s, then try again.`, "info");
+    if (S.gold < cost) return feedback(`Not enough gold. A festival costs ${cost}.`, "bad");
+    fest = k;
+    updatePanel();
+    feedback("Name this country to hold the festival.", "info");
+    ui.input.focus();
+  }
+  function festAnswer(text) {
+    const k = fest, cost = festCost();
+    fest = null;
+    if (!mine(k)) { updatePanel(); return; }
+    if (S.gold < cost) { updatePanel(); return feedback(`Not enough gold. A festival costs ${cost}.`, "bad"); }
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      const lost = Math.ceil(cost / 2);
+      S.gold = Math.max(0, S.gold - lost);
+      hud(true); updatePanel();
+      return miss(k, res, `The festival fell flat (-${lost} gold). `);
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    S.gold -= cost;
+    S.happy[k] = Math.min(100, happyOf(k) + ECON.festivalBoost);
+    S.festCd[k] = S.t + ECON.festivalCooldownMs / 1000;
+    feedback(`A festival in ${COUNTRIES[k].name}. Happiness is now ${Math.round(S.happy[k])}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
+    map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
+    paint(); hud(true); updatePanel();
+    save();
   }
 
   ui.panel.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b || mode !== "campaign") return;
     if (b.dataset.build) build(sel.key, b.dataset.build);
-    if (b.dataset.act === "lakes") { bonus = true; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
+    if (b.dataset.act === "festival" && sel) startFestival(sel.key);
+    if (b.dataset.act === "lakes") { bonus = true; fest = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
   });
 
   function build(k, type) {
@@ -395,6 +515,7 @@
     if (mode === "world") return WM().submit(text);
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
+    if (fest) return festAnswer(text);
     if (bonus) return lakeAnswer(text);
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
     if (sel.type === "water") return chartAnswer(sel.key, text);
@@ -415,6 +536,7 @@
     S.misses[k] = (S.misses[k] || 0) + 1;
     S.stats.wrong++;
     if (S.misses[k] === 1) Mastery.record(k, false);
+    if (S.started) addMorale("wrong");
     let msg = wrongTyped(res) + (penaltyText || "");
     const D = DIFF[S.diff];
     if (S.misses[k] >= D.revealAfter) {
@@ -436,6 +558,8 @@
     if ((S.cooldown[k] || 0) > S.t) return feedback(`Scouts regrouping. ${Math.ceil(S.cooldown[k] - S.t)}s left.`, "info");
     const cost = claimCost(k, how);
     if (S.troops < cost) return feedback(`Not enough troops. You need ${cost}.`, "bad");
+    const sup = supplyCost(k);
+    if (S.supplies < sup) return feedback(`Not enough supplies. You need ${sup}. Build a Factory, or wait.`, "bad");
     const res = Answer.check(INDEX, text, k);
     if (!res.ok) {
       if (!S.started) return miss(k, res, "");
@@ -446,9 +570,15 @@
     }
     Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
     S.stats.right++;
+    const prev = S.owner[k];
+    if (S.started) {
+      if (!S.misses[k] && !S.scouted[k]) addMorale("right");
+      if (prev) addMorale("siegeWon");
+    }
     delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
     S.troops -= cost;
-    const prev = S.owner[k];
+    S.supplies = Math.max(0, S.supplies - sup);
+    S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
     S.owner[k] = "p";
     S.stats.claimed++;
     map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
@@ -457,7 +587,7 @@
       S.homeland = k;
       S.fac[k] = { barracks: 1, ...(campCoasts(k).length ? { port: 1 } : {}) };
       spawnRivals();
-      S.nextReview = S.t + 45;
+      S.nextReview = S.training ? 1e9 : S.t + 45; // training has no surprise reviews: the coach runs the events
       feedback(`${COUNTRIES[k].name} is your homeland. Now take its neighbours.`, "ok");
     } else {
       feedback(`Claimed ${theName(k)}${prev ? ` from the ${rivalName(prev)}` : ""}.${res.typo ? " (Check the spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
@@ -483,6 +613,7 @@
     }
     Mastery.record(w, true, S.hinted[w] || S.scouted[w]);
     S.stats.right++; S.stats.charted++;
+    if (!S.misses[w] && !S.scouted[w]) addMorale("right");
     delete S.misses[w]; delete S.scouted[w]; delete S.hinted[w];
     S.gold -= cost;
     S.charted[w] = true;
@@ -516,7 +647,7 @@
   $("#btn-hint").addEventListener("click", () => {
     if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
-    const k = event ? event.key : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))) ? sel.key : null;
+    const k = event ? event.key : fest ? fest : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
     if (S.hints <= 0) return feedback("No hint tokens. A Map Office makes more.", "bad");
     S.hints--;
@@ -529,23 +660,26 @@
 
   // ---------- events: unrest, storms, invasions ----------
   function queueEvent(ev) {
-    if (S.queue.some((q) => q.key === ev.key) || (event && event.key === ev.key)) return;
+    if (S.queue.some((q) => q.key === ev.key) || (event && event.key === ev.key)) return false;
     S.queue.push(ev);
+    return true;
   }
   function startEvent(ev) {
     const D = DIFF[S.diff];
-    const total = ev.kind === "invasion" ? D.reviewTime + 3 : D.reviewTime;
+    // high morale gives your defenders more time against an invasion
+    const total = ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
     event = { ...ev, until: S.t + total, total, tries: 0 };
-    sel = null; bonus = false;
+    sel = null; bonus = false; fest = null;
     ui.input.value = "";
     const A = $("#alert");
     A.hidden = false;
     A.dataset.kind = ev.kind;
-    $("#alert-kind").textContent = ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : "Unrest";
+    $("#alert-kind").textContent = ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
     $("#alert-text").textContent =
       ev.kind === "invasion" ? "Name the flashing country to rally its defenders."
         : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
-          : "One of your lands is about to rebel. Name the flashing country to keep it.";
+          : ev.kind === "revolt" ? "Name the flashing country before its people break away."
+            : "One of your lands is about to rebel. Name the flashing country to keep it.";
     map.ensureVisible(ev.key, ev.type === "water");
     if (ev.type === "country") map.raise(ev.key);
     paint(); updatePanel(); hud(true);
@@ -564,7 +698,8 @@
     if (res.ok) {
       Mastery.record(ev.key, true, ev.hinted);
       S.stats.right++;
-      if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
+      if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; addMorale("defended"); feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
+      else if (ev.kind === "revolt") { S.happy[ev.key] = Math.max(happyOf(ev.key), ECON.revoltCalm); feedback(`${PLACES[ev.key].name}: the revolt is over. Happiness is back to ${Math.round(S.happy[ev.key])}.`, "ok"); }
       else { S.gold += 6; feedback(`${PLACES[ev.key].name}: order restored. +6 gold.`, "ok"); }
       return endEvent();
     }
@@ -587,8 +722,9 @@
       feedback(`${prefix}It was ${name}. Its Fort held, but the Fort is gone now.`, "bad");
     } else {
       delete S.fac[k];
-      if (ev.kind === "invasion") { S.owner[k] = ev.rival; feedback(`${prefix}It was ${name}. The ${rivalName(ev.rival)} took it.`, "bad"); }
-      else { delete S.owner[k]; feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
+      delete S.happy[k];
+      if (ev.kind === "invasion") { S.owner[k] = ev.rival; addMorale("lost"); feedback(`${prefix}It was ${name}. The ${rivalName(ev.rival)} took it.`, "bad"); }
+      else { delete S.owner[k]; if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
       S.stats.lost++;
       if (S.homeland === k) S.homeland = null;
     }
@@ -619,6 +755,11 @@
     return [...out];
   }
   function spawnRivals() {
+    if (S.training) { // one rival sitting to the north that never moves on its own
+      S.owner.sudan = "r0"; S.owner.egypt = "r0";
+      S.rivals = [{ id: "r0", start: "sudan", alive: true, nextMove: 1e9, nextAttack: 1e9 }];
+      return;
+    }
     const n = CAMPAIGNS[S.campaign].rivals;
     const home = map.centroid(S.homeland);
     const taken = new Set([S.homeland, ...LAND[S.homeland]]);
@@ -703,6 +844,9 @@
     const r = rates();
     S.gold = Math.min(99999, S.gold + r.gold * dt);
     S.troops = Math.min(9999, S.troops + r.troops * dt);
+    S.supplies = Math.max(0, Math.min(ECON.supplyCap, S.supplies + r.supplies * dt));
+    S.morale += Math.sign(ECON.moraleRest - S.morale) * Math.min(Math.abs(ECON.moraleRest - S.morale), ECON.moraleDrift * dt);
+    happyTick(dt, r);
     const D = DIFF[S.diff], offices = countFac("office");
     if (D.hintMax && offices) {
       S.hintClock += dt * offices;
@@ -711,7 +855,7 @@
     if (event) { if (S.t >= event.until) failEvent("Too slow. "); }
     else if (S.queue.length) {
       const ev = S.queue.shift();
-      const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "invasion" ? mine(ev.key) && S.owner[ev.key] : mine(ev.key);
+      const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
       if (still) startEvent(ev);
     }
     if (S.t >= S.nextReview) { scheduleReview(); S.nextReview = S.t + rand(...D.review); }
@@ -736,12 +880,17 @@
   window.addEventListener("pagehide", () => save());
 
   function save() {
-    if (!S || S.over || mode !== "campaign") return;
+    if (!S || S.over || mode !== "campaign" || S.training) return;
     store.set(SAVE_KEY, { ...S, queue: [], paused: false });
   }
   function load() {
     const s = store.get(SAVE_KEY);
     if (!s || s.v !== 1 || s.over || !CAMPAIGNS[s.campaign] || !DIFF[s.diff]) return null;
+    // saves from before supplies, morale and happiness
+    if (typeof s.supplies !== "number") s.supplies = ECON.startSupplies;
+    if (typeof s.morale !== "number") s.morale = ECON.moraleStart;
+    s.happy = s.happy || {}; s.festCd = s.festCd || {}; s.revoltCd = s.revoltCd || {};
+    for (const k in s.owner) if (s.owner[k] === "p" && s.happy[k] == null) s.happy[k] = ECON.happyStart;
     return s;
   }
 
@@ -750,7 +899,7 @@
     if (e.key === "Escape") {
       if (!$("#scr-atlas").hidden) return closeAtlas();
       if (mode === "world") return WM().onEmpty();
-      if (mode === "campaign") { if (bonus) { bonus = false; updatePanel(); } else deselect(); }
+      if (mode === "campaign") { if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); } else if (bonus) { bonus = false; updatePanel(); } else deselect(); }
     }
     // arrow keys move through menu lines and option rows
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.body.classList.contains("screen-open")) {
@@ -802,7 +951,7 @@
   function startPractice(keys) {
     if (mode === "campaign") save();
     mode = "practice";
-    event = null; bonus = false; sel = null;
+    event = null; bonus = false; fest = null; sel = null;
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;
     document.body.classList.add("practicing");
@@ -813,7 +962,7 @@
     ui.skip.hidden = false;
     P = { queue: shuffle([...keys]), idx: 0, right: [], wrong: [], wait: false };
     buildJump();
-    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", "data-sel": false, "data-flash": false, "data-fort": false });
+    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", "data-sel": false, "data-flash": false, "data-fort": false, "data-mood": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
     feedback("", "info");
     practiceShow();
@@ -969,9 +1118,25 @@
     setMode(m) {
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       mode = m;
+      fest = null;
+      for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
       $("#alert").hidden = true;
       $("#paused-veil").hidden = true;
       document.body.classList.remove("practicing");
+    },
+    startTraining() {
+      if (mode === "world") WM().leave();
+      if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
+      newCampaign("training", "easy");
+      feedback("Training: follow the Simulation 00 box.", "info");
+    },
+    quitTraining() {
+      if (!S || !S.training) return toTitle();
+      S.over = true;
+      event = null; fest = null; S.queue = [];
+      $("#alert").hidden = true;
+      mode = "title";
+      toTitle();
     },
   };
 
@@ -981,9 +1146,9 @@
   for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain" });
   if (window.SimFX) {
     const lands = Object.keys(PLACES).filter((k) => Mastery.level(k) >= 1).length;
-    window.SimFX.boot(show, { known: lands, total: Object.keys(PLACES).length }).then(toTitle);
-  } else toTitle();
+    window.SimFX.boot(show, { known: lands, total: Object.keys(PLACES).length }).then(() => { toTitle(); window.Training && window.Training.offer(); });
+  } else { toTitle(); window.Training && window.Training.offer(); }
 
   // test hook for automated checks (no effect on play)
-  window.__nc = { get S() { return S; }, get event() { return event; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
+  window.__nc = { get S() { return S; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
 })();

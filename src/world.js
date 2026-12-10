@@ -14,7 +14,8 @@
   };
   const FAC = {
     market: ["Market", "+1.2 gold a second"], barracks: ["Barracks", "+0.9 troops a second"], port: ["Port", "Lets you chart the water here"],
-    fort: ["Fort", "Makes it cost 15 more to attack"], office: ["Map Office", "Makes hint tokens"],
+    fort: ["Fort", "Makes it cost 15 more to attack"], office: ["Map Office", `Makes hint tokens, and lets you run ${ECON.adminPerOffice} more countries`],
+    factory: [ECON.buildings.factory.name, ECON.buildings.factory.desc], plaza: [ECON.buildings.plaza.name, ECON.buildings.plaza.desc],
   };
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
@@ -157,8 +158,14 @@
   function siegeTime(defId) {
     const a = myPlayer(), d = player(defId), R = pub.rules;
     if (!a || !d || !R.siegeMin) return R.siegeMs;
-    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)))) / 100) * 100;
+    const m = me ? ECON.siegeMult(me.morale) : 1;
+    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)) * m)) / 100) * 100;
   }
+  // what a claim costs me right now: troops scaled by morale, plus supplies
+  const troopCost = (base) => (me ? Math.ceil(base * me.costMult) : base);
+  const supCost = (attack) => (me ? me.claimSupplies[attack ? 1 : 0] : 0);
+  const myRevolt = () => pub && (pub.revolts || []).filter((v) => v.owner === myId && v.ends > now() && v.tries < 2).sort((a, b) => a.ends - b.ends)[0];
+  const happy = (k) => (pub.happy && pub.happy[k] !== undefined ? pub.happy[k] : ECON.happyStart);
   const secs = (ms) => (ms / 1000).toFixed(ms % 1000 ? 1 : 0) + "s";
   const myAlliance = () => pub && (pub.alliances || []).find((a) => a.members.includes(myId));
   const allianceOfP = (pid) => pub && (pub.alliances || []).find((a) => a.members.includes(pid));
@@ -197,7 +204,7 @@
   function draw() {
     if (!active || !pub) return;
     const p = myPlayer();
-    const def = defending();
+    const def = defending(), rv = myRevolt();
     if (gaveUp && !myLands().length) { gaveUp = false; hadLands = false; } // the surrender has reached us
     else if (!gaveUp && myLands().length) hadLands = true;
 
@@ -212,8 +219,9 @@
         style: o ? `--pc:${player(o)?.color || "#888"}` : null,
         "data-sel": sel && sel.type === "country" && sel.key === k,
         "data-siege": s ? "1" : false,
-        "data-flash": def && def.country === k ? "siege" : false,
+        "data-flash": def && def.country === k ? "siege" : rv && rv.country === k ? "unrest" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
+        "data-mood": o !== myId ? false : rv && rv.country === k ? "revolt" : happy(k) < 30 ? "angry" : false,
       });
     }
     for (const w of window.WATER_ROWS) {
@@ -232,6 +240,17 @@
       $("#s-troops-r").textContent = "+" + p.rates.troops.toFixed(1) + "/s";
       $("#s-hints").textContent = p.hints;
       $("#s-lands").textContent = p.lands;
+      if (me) {
+        const need = supCost(false);
+        $("#s-supplies").textContent = me.supplies;
+        $("#s-supplies").classList.toggle("low", me.supplies < need);
+        $("#s-supplies-r").textContent = (me.supplyRate >= 0 ? "+" : "") + me.supplyRate.toFixed(1) + "/s";
+        $("#s-morale").textContent = me.morale;
+        $("#s-morale").classList.toggle("low", me.morale < 35);
+        $("#s-morale-w").textContent = me.morale >= 75 ? "high" : me.morale >= 45 ? "steady" : "low";
+        $("#s-admin").textContent = me.adminCap;
+        $("#stat-lands").classList.toggle("over", p.lands > me.adminCap);
+      }
       $("#s-waters").textContent = charted().length;
     }
     $("#btn-surrender").hidden = !myLands().length;
@@ -299,6 +318,18 @@
         : `Under siege: ${player(def.attacker)?.name || "someone"}`;
       $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege." : "Type the name of the flashing country to break the siege.";
       $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / (def.ends - def.started)) + "%";
+    } else if (rv) {
+      if (shownSiege !== "rv" + rv.country + rv.started) {
+        shownSiege = "rv" + rv.country + rv.started;
+        map.ensureVisible(rv.country, false);
+        map.raise(rv.country);
+        if (!N.coarse) ui.input.focus();
+      }
+      A.hidden = false;
+      A.dataset.kind = "unrest";
+      $("#alert-kind").textContent = "Revolt";
+      $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : "Your people are angry. Name the flashing country before it breaks away.";
+      $("#alert-bar").style.width = Math.max(0, (100 * (rv.ends - now())) / (rv.ends - rv.started)) + "%";
     } else if (att) {
       A.hidden = false;
       A.dataset.kind = "attacking";
@@ -318,6 +349,8 @@
   function prompt() {
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
+    if (myRevolt()) return "<b>Revolt:</b> name the flashing country before it breaks away.";
+    if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
@@ -331,7 +364,7 @@
       if (canChart(k)) return `Name this water to chart it (${me ? me.chartCost : "?"} gold).`;
       return "You need a Port on this water's coast to chart it.";
     }
-    if (mine(k)) return "Your land.";
+    if (mine(k)) return happy(k) < 30 ? "Your land. Its people are unhappy: a Plaza or a festival will help." : "Your land.";
     if (isAlly(pub.owner[k])) return siegeOn(k) ? "Your ally is under siege here. Name it to help." : "Your ally's land. You can expand through it.";
     const how = reach(k);
     if (!how) return "Out of reach. Take a country next to it, or chart a sea that touches it.";
@@ -339,9 +372,9 @@
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || `Name it to lay siege (${pub.costs[k]} troops). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.`;
+      return why || `Name it to lay siege (${troopCost(pub.costs[k])} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.`;
     }
-    return `Name it to take it (${me ? me.claimCost + (how === "sea" ? 3 : 0) : "?"} troops${how === "sea" ? ", by sea" : ""}).`;
+    return `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).`;
   }
 
   let panelSig = "";
@@ -366,10 +399,11 @@
     }
     const o = pub.owner[k], g = pub.garrison[k] || 0, s = siegeOn(k);
     if (o === myId) {
-      const d = defending();
-      const hide = d && d.country === k;
+      const d = defending(), rv = myRevolt();
+      const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
       let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      h += moodHTML(k, p);
       h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
@@ -404,10 +438,32 @@
     return `<h3>Unclaimed land</h3><p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
   }
 
+  function moodHTML(k, p) {
+    const hv = happy(k), hops = p && p.home ? ECON.hopsOf(ECON.hops(p.home, LAND), k) : 6;
+    const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
+    const t = ECON.target({ plaza: fac(k).plaza, hops, over, short });
+    const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", fac(k).plaza ? "a Plaza" : "",
+      over ? `${over} over your limit` : "", short ? "no supplies" : ""].filter(Boolean).join(", ");
+    const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
+    let h = `<div class="mood">Happiness ${hv} · ${ECON.moodWord(hv)}, heading to ${Math.round(t)} (${why}).` +
+      `<div class="bar"><i class="${cls}" style="width:${hv}%"></i><b style="left:${t}%"></b></div></div>`;
+    if (hv < 60 && ECON.incomeMult(hv) < 1) h += `<p class="sub">Paying ${Math.round(ECON.incomeMult(hv) * 100)}% of its gold and troops.</p>`;
+    const cool = me && me.festCool[k] ? Math.ceil((me.festCool[k] - now()) / 1000) : 0;
+    if (sel.fest) h += `<p class="sub"><b>Type this country's name</b> to hold the festival. A wrong name wastes half the gold.</p>`;
+    else h += `<button class="fest" data-act="festival" ${cool > 0 || !me || p.gold < me.festCost ? "disabled" : ""}>${cool > 0 ? `Next festival in ${cool}s` : `Hold a festival: ${me ? me.festCost : "?"} gold, +${ECON.festivalBoost} happiness`}</button>`;
+    return h;
+  }
+
   ui.panel.addEventListener("click", async (e) => {
     if (!active || !sel) return;
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.act === "festival") {
+      sel = { type: "country", key: sel.key, fest: true };
+      feedback("Type the country's name to hold the festival.", "info");
+      if (!N.coarse) ui.input.focus();
+      return render();
+    }
     let r;
     const d = b.dataset;
     if (d.invite) r = await move("allyInvite", { player: d.invite });
@@ -566,6 +622,13 @@
     if (!pub) return;
     const def = defending();
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country);
+    const rv = myRevolt();
+    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country);
+    if (sel && sel.fest) {
+      const k = sel.key;
+      sel = { type: "country", key: k };
+      return handle(await move("festival", { country: k, answer: text }), k);
+    }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
     if (!myLands().length) {

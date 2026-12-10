@@ -27,10 +27,10 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/economy.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
-const D = ctx.window, Answer = D.Answer;
+const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
 const COUNTRIES = {}, WATERS = {}, PLACES = {};
 for (const [key, , name, region, aliases] of D.COUNTRY_ROWS) COUNTRIES[key] = PLACES[key] = { key, name, region, aliases };
 for (const w of D.WATER_ROWS) WATERS[w.key] = PLACES[w.key] = w;
@@ -66,7 +66,7 @@ const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test t
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
 const TOTAL = Object.keys(COUNTRIES).length;
 const endAt = () => Math.ceil(TOTAL * R.endShare);
-const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60 };
+const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost };
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
 const chartCost = (pid) => 15 + 5 * (W.charted[pid] || []).length;
@@ -77,23 +77,37 @@ function attackCost(country) {
   if (def && !online(def)) c = Math.ceil(c * R.offlineDefence);
   return c;
 }
+const happyOf = (k) => (W.happy[k] === undefined ? E.happyStart : W.happy[k]);
 function rates(pid) {
   const lands = landsOf(pid);
-  const n = (t) => lands.filter((k) => (W.fac[k] || {})[t]).length;
-  return {
-    gold: 0.6 + 0.22 * lands.length + 1.2 * n("market") + 0.7 * (W.charted[pid] || []).length,
-    troops: 0.5 + 0.12 * lands.length + 0.9 * n("barracks"),
-  };
+  let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5;
+  for (const k of lands) { // each country pays in according to its mood
+    const m = E.incomeMult(happyOf(k)), f = W.fac[k] || {};
+    gold += (0.22 + (f.market ? 1.2 : 0)) * m;
+    troops += (0.12 + (f.barracks ? 0.9 : 0)) * m;
+  }
+  const factories = lands.filter((k) => (W.fac[k] || {}).factory).length;
+  return { gold, troops, supplies: E.baseSupplies + E.factorySupplies * factories - E.upkeep * lands.length };
 }
+const adminCap = (pid) => E.adminCap(landsOf(pid).filter((k) => (W.fac[k] || {}).office).length);
+const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
+const hopCache = new Map(); // capital -> hops to every country
+function hopsFrom(home) {
+  if (!home) return {};
+  if (!hopCache.has(home)) hopCache.set(home, E.hops(home, LAND));
+  return hopCache.get(home);
+}
+const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E.moraleStart) + E.morale[what]); };
 
 // ---------- world state ----------
 function blankWorld() {
-  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
+  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
 }
 let W = blankWorld();
 if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
   try { W = { ...blankWorld(), ...JSON.parse(fs.readFileSync(SAVE, "utf8")) }; } catch (e) { console.error("world.json unreadable, starting fresh:", e.message); }
 }
+for (const p of Object.values(W.players)) { p.supplies ??= E.startSupplies; p.morale ??= E.moraleStart; }
 const misses = {}; // `${pid}:${key}` -> count (not saved)
 const cooldown = {}; // `${pid}:${key}` -> until ms
 
@@ -126,7 +140,9 @@ function hsl(h, s, l) {
 }
 // time the defender gets: 10 s at even troops, scaled by the square root of defender/attacker troops
 // (+10 on each side so small early armies don't swing it wildly). Same formula in src/world.js.
-const siegeTime = (att, def) => Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)))) / 100) * 100;
+// the attacker's morale scales it too (E.siegeMult)
+const siegeTime = (att, def, morale = E.moraleRest) =>
+  Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
 const landsOf = (pid) => Object.keys(W.owner).filter((k) => W.owner[k] === pid);
 const streams = new Map(); // pid -> Set(res)
 const anon = new Set();    // spectator streams
@@ -157,12 +173,12 @@ const allianceLands = (al) => al.members.reduce((n, m) => n + landsOf(m).length,
 
 // give every country a player holds back to the world
 function freeLands(pid) {
-  for (const k of landsOf(pid)) { delete W.owner[k]; delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; }
+  for (const k of landsOf(pid)) { delete W.owner[k]; delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; }
   for (const k in W.sieges) if (W.sieges[k].attacker === pid || W.sieges[k].defender === pid) delete W.sieges[k];
   delete W.charted[pid];
 }
 function freshStart(p) {
-  Object.assign(p, { gold: R.startGold, troops: R.startTroops, hints: 1, hintClock: 0, home: null, shieldUntil: 0 });
+  Object.assign(p, { gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0 });
   for (const k in misses) if (k.startsWith(p.id + ":")) delete misses[k];
   for (const k in cooldown) if (k.startsWith(p.id + ":")) delete cooldown[k];
 }
@@ -183,6 +199,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
+  W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
   const names = best.map((r) => r.name);
   log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
@@ -247,6 +264,7 @@ const moves = {
     W.garrison[country] = 5;
     W.fac[country] = { barracks: 1, ...(COAST[country].length ? { port: 1 } : {}) };
     W.changed[country] = Date.now();
+    W.happy[country] = E.happyStart;
     p.home = country;
     p.shieldUntil = Date.now() + R.shieldMs;
     if (p.gold < R.startGold) p.gold = R.startGold;
@@ -267,24 +285,30 @@ const moves = {
       const why = whyNotAttackable(p.id, country);
       if (why) return { ok: false, msg: why };
     }
-    const cost = def ? attackCost(country) : claimCost(p.id) + (how === "sea" ? 3 : 0);
+    const cost = Math.ceil((def ? attackCost(country) : claimCost(p.id) + (how === "sea" ? 3 : 0)) * E.costMult(p.morale)); // morale makes it cheaper or dearer
     if (p.troops < cost) return { ok: false, msg: `Not enough troops. You need ${cost}.` };
+    const sup = E.claimSupplies(landsOf(p.id).length, !!def);
+    if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. You need ${sup}. Factories make more.` };
     const res = Answer.check(INDEX, answer, country);
     if (!res.ok) {
       const lost = Math.max(1, Math.ceil(cost * R.missPenalty));
       p.troops = Math.max(0, p.troops - lost);
+      bumpMorale(p, "wrong");
       return miss(p, country, res, `Wrong name. Lost ${lost} troops.`);
     }
+    if (!misses[`${p.id}:${country}`]) bumpMorale(p, "right"); // first try
     delete misses[`${p.id}:${country}`];
     p.troops -= cost;
+    p.supplies -= sup;
     if (!def) {
       W.owner[country] = p.id;
       W.garrison[country] = 3;
       W.changed[country] = Date.now();
+      W.happy[country] = E.happyStart;
       p.stats.claimed++;
       return { ok: true, msg: `Took ${COUNTRIES[country].name}.${res.typo ? ` (Spelled ${COUNTRIES[country].name}.)` : ""}`, grade: graded(country, res) };
     }
-    const ms = siegeTime(p.troops + cost, W.players[def].troops); // the attacker's army as it was before paying
+    const ms = siegeTime(p.troops + cost, W.players[def].troops, p.morale); // the attacker's army as it was before paying
     W.sieges[country] = { country, attacker: p.id, defender: def, cost, started: Date.now(), ends: Date.now() + ms, tries: 0 };
     log(`${p.name} laid siege to land held by ${W.players[def].name}.`);
     return { ok: true, msg: `Siege started. If ${W.players[def].name} can't name it in ${(ms / 1000).toFixed(ms % 1000 ? 1 : 0)}s, it's yours.`, grade: graded(country, res) };
@@ -303,6 +327,7 @@ const moves = {
     W.garrison[country] = (W.garrison[country] || 0) + 5;
     W.changed[country] = Date.now();
     p.stats.defended++;
+    bumpMorale(p, "defended");
     const a = W.players[s.attacker], d = W.players[s.defender];
     const helped = s.defender !== p.id && d;
     if (a) log(helped ? `${p.name} came to ${d.name}'s aid and broke ${a.name}'s siege.` : `${p.name} broke ${a.name}'s siege.`);
@@ -351,6 +376,37 @@ const moves = {
     freshStart(p);
     log(`${p.name} surrendered. ${n} ${n === 1 ? "country is" : "countries are"} free.`);
     return { ok: true, msg: "You surrendered. Pick any unclaimed country to start again." };
+  },
+
+  festival(p, { country, answer }) {
+    if (W.owner[country] !== p.id) return { ok: false, msg: "Not your land." };
+    const wait = (W.festCool[country] || 0) - Date.now();
+    if (wait > 0) return { ok: false, msg: `They just had one. Next festival in ${Math.ceil(wait / 1000)}s.` };
+    const cost = E.festivalCost(landsOf(p.id).length);
+    if (p.gold < cost) return { ok: false, msg: `A festival costs ${cost} gold.` };
+    const res = Answer.check(INDEX, answer, country);
+    if (!res.ok) { p.gold -= Math.ceil(cost / 2); return miss(p, country, res, `Wrong name. The festival flopped (-${Math.ceil(cost / 2)} gold).`); }
+    p.gold -= cost;
+    W.happy[country] = Math.min(100, happyOf(country) + E.festivalBoost);
+    W.festCool[country] = Date.now() + E.festivalCooldownMs;
+    return { ok: true, msg: `Festival in ${COUNTRIES[country].name}. +${E.festivalBoost} happiness.`, grade: graded(country, res) };
+  },
+
+  calm(p, { country, answer }) {
+    const v = W.revolts[country];
+    if (!v || v.owner !== p.id) return { ok: false, msg: "No revolt there." };
+    if (v.tries >= 2) return { ok: false, msg: "Out of chances." };
+    const res = Answer.check(INDEX, answer, country);
+    if (!res.ok) {
+      v.tries++;
+      if (v.tries >= 2) v.ends = Date.now();
+      return { ok: false, msg: v.tries >= 2 ? "Wrong again. They're breaking away." : "Wrong. One more try.", grade: graded(country, res) };
+    }
+    delete W.revolts[country];
+    W.happy[country] = Math.max(happyOf(country), E.revoltCalm);
+    W.revoltCool[country] = Date.now() + 60e3;
+    bumpMorale(p, "right");
+    return { ok: true, msg: `Calmed ${COUNTRIES[country].name}. Happiness is back to ${E.revoltCalm}.`, grade: graded(country, res) };
   },
 
   allyCreate(p, { name }) {
@@ -436,9 +492,24 @@ setInterval(() => {
   lastTick = now;
   for (const p of Object.values(W.players)) {
     if (!landsOf(p.id).length) continue;
-    const r = rates(p.id), f = online(p.id) ? 1 : R.offlineIncome;
+    const r = rates(p.id), on = online(p.id), f = on ? 1 : R.offlineIncome;
     p.gold = Math.min(R.goldCap, p.gold + r.gold * dt * f);
     p.troops = Math.min(R.troopCap, p.troops + r.troops * dt * f);
+    p.supplies = Math.max(0, Math.min(E.supplyCap, p.supplies + r.supplies * dt * f));
+    p.morale = E.clampMorale(p.morale + Math.sign(E.moraleRest - p.morale) * Math.min(Math.abs(E.moraleRest - p.morale), E.moraleDrift * dt));
+    if (on) { // moods only move while you're here to see them
+      const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home);
+      let revolting = Object.values(W.revolts).some((v) => v.owner === p.id);
+      for (const k of landsOf(p.id)) {
+        const t = E.target({ plaza: (W.fac[k] || {}).plaza, hops: p.home ? E.hopsOf(hops, k) : 6, over, short });
+        const h = happyOf(k);
+        W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
+        if (!revolting && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
+          W.revolts[k] = { country: k, owner: p.id, started: now, ends: now + E.revoltMs, tries: 0 };
+          revolting = true;
+        }
+      }
+    }
     const offices = landsOf(p.id).filter((k) => (W.fac[k] || {}).office).length;
     if (offices && p.hints < R.hintMax) {
       p.hintClock = (p.hintClock || 0) + dt * offices * f;
@@ -452,12 +523,25 @@ setInterval(() => {
     const a = W.players[s.attacker], d = W.players[s.defender];
     W.owner[s.country] = s.attacker;
     W.garrison[s.country] = Math.max(3, Math.floor(s.cost * 0.3));
+    W.happy[s.country] = E.happyConquered;
+    delete W.revolts[s.country];
+    bumpMorale(a, "siegeWon"); bumpMorale(d, "lost");
     if (W.fac[s.country]) delete W.fac[s.country].fort;
     W.changed[s.country] = now;
     if (a) a.stats.taken++;
     if (d && d.home === s.country) d.home = landsOf(d.id)[0] || null;
     if (a && d) log(`${a.name} took a country from ${d.name}.`);
     if (d && !landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
+  }
+  for (const v of Object.values(W.revolts)) {
+    if (W.owner[v.country] !== v.owner) { delete W.revolts[v.country]; continue; }
+    if (now < v.ends) continue;
+    delete W.revolts[v.country];
+    const p = W.players[v.owner];
+    delete W.owner[v.country]; delete W.garrison[v.country]; delete W.fac[v.country]; delete W.happy[v.country]; delete W.festCool[v.country];
+    W.changed[v.country] = now;
+    bumpMorale(p, "revoltLost");
+    if (p) log(`Unhappy people in land held by ${p.name} rose up and broke away.`);
   }
   const claimed = Object.keys(W.owner).length;
   if (claimed < endAt()) W.doomHold = false; // an admin "cancel" lasts until claims drop below the line
@@ -480,6 +564,8 @@ function publicState() {
       lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
       rates: rates(p.id), stats: p.stats, wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
     })),
+    happy: Object.fromEntries(Object.keys(W.owner).map((k) => [k, Math.round(happyOf(k))])),
+    revolts: Object.values(W.revolts),
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
     allyMax: ALLY_MAX,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL,
@@ -494,6 +580,10 @@ function privateState(pid) {
   if (!p) return null;
   return {
     id: p.id, claimCost: claimCost(pid), chartCost: chartCost(pid),
+    supplies: Math.floor(p.supplies), supplyRate: rates(pid).supplies, morale: Math.round(p.morale), costMult: E.costMult(p.morale),
+    adminCap: adminCap(pid), claimSupplies: [E.claimSupplies(landsOf(pid).length, false), E.claimSupplies(landsOf(pid).length, true)],
+    festCost: E.festivalCost(landsOf(pid).length),
+    festCool: Object.fromEntries(landsOf(pid).filter((k) => (W.festCool[k] || 0) > Date.now()).map((k) => [k, W.festCool[k]])),
     invites: Object.entries(W.invites[pid] || {}).filter(([aid, v]) => v.until > Date.now() && W.alliances[aid])
       .map(([aid, v]) => ({ id: aid, name: W.alliances[aid].name, from: (W.players[v.from] || {}).name || "?" })),
     truces: Object.fromEntries(Object.keys(W.players).filter((o) => truceLeft(pid, o) > 0).map((o) => [o, Date.now() + truceLeft(pid, o)])),
@@ -565,7 +655,7 @@ const server = http.createServer(async (req, res) => {
       const color = R.palette.find((c) => !used.has(c)) || extraColor(used);
       const p = {
         id: crypto.randomBytes(5).toString("hex"), token: crypto.randomBytes(18).toString("hex"), name, color,
-        gold: R.startGold, troops: R.startTroops, hints: 1, hintClock: 0, home: null, shieldUntil: 0, joined: Date.now(),
+        gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0, joined: Date.now(),
         stats: { claimed: 0, taken: 0, defended: 0 },
       };
       W.players[p.id] = p;
@@ -611,7 +701,8 @@ const HELP = `
   nuke now                      end this simulation right away and start the next
   cancel                        stop a countdown (it won't come back until claims drop below the line)
   say <message>                 put a message in everyone's log
-  give <name> <amount> <gold|troops|hints>
+  give <name> <amount> <gold|troops|hints|supplies|morale>
+  mood <name> <0-100>           set the happiness of all a player's land (under 15 starts revolts)
   surrender <name>              make a player give up all their land
   kick <name>                   remove a player completely; their land is freed
   rename <name> <new name>
@@ -692,10 +783,17 @@ const admin = {
   give(name, amount, what = "troops") {
     const f = findPlayer(name); if (f.err) return "  " + f.err;
     const n = Number(amount);
-    if (!isFinite(n) || !["gold", "troops", "hints"].includes(what)) return "  Usage: give <name> <amount> <gold|troops|hints>";
-    const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99 }[what];
+    if (!isFinite(n) || !["gold", "troops", "hints", "supplies", "morale"].includes(what)) return "  Usage: give <name> <amount> <gold|troops|hints|supplies|morale>";
+    const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99, supplies: E.supplyCap, morale: 100 }[what];
     f.p[what] = Math.max(0, Math.min(cap, f.p[what] + n));
     return `  ${f.p.name} now has ${Math.floor(f.p[what])} ${what}.`;
+  },
+  mood(name, value) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const v = Number(value);
+    if (!(v >= 0 && v <= 100)) return "  Usage: mood <name> <0-100>   (under 15 starts revolts)";
+    for (const k of landsOf(f.p.id)) W.happy[k] = v;
+    return `  Every country ${f.p.name} holds is now at ${v} happiness.`;
   },
   surrender(name) {
     const f = findPlayer(name); if (f.err) return "  " + f.err;
