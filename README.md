@@ -58,7 +58,21 @@ Rules (all the numbers live at the top of `server/server.js`):
   attack each other, can expand through each other's land, can send each other gold and troops, and can break a siege
   on each other's land by naming the country. Leaving or being removed starts a 2-minute truce. Alliances last across
   simulations, and the end screen ranks them by land.
+- **Big empires are fragile.** Every 30 seconds each online player with 4 or more countries may get a
+  **rebellion** in one of them (never the capital). It's likelier the further you are over your limit, the more of
+  your land is unhappy, the lower your morale, and the bigger you are. Name the country in 12 seconds (two tries)
+  or it breaks free for anyone to take.
+- **Guard your capital.** It needs 5 + 2 troops per country you hold stationed in it. Below that, all your land is
+  less happy and rebellions come more often. The capital's panel shows how many it has and needs.
+- **Capitals can fall.** Once you hold 6 countries, others can besiege your capital. If it falls, your morale drops
+  by 20, all your land loses 25 happiness, and unhappy countries 3 or more steps from it break away. Your
+  best-defended country becomes the new capital. Small players can bring down a big one this way.
 - There's no player limit. The first 16 players get hand-picked colours, then new colours are generated.
+  Load test on an M4 MacBook Air (`node tools/loadtest.js <players> <port>`, each fake player moving every 3-5 s):
+  about 3 KB/s of upload per player at any size (updates are gzipped, at most 5 a second). 250 players used half a
+  CPU core with updates arriving in under 0.05 s; 1,000 used about one core, under 0.1 s. At 2,000 a few
+  connections failed while they all opened at once. On a home connection the upload speed runs out first:
+  10 Mbit/s of upload is about 400 players.
 - **Nuclear war:** once 95% of the world is claimed (73 of 76 countries), a 60-second countdown starts for everyone.
   When it ends, whoever holds the most land wins that simulation (ties share it), the map is wiped, and the next
   simulation begins. Players keep their names, colours and win counts.
@@ -78,6 +92,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `cancel` | stop a countdown |
 | `say <message>` | put a message in everyone's log |
 | `give <name> <amount> <gold\|troops\|hints\|supplies\|morale>` | hand out (or take away, with a minus) resources |
+| `rebel <name>` | start a rebellion in one of a player's countries |
 | `mood <name> <0-100>` | set the happiness of all a player's land (under 15 starts revolts) |
 | `surrender <name>` | make a player give up all their land |
 | `kick <name>` | remove a player; their land is freed |

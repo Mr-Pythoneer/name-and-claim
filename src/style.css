@@ -375,3 +375,4 @@ body:not(.world) #btn-ally { display: none; }
 .mood .bar b { position: absolute; top: -3px; width: 2px; height: 11px; background: #fff; opacity: .7; }
 #panel .fest { display: block; width: 100%; margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { [data-mood="revolt"].land { animation: none; } }
+#panel .sub.warn { color: #ff9a7a; }

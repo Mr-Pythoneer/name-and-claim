@@ -16,6 +16,7 @@ const path = require("path");
 const vm = require("vm");
 const crypto = require("crypto");
 const readline = require("readline");
+const zlib = require("zlib");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = Number(process.env.PORT) || 8790;
@@ -61,7 +62,8 @@ const R = {
   palette: ["#ffb000", "#ff4fd8", "#ff5555", "#f4f450", "#b6ff3a", "#e6e6e6", "#ff8a3d", "#b18cff",
     "#ff9ec7", "#5bff8f", "#6f7dff", "#c8a06a", "#d94cff", "#ff7a7a", "#fff3a0", "#ffd1a1"],
 };
-if (process.argv.includes("--fast")) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; console.log("--fast: short timers for testing"); }
+const FAST = process.argv.includes("--fast");
+if (FAST) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; E.rebelCheckMs = 5e3; console.log("--fast: short timers for testing"); }
 const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
 const TOTAL = Object.keys(COUNTRIES).length;
@@ -96,6 +98,26 @@ function hopsFrom(home) {
   if (!home) return {};
   if (!hopCache.has(home)) hopCache.set(home, E.hops(home, LAND));
   return hopCache.get(home);
+}
+// a capital needs troops stationed in it, more as the empire grows
+const capitalNeed = (p) => E.capitalNeed(landsOf(p.id).length);
+const capitalWeak = (p) => !!p.home && landsOf(p.id).length >= E.rebelMinLands && (W.garrison[p.home] || 0) < capitalNeed(p);
+// losing your capital: morale and happiness crash, and far-off unhappy land breaks away
+function capitalFell(d, lost, now) {
+  const hops = hopsFrom(lost), left = landsOf(d.id);
+  d.morale = E.clampMorale(d.morale + E.capitalFallMorale);
+  let gone = 0;
+  for (const k of left) {
+    W.happy[k] = Math.max(0, happyOf(k) + E.capitalFallHappy);
+    if (E.hopsOf(hops, k) >= E.capitalFallHops && W.happy[k] < 50) {
+      dropOwner(k); delete W.garrison[k]; delete W.fac[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k];
+      W.changed[k] = now;
+      gone++;
+    }
+  }
+  const rest = landsOf(d.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0));
+  d.home = rest[0] || null;
+  log(`${d.name}'s capital fell.${gone ? ` ${gone} ${gone === 1 ? "country" : "countries"} broke away.` : ""}`);
 }
 const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E.moraleStart) + E.morale[what]); };
 
@@ -143,7 +165,17 @@ function hsl(h, s, l) {
 // the attacker's morale scales it too (E.siegeMult)
 const siegeTime = (att, def, morale = E.moraleRest) =>
   Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
-const landsOf = (pid) => Object.keys(W.owner).filter((k) => W.owner[k] === pid);
+// lands by owner: built once and thrown away whenever an owner changes (reads far outnumber writes)
+let landsCache = null;
+function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; }
+function dropOwner(k) { delete W.owner[k]; landsCache = null; }
+const landsOf = (pid) => {
+  if (!landsCache) {
+    landsCache = new Map();
+    for (const k in W.owner) { const o = W.owner[k]; (landsCache.get(o) || landsCache.set(o, []).get(o)).push(k); }
+  }
+  return (landsCache.get(pid) || []).slice();
+};
 const streams = new Map(); // pid -> Set(res)
 const anon = new Set();    // spectator streams
 const online = (pid) => (streams.get(pid) || new Set()).size > 0;
@@ -173,7 +205,7 @@ const allianceLands = (al) => al.members.reduce((n, m) => n + landsOf(m).length,
 
 // give every country a player holds back to the world
 function freeLands(pid) {
-  for (const k of landsOf(pid)) { delete W.owner[k]; delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; }
+  for (const k of landsOf(pid)) { dropOwner(k); delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; }
   for (const k in W.sieges) if (W.sieges[k].attacker === pid || W.sieges[k].defender === pid) delete W.sieges[k];
   delete W.charted[pid];
 }
@@ -197,7 +229,7 @@ function endSimulation(now) {
   W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies };
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
-  W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
+  W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
@@ -228,7 +260,8 @@ function whyNotAttackable(pid, key) {
   const tl = truceLeft(pid, def);
   if (tl) return `You and ${p.name} just split up. Truce for ${Math.ceil(tl / 1000)}s more.`;
   if (Date.now() < (p.shieldUntil || 0)) return `${p.name} is new here and protected for ${Math.ceil((p.shieldUntil - Date.now()) / 60e3)} more min.`;
-  if (key === p.home && landsOf(def).length > 1) return `That's ${p.name}'s capital. Take the rest of their land first.`;
+  const dn = landsOf(def).length;
+  if (key === p.home && dn > 1 && dn < E.capitalOpenAt) return `That's ${p.name}'s capital. Take the rest of their land first.`;
   if (W.sieges[key]) return "That country is already under siege.";
   if (Date.now() < (W.changed[key] || 0) + R.recaptureMs) return "That country just changed hands. Give it a couple of minutes.";
   if (Object.values(W.sieges).some((s) => s.attacker === pid)) return "You already have a siege going. Wait for it to finish.";
@@ -260,7 +293,7 @@ const moves = {
     if (cooling(p, country)) return { ok: false, msg: `Wait ${Math.ceil(cooling(p, country) / 1000)}s.` };
     const res = Answer.check(INDEX, answer, country);
     if (!res.ok) return miss(p, country, res, "Not quite.");
-    W.owner[country] = p.id;
+    setOwner(country, p.id);
     W.garrison[country] = 5;
     W.fac[country] = { barracks: 1, ...(COAST[country].length ? { port: 1 } : {}) };
     W.changed[country] = Date.now();
@@ -301,7 +334,7 @@ const moves = {
     p.troops -= cost;
     p.supplies -= sup;
     if (!def) {
-      W.owner[country] = p.id;
+      setOwner(country, p.id);
       W.garrison[country] = 3;
       W.changed[country] = Date.now();
       W.happy[country] = E.happyStart;
@@ -498,15 +531,32 @@ setInterval(() => {
     p.supplies = Math.max(0, Math.min(E.supplyCap, p.supplies + r.supplies * dt * f));
     p.morale = E.clampMorale(p.morale + Math.sign(E.moraleRest - p.morale) * Math.min(Math.abs(E.moraleRest - p.morale), E.moraleDrift * dt));
     if (on) { // moods only move while you're here to see them
-      const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home);
+      const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home), weak = capitalWeak(p);
       let revolting = Object.values(W.revolts).some((v) => v.owner === p.id);
       for (const k of landsOf(p.id)) {
-        const t = E.target({ plaza: (W.fac[k] || {}).plaza, hops: p.home ? E.hopsOf(hops, k) : 6, over, short });
+        const t = E.target({ plaza: (W.fac[k] || {}).plaza, hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
         const h = happyOf(k);
         W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
         if (!revolting && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
-          W.revolts[k] = { country: k, owner: p.id, started: now, ends: now + E.revoltMs, tries: 0 };
+          W.revolts[k] = { country: k, owner: p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: "Its people are too unhappy." };
           revolting = true;
+        }
+      }
+      // periodic rebellions: the bigger, sadder and worse-defended the empire, the more often
+      const lands = landsOf(p.id);
+      if (!p.nextRebel || p.nextRebel < now - 5 * E.rebelCheckMs) p.nextRebel = now + E.rebelCheckMs * (0.5 + Math.random());
+      if (now >= p.nextRebel) {
+        p.nextRebel = now + E.rebelCheckMs * (0.7 + 0.6 * Math.random());
+        const unhappy = lands.filter((k) => happyOf(k) < 40).length / Math.max(1, lands.length);
+        const chance = E.rebelChance({ lands: lands.length, over, unhappy, morale: p.morale, weak });
+        const pool = lands.filter((k) => k !== p.home && !W.sieges[k] && !W.revolts[k] && (W.revoltCool[k] || 0) < now);
+        if (!revolting && lands.length >= E.rebelMinLands && pool.length && Math.random() < chance) {
+          // the unhappiest, furthest land is most likely to go
+          const wts = pool.map((k) => (101 - happyOf(k)) * (1 + E.hopsOf(hops, k) / 3));
+          let x = Math.random() * wts.reduce((a, b) => a + b, 0), i = 0;
+          while (x > wts[i] && i < pool.length - 1) x -= wts[i++];
+          const why = weak ? "Your capital is badly defended." : over ? "You hold more land than your government can run." : p.morale < 40 ? "Your army's morale is low." : "Its people are unhappy.";
+          W.revolts[pool[i]] = { country: pool[i], owner: p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: why, rebellion: true };
         }
       }
     }
@@ -521,7 +571,7 @@ setInterval(() => {
     delete W.sieges[s.country];
     if (W.owner[s.country] !== s.defender) continue;
     const a = W.players[s.attacker], d = W.players[s.defender];
-    W.owner[s.country] = s.attacker;
+    setOwner(s.country, s.attacker);
     W.garrison[s.country] = Math.max(3, Math.floor(s.cost * 0.3));
     W.happy[s.country] = E.happyConquered;
     delete W.revolts[s.country];
@@ -529,7 +579,7 @@ setInterval(() => {
     if (W.fac[s.country]) delete W.fac[s.country].fort;
     W.changed[s.country] = now;
     if (a) a.stats.taken++;
-    if (d && d.home === s.country) d.home = landsOf(d.id)[0] || null;
+    if (d && d.home === s.country) capitalFell(d, s.country, now);
     if (a && d) log(`${a.name} took a country from ${d.name}.`);
     if (d && !landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
   }
@@ -538,10 +588,10 @@ setInterval(() => {
     if (now < v.ends) continue;
     delete W.revolts[v.country];
     const p = W.players[v.owner];
-    delete W.owner[v.country]; delete W.garrison[v.country]; delete W.fac[v.country]; delete W.happy[v.country]; delete W.festCool[v.country];
+    dropOwner(v.country); delete W.garrison[v.country]; delete W.fac[v.country]; delete W.happy[v.country]; delete W.festCool[v.country];
     W.changed[v.country] = now;
     bumpMorale(p, "revoltLost");
-    if (p) log(`Unhappy people in land held by ${p.name} rose up and broke away.`);
+    if (p) log(v.rebellion ? `A rebellion in land held by ${p.name} succeeded. It's free land now.` : `Unhappy people in land held by ${p.name} rose up and broke away.`);
   }
   const claimed = Object.keys(W.owner).length;
   if (claimed < endAt()) W.doomHold = false; // an admin "cancel" lasts until claims drop below the line
@@ -555,15 +605,29 @@ setInterval(() => {
 }, 1000);
 
 // ---------- live updates ----------
+const playerRow = (p) => ({
+  id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(p.troops), hints: p.hints,
+  lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
+  wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
+});
+// with a big crowd, the shared update lists only the players the map and lists need
+// (landholders, alliance members, and some online players); everyone gets their own row privately
+const LIST_ALL = 40, LIST_EXTRA = 20;
+function listedPlayers() {
+  const all = Object.values(W.players);
+  if (all.length <= LIST_ALL) return all;
+  const inAlliance = new Set(Object.values(W.alliances).flatMap((a) => a.members));
+  const keep = all.filter((p) => landsOf(p.id).length || inAlliance.has(p.id));
+  const extra = all.filter((p) => !keep.includes(p) && online(p.id)).sort((a, b) => (b.wins || 0) - (a.wins || 0)).slice(0, LIST_EXTRA);
+  return keep.concat(extra);
+}
 function publicState() {
   const now = Date.now();
+  const all = Object.values(W.players);
   return {
     now,
-    players: Object.values(W.players).map((p) => ({
-      id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(p.troops), hints: p.hints,
-      lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
-      rates: rates(p.id), stats: p.stats, wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
-    })),
+    players: listedPlayers().map(playerRow),
+    playerCount: all.length, onlineCount: all.filter((p) => online(p.id)).length,
     happy: Object.fromEntries(Object.keys(W.owner).map((k) => [k, Math.round(happyOf(k))])),
     revolts: Object.values(W.revolts),
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
@@ -579,29 +643,52 @@ function privateState(pid) {
   const p = W.players[pid];
   if (!p) return null;
   return {
-    id: p.id, claimCost: claimCost(pid), chartCost: chartCost(pid),
-    supplies: Math.floor(p.supplies), supplyRate: rates(pid).supplies, morale: Math.round(p.morale), costMult: E.costMult(p.morale),
-    adminCap: adminCap(pid), claimSupplies: [E.claimSupplies(landsOf(pid).length, false), E.claimSupplies(landsOf(pid).length, true)],
+    id: p.id, self: playerRow(p), claimCost: claimCost(pid), chartCost: chartCost(pid),
+    rates: rates(pid), supplies: Math.floor(p.supplies), supplyRate: rates(pid).supplies, morale: Math.round(p.morale), costMult: E.costMult(p.morale),
+    adminCap: adminCap(pid), capitalNeed: capitalNeed(p), capitalWeak: capitalWeak(p), claimSupplies: [E.claimSupplies(landsOf(pid).length, false), E.claimSupplies(landsOf(pid).length, true)],
     festCost: E.festivalCost(landsOf(pid).length),
     festCool: Object.fromEntries(landsOf(pid).filter((k) => (W.festCool[k] || 0) > Date.now()).map((k) => [k, W.festCool[k]])),
     invites: Object.entries(W.invites[pid] || {}).filter(([aid, v]) => v.until > Date.now() && W.alliances[aid])
       .map(([aid, v]) => ({ id: aid, name: W.alliances[aid].name, from: (W.players[v.from] || {}).name || "?" })),
-    truces: Object.fromEntries(Object.keys(W.players).filter((o) => truceLeft(pid, o) > 0).map((o) => [o, Date.now() + truceLeft(pid, o)])),
+    truces: Object.fromEntries(Object.entries(W.truces).filter(([key, until]) => until > Date.now() && key.split(":").includes(pid))
+      .map(([key, until]) => [key.split(":").find((o) => o !== pid) || pid, until])),
     facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])),
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
   };
 }
-function send(res, obj) { res.write(`data: ${JSON.stringify(obj)}\n\n`); }
-function broadcast() {
-  const pub = publicState();
-  for (const [pid, set] of streams) for (const res of set) send(res, { pub, me: privateState(pid) });
-  for (const res of anon) send(res, { pub, me: null });
+// each stream is gzipped when the browser allows it; the shared part is turned into text once per update
+function out(res, text) {
+  if (res.gz) { res.gz.write(text); res.gz.flush(zlib.constants.Z_SYNC_FLUSH); } else res.write(text);
 }
+function send(res, obj) { out(res, `data: ${JSON.stringify(obj)}\n\n`); }
+let lastBroadcast = 0;
+function broadcast() {
+  lastBroadcast = Date.now();
+  const pub = JSON.stringify(publicState());
+  for (const [pid, set] of streams) {
+    if (!set.size) continue;
+    const text = `data: {"pub":${pub},"me":${JSON.stringify(privateState(pid))}}\n\n`;
+    for (const res of set) out(res, text);
+  }
+  if (anon.size) { const text = `data: {"pub":${pub},"me":null}\n\n`; for (const res of anon) out(res, text); }
+}
+// at most 5 updates a second however busy the world is
 let pending = null;
-function broadcastSoon() { if (!pending) pending = setTimeout(() => { pending = null; broadcast(); }, 60); }
+function broadcastSoon() {
+  if (pending) return;
+  pending = setTimeout(() => { pending = null; broadcast(); }, Math.max(60, 200 - (Date.now() - lastBroadcast)));
+}
 
 // ---------- http ----------
-const byToken = (tok) => Object.values(W.players).find((p) => p.token === tok && tok);
+const tokenIndex = new Map();
+const byToken = (tok) => {
+  if (!tok) return undefined;
+  let p = tokenIndex.get(tok);
+  if (p && W.players[p.id] === p && p.token === tok) return p;
+  p = Object.values(W.players).find((x) => x.token === tok);
+  if (p) tokenIndex.set(tok, p); else tokenIndex.delete(tok);
+  return p;
+};
 const lastMove = new Map();
 function body(req) {
   return new Promise((ok, bad) => {
@@ -630,12 +717,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/stream") {
       const p = byToken(url.searchParams.get("token"));
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-      res.write("retry: 2000\n\n");
+      const gzip = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...(gzip ? { "content-encoding": "gzip" } : {}) });
+      if (gzip) { res.gz = zlib.createGzip({ level: 4, memLevel: 7 }); res.gz.pipe(res); }
+      out(res, "retry: 2000\n\n");
       const set = p ? (streams.get(p.id) || streams.set(p.id, new Set()).get(p.id)) : anon;
       set.add(res);
-      const ping = setInterval(() => res.write(": ping\n\n"), 20e3);
-      req.on("close", () => { clearInterval(ping); set.delete(res); broadcastSoon(); });
+      const ping = setInterval(() => out(res, ": ping\n\n"), 20e3);
+      req.on("close", () => { clearInterval(ping); set.delete(res); if (res.gz) res.gz.destroy(); broadcastSoon(); });
       send(res, { pub: publicState(), me: p ? privateState(p.id) : null });
       if (p) broadcastSoon();
       return;
@@ -649,7 +738,7 @@ const server = http.createServer(async (req, res) => {
       if (Object.values(W.players).some((p) => p.name.toLowerCase() === name.toLowerCase())) return json(res, 409, { ok: false, msg: "Someone already has that name." });
       // no player limit; just stop one device from creating players in a tight loop
       const ip = req.socket.remoteAddress || "?";
-      if (Date.now() - (lastJoin.get(ip) || 0) < 1500) return json(res, 429, { ok: false, msg: "One moment, then try again." });
+      if (!FAST && Date.now() - (lastJoin.get(ip) || 0) < 1500) return json(res, 429, { ok: false, msg: "One moment, then try again." });
       lastJoin.set(ip, Date.now());
       const used = new Set(Object.values(W.players).map((p) => p.color));
       const color = R.palette.find((c) => !used.has(c)) || extraColor(used);
@@ -702,6 +791,7 @@ const HELP = `
   cancel                        stop a countdown (it won't come back until claims drop below the line)
   say <message>                 put a message in everyone's log
   give <name> <amount> <gold|troops|hints|supplies|morale>
+  rebel <name>                  start a rebellion in one of a player's countries
   mood <name> <0-100>           set the happiness of all a player's land (under 15 starts revolts)
   surrender <name>              make a player give up all their land
   kick <name>                   remove a player completely; their land is freed
@@ -788,6 +878,14 @@ const admin = {
     f.p[what] = Math.max(0, Math.min(cap, f.p[what] + n));
     return `  ${f.p.name} now has ${Math.floor(f.p[what])} ${what}.`;
   },
+  rebel(name) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const pool = landsOf(f.p.id).filter((k) => k !== f.p.home && !W.revolts[k] && !W.sieges[k]);
+    if (!pool.length) return `  ${f.p.name} has no land that can rebel (capitals never do).`;
+    const k = pool[Math.floor(Math.random() * pool.length)], now = Date.now();
+    W.revolts[k] = { country: k, owner: f.p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: "Rebels have risen up.", rebellion: true };
+    return `  Rebellion started in ${COUNTRIES[k].name}. ${online(f.p.id) ? "" : "(They're offline, so it will probably succeed.)"}`;
+  },
   mood(name, value) {
     const f = findPlayer(name); if (f.err) return "  " + f.err;
     const v = Number(value);
@@ -843,7 +941,7 @@ const admin = {
     }
     wipeAsked = 0;
     for (const pid of [...streams.keys()]) dropStreams(pid);
-    W = blankWorld();
+    W = blankWorld(); landsCache = null;
     log("The world was wiped. Everyone starts fresh.");
     return "  World wiped. Everyone will need to join again.";
   },
@@ -859,5 +957,6 @@ rl.on("line", (line) => {
   }
   rl.prompt();
 });
-rl.on("close", () => {}); // no terminal attached (e.g. started in the background): the world keeps running
-setTimeout(() => { console.log('  Type "help" here for admin commands.'); rl.prompt(); }, 50);
+let rlOpen = true;
+rl.on("close", () => { rlOpen = false; }); // no terminal attached (e.g. started in the background): the world keeps running
+setTimeout(() => { if (!rlOpen) return; console.log('  Type "help" here for admin commands.'); rl.prompt(); }, 50);

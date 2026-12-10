@@ -31,8 +31,23 @@
     festivalBoost: 30,
     festivalCooldownMs: 45000,
     festivalCost(lands) { return 8 + Math.floor(lands / 2); },
-    target({ plaza, hops, over, short }) {
-      return Math.max(0, Math.min(100, E.happyBase + (plaza ? E.plazaBonus : 0) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0)));
+    target({ plaza, hops, over, short, weak }) {
+      return Math.max(0, Math.min(100, E.happyBase + (plaza ? E.plazaBonus : 0) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
+    },
+
+    // --- shared world: big empires need a strong capital, and rebel more ---
+    capitalNeed(lands) { return 5 + 2 * lands; }, // troops stationed in your capital
+    capitalWeak: 12,          // happiness lost everywhere while the capital is under-garrisoned
+    capitalOpenAt: 6,         // from this many countries, your capital can be besieged
+    capitalFallMorale: -20,
+    capitalFallHappy: -25,
+    capitalFallHops: 3,       // after the capital falls, land this far from it and under 50 happiness breaks away
+    rebelCheckMs: 30000,
+    rebelMinLands: 4,
+    // chance of a rebellion at each check
+    rebelChance({ lands, over, unhappy, morale, weak }) {
+      let c = 0.05 * over + 0.3 * unhappy + 0.02 * Math.max(0, lands - 10) + (morale < 40 ? (40 - morale) / 100 : 0) + (weak ? 0.2 : 0);
+      return Math.max(0, Math.min(0.85, c));
     },
     // a country's share of gold and troops depends on its mood
     incomeMult(h) { return h >= 60 ? 1 : h >= 30 ? 0.75 : 0.5; },

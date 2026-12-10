@@ -147,7 +147,7 @@
 
   // ---------- reading the world ----------
   const now = () => Date.now() - skew;
-  const player = (id) => pub && pub.players.find((p) => p.id === id);
+  const player = (id) => (pub && pub.players.find((p) => p.id === id)) || (me && me.self && me.self.id === id ? me.self : undefined);
   const myPlayer = () => player(myId);
   const mine = (k) => pub && pub.owner[k] === myId;
   const myLands = () => (pub ? Object.keys(pub.owner).filter(mine) : []);
@@ -186,7 +186,7 @@
     if (isAlly(d.id)) return `That's your ally ${esc(d.name)}'s land.`;
     if (truceLeft(d.id)) return `You and ${esc(d.name)} just split up. Truce for ${Math.ceil(truceLeft(d.id) / 1000)}s more.`;
     if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
-    if (k === d.home && d.lands > 1) return `This is ${esc(d.name)}'s capital. Take the rest of their land first.`;
+    if (k === d.home && d.lands > 1 && d.lands < ECON.capitalOpenAt) return `This is ${esc(d.name)}'s capital. Take the rest of their land first.`;
     if (siegeOn(k)) return "Already under siege.";
     const left = (pub.changed[k] || 0) + pub.rules.recaptureMs - now();
     if (left > 0) return `Just changed hands. Attackable in ${Math.ceil(left / 1000)}s.`;
@@ -235,9 +235,10 @@
     // HUD
     if (p) {
       $("#s-gold").textContent = p.gold;
-      $("#s-gold-r").textContent = "+" + p.rates.gold.toFixed(1) + "/s";
+      const rt = (me && me.rates) || { gold: 0, troops: 0 };
+      $("#s-gold-r").textContent = "+" + rt.gold.toFixed(1) + "/s";
       $("#s-troops").textContent = p.troops;
-      $("#s-troops-r").textContent = "+" + p.rates.troops.toFixed(1) + "/s";
+      $("#s-troops-r").textContent = "+" + rt.troops.toFixed(1) + "/s";
       $("#s-hints").textContent = p.hints;
       $("#s-lands").textContent = p.lands;
       if (me) {
@@ -258,15 +259,17 @@
     if (window.SimFX) window.SimFX.setSim(pub.sim || 1);
 
     // players
-    const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
+    const rows = pub.players.slice();
+    if (me && me.self && !rows.some((r) => r.id === myId)) rows.push(me.self);
+    const total = pub.playerCount || rows.length, onlineN = pub.onlineCount != null ? pub.onlineCount : rows.filter((r) => r.online).length;
     const claimed = Object.keys(pub.owner).length;
     // top 12 by land (online players first among the landless), and always you
     const ranked = rows.slice().sort((a, b) => b.lands - a.lands || b.online - a.online || a.name.localeCompare(b.name));
     let shown = ranked.slice(0, 12);
     const meRow = ranked.find((r) => r.id === myId);
     if (meRow && !shown.includes(meRow)) shown = [...shown.slice(0, 11), meRow];
-    const more = rows.length - shown.length;
-    $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length} online, ${rows.length} in all</div>` + shown.map((r) =>
+    const more = total - shown.length;
+    $("#players").innerHTML = `<div class="pl-h">Players ${onlineN} online, ${total} in all</div>` + shown.map((r) =>
       `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
       (more > 0 ? `<div class="pl-more">and ${more} more</div>` : "") +
       `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
@@ -327,8 +330,8 @@
       }
       A.hidden = false;
       A.dataset.kind = "unrest";
-      $("#alert-kind").textContent = "Revolt";
-      $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : "Your people are angry. Name the flashing country before it breaks away.";
+      $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
+      $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : `${rv.cause || "Your people are angry."} Name the flashing country before it breaks away.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (rv.ends - now())) / (rv.ends - rv.started)) + "%";
     } else if (att) {
       A.hidden = false;
@@ -349,13 +352,17 @@
   function prompt() {
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
-    if (myRevolt()) return "<b>Revolt:</b> name the flashing country before it breaks away.";
+    if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
         ? `${lead}Type this country's name to start your empire here.`
         : `${lead}Pick a starting country: click any unclaimed one.`;
+    }
+    if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
+      const p = myPlayer(), g = pub.garrison[p.home] || 0;
+      return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and move troops in, or rebellions will spread.`;
     }
     if (!sel || sel.type === "alliance") return "Click a lit country next to your land, or a sea marker.";
     const k = sel.key;
@@ -403,6 +410,10 @@
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
       let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      if (p && p.home === k && me) {
+        const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
+        h += `<p class="sub${weakCap ? " warn" : ""}">Capital garrison ${g} of ${need} needed.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}${p.lands >= ECON.capitalOpenAt ? " Others can besiege your capital now. If it falls, far-off land breaks away." : ""}</p>`;
+      }
       h += moodHTML(k, p);
       h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
@@ -430,6 +441,8 @@
       h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
+      if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
+      if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
       else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }
       return h;
@@ -441,9 +454,10 @@
   function moodHTML(k, p) {
     const hv = happy(k), hops = p && p.home ? ECON.hopsOf(ECON.hops(p.home, LAND), k) : 6;
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
-    const t = ECON.target({ plaza: fac(k).plaza, hops, over, short });
+    const weak = me && me.capitalWeak;
+    const t = ECON.target({ plaza: fac(k).plaza, hops, over, short, weak });
     const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", fac(k).plaza ? "a Plaza" : "",
-      over ? `${over} over your limit` : "", short ? "no supplies" : ""].filter(Boolean).join(", ");
+      over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
     let h = `<div class="mood">Happiness ${hv} · ${ECON.moodWord(hv)}, heading to ${Math.round(t)} (${why}).` +
       `<div class="bar"><i class="${cls}" style="width:${hv}%"></i><b style="left:${t}%"></b></div></div>`;
