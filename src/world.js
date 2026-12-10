@@ -183,6 +183,7 @@
   function whyNot(k) {
     const d = player(pub.owner[k]);
     if (!d) return null;
+    if (pub.peaceUntil > now()) return `The host has called a peace. No attacks for ${Math.ceil((pub.peaceUntil - now()) / 60e3)} more min.`;
     if (isAlly(d.id)) return `That's your ally ${esc(d.name)}'s land.`;
     if (truceLeft(d.id)) return `You and ${esc(d.name)} just split up. Truce for ${Math.ceil(truceLeft(d.id) / 1000)}s more.`;
     if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
@@ -350,6 +351,7 @@
   setInterval(() => { if (active && pub) render(); }, 400);
 
   function prompt() {
+    if (pub && pub.paused) return "<b>Paused:</b> the host has stopped the clock. Moves wait until they resume.";
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;

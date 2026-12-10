@@ -889,9 +889,9 @@ body.training #side { display: none; }
       <h2>Rules</h2>
       <ul class="how">
         <li>Start in any unclaimed country by naming it. You're protected for 5 minutes.</li>
-        <li>Naming another player's country starts a <b>20-second siege</b>. If they type its name in time, the siege breaks and you lose the troops you sent.</li>
-        <li>A siege costs 10 troops, plus the garrison inside, plus 15 for a Fort. Move troops in to make a country harder to take.</li>
-        <li>Offline players are 50% harder to attack. A capital can't be attacked while its owner holds anything else.</li>
+        <li>Naming another player's country starts a <b>siege</b>. The owner gets about 10 seconds to type its name, less if you bring more troops than they have, more if they have more. If they make it, the siege breaks and you lose the troops you sent.</li>
+        <li>A siege costs 10 troops, plus the garrison inside, plus 15 for a Fort. Move troops in to make a country harder to take. Offline players are 50% harder to attack.</li>
+        <li>Big empires rebel. Keep your capital garrisoned (5 troops plus 2 per country). Once you hold 6 countries your capital can be besieged, and if it falls, far-off land breaks away.</li>
       </ul>
     </div>
     <div id="join-offline" hidden>
@@ -3155,6 +3155,7 @@ window.LAND_LINKS = [
   function whyNot(k) {
     const d = player(pub.owner[k]);
     if (!d) return null;
+    if (pub.peaceUntil > now()) return `The host has called a peace. No attacks for ${Math.ceil((pub.peaceUntil - now()) / 60e3)} more min.`;
     if (isAlly(d.id)) return `That's your ally ${esc(d.name)}'s land.`;
     if (truceLeft(d.id)) return `You and ${esc(d.name)} just split up. Truce for ${Math.ceil(truceLeft(d.id) / 1000)}s more.`;
     if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
@@ -3322,6 +3323,7 @@ window.LAND_LINKS = [
   setInterval(() => { if (active && pub) render(); }, 400);
 
   function prompt() {
+    if (pub && pub.paused) return "<b>Paused:</b> the host has stopped the clock. Moves wait until they resume.";
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;

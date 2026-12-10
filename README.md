@@ -83,25 +83,45 @@ Type these into the terminal where the server is running (`help` lists them):
 
 | Command | What it does |
 |---|---|
-| `status` | simulation number, players online, how much is claimed |
+| **Look** | |
+| `status` | simulation number, players online, how much is claimed, any host settings in effect |
 | `players` | every player's land, gold, troops and wins |
+| `info <name>` | one player in detail: capital and its garrison, land, income, supplies, morale, alliance |
+| `land <country>` | who holds a country, its troops, buildings, happiness, and any siege or revolt there |
+| `log [lines]` | the world log with times (default 15 lines) |
 | `alliances` | every alliance, its land and its members |
+| **Run the class** | |
+| `pause` / `resume` | stop the clock: no income, no timers, no moves. Sieges, revolts and countdowns pick up where they left off |
+| `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |
+| `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
+| `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
+| `giveall <amount> <gold\|troops\|hints\|supplies\|morale>` | the same gift to every player |
 | `disband <alliance name>` | break up an alliance |
 | `nuke [seconds]` | start the nuclear-war countdown now (default 60 s) |
 | `nuke now` | end this simulation immediately and start the next |
 | `cancel` | stop a countdown |
 | `say <message>` | put a message in everyone's log |
+| **Players and land** | |
 | `give <name> <amount> <gold\|troops\|hints\|supplies\|morale>` | hand out (or take away, with a minus) resources |
+| `take <name> <country>` | hand a country to a player (their capital if they have none) |
+| `free <country>` | make a country unclaimed |
+| `garrison <country> <troops>` | set the troops in a country |
+| `build <country> <building>` | add a market, barracks, port, fort, office, factory or plaza (`none` clears them) |
 | `rebel <name>` | start a rebellion in one of a player's countries |
 | `mood <name> <0-100>` | set the happiness of all a player's land (under 15 starts revolts) |
 | `surrender <name>` | make a player give up all their land |
 | `kick <name>` | remove a player; their land is freed |
 | `rename <name> <new name>` | change a player's name |
 | `shield <name> <minutes>` | protect a player from attacks (0 removes it) |
+| **The world** | |
 | `endat <percent>` | change when nuclear war starts, until the server restarts |
+| `backup` | save a copy of the world next to the save file |
+| `prune` | remove players who are offline, landless and in no alliance (asks you to type `prune yes`) |
 | `wipe` | delete everything, players too (asks you to type `wipe yes`) |
 
-Names can be shortened as long as only one player matches (`kick bo` finds Bobby).
+Names can be shortened as long as only one player matches (`kick bo` finds Bobby). Countries can be typed the way
+players type them: `land south africa`, `free drc`, small typos are fine. Pause, peace, rebels and income are kept in
+the save file, so they survive a restart.
 
 Some school and office Wi-Fi blocks devices from reaching each other. If friends can't connect, try a phone hotspot,
 or put the same server on any host that runs Node.

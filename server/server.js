@@ -89,7 +89,8 @@ function rates(pid) {
     troops += (0.12 + (f.barracks ? 0.9 : 0)) * m;
   }
   const factories = lands.filter((k) => (W.fac[k] || {}).factory).length;
-  return { gold, troops, supplies: E.baseSupplies + E.factorySupplies * factories - E.upkeep * lands.length };
+  const im = W.admin.income ?? 1;
+  return { gold: gold * im, troops: troops * im, supplies: E.baseSupplies + E.factorySupplies * factories - E.upkeep * lands.length };
 }
 const adminCap = (pid) => E.adminCap(landsOf(pid).filter((k) => (W.fac[k] || {}).office).length);
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
@@ -123,7 +124,8 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 
 // ---------- world state ----------
 function blankWorld() {
-  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
+  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
+    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1 } }; // host settings, kept in the save
 }
 let W = blankWorld();
 if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
@@ -256,6 +258,7 @@ function whyNotAttackable(pid, key) {
   const def = W.owner[key];
   const p = W.players[def];
   if (!p) return null;
+  if (Date.now() < (W.admin.peaceUntil || 0)) return `The host has called a peace. No attacks for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min.`;
   if (allied(pid, def)) return `That's your ally ${p.name}'s land.`;
   const tl = truceLeft(pid, def);
   if (tl) return `You and ${p.name} just split up. Truce for ${Math.ceil(tl / 1000)}s more.`;
@@ -523,6 +526,7 @@ let lastTick = Date.now();
 setInterval(() => {
   const now = Date.now(), dt = (now - lastTick) / 1000;
   lastTick = now;
+  if (W.admin.paused) { broadcast(); return; } // the host stopped the clock: no income, no timers
   for (const p of Object.values(W.players)) {
     if (!landsOf(p.id).length) continue;
     const r = rates(p.id), on = online(p.id), f = on ? 1 : R.offlineIncome;
@@ -537,7 +541,7 @@ setInterval(() => {
         const t = E.target({ plaza: (W.fac[k] || {}).plaza, hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
         const h = happyOf(k);
         W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
-        if (!revolting && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
+        if (!revolting && !W.admin.noRebels && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
           W.revolts[k] = { country: k, owner: p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: "Its people are too unhappy." };
           revolting = true;
         }
@@ -550,7 +554,7 @@ setInterval(() => {
         const unhappy = lands.filter((k) => happyOf(k) < 40).length / Math.max(1, lands.length);
         const chance = E.rebelChance({ lands: lands.length, over, unhappy, morale: p.morale, weak });
         const pool = lands.filter((k) => k !== p.home && !W.sieges[k] && !W.revolts[k] && (W.revoltCool[k] || 0) < now);
-        if (!revolting && lands.length >= E.rebelMinLands && pool.length && Math.random() < chance) {
+        if (!revolting && !W.admin.noRebels && lands.length >= E.rebelMinLands && pool.length && Math.random() < chance) {
           // the unhappiest, furthest land is most likely to go
           const wts = pool.map((k) => (101 - happyOf(k)) * (1 + E.hopsOf(hops, k) / 3));
           let x = Math.random() * wts.reduce((a, b) => a + b, 0), i = 0;
@@ -631,7 +635,7 @@ function publicState() {
     happy: Object.fromEntries(Object.keys(W.owner).map((k) => [k, Math.round(happyOf(k))])),
     revolts: Object.values(W.revolts),
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
-    allyMax: ALLY_MAX,
+    allyMax: ALLY_MAX, paused: !!W.admin.paused, peaceUntil: W.admin.peaceUntil || 0,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL,
     owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
@@ -761,6 +765,7 @@ const server = http.createServer(async (req, res) => {
       lastMove.set(p.id, now);
       const fn = moves[b.type];
       if (!fn) return json(res, 400, { ok: false, msg: "Unknown move." });
+      if (W.admin.paused) return json(res, 200, { ok: false, msg: "The host has paused the world. Wait for them to resume." });
       const out = fn(p, b);
       save(); broadcastSoon();
       return json(res, 200, out);
@@ -782,22 +787,43 @@ server.listen(PORT, "0.0.0.0", () => {
 
 // ---------- admin console: type commands into this terminal ----------
 const HELP = `
-  status                        simulation number, players, how much is claimed
+  LOOK
+  status                        simulation number, players, how much is claimed, host settings
   players                       every player: land, gold, troops, wins, online
+  info <name>                   one player in detail: land, capital, supplies, morale, alliance
+  land <country>                who holds a country, its troops, buildings and happiness
+  log [lines]                   the world log (default 15 lines)
   alliances                     every alliance, its land and members
+
+  RUN THE CLASS
+  pause / resume                stop the clock: no income, no timers, no moves (sieges and revolts wait)
+  peace <minutes>               nobody can attack anybody for a while; free land can still be claimed (0 ends it)
+  rebels on|off                 turn revolts and rebellions on or off (off also calms the ones going now)
+  income <multiplier>           scale everyone's gold and troop income, 0 to 5 (1 is normal)
+  giveall <amount> <gold|troops|hints|supplies|morale>   the same gift to every player
   disband <alliance name>       break up an alliance
   nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
   nuke now                      end this simulation right away and start the next
   cancel                        stop a countdown (it won't come back until claims drop below the line)
   say <message>                 put a message in everyone's log
+
+  PLAYERS AND LAND
   give <name> <amount> <gold|troops|hints|supplies|morale>
+  take <name> <country>         hand a country to a player (it becomes their capital if they have none)
+  free <country>                make a country unclaimed
+  garrison <country> <troops>   set the troops stationed in a country
+  build <country> <building>    add a building: market barracks port fort office factory plaza (or "none" to clear)
   rebel <name>                  start a rebellion in one of a player's countries
   mood <name> <0-100>           set the happiness of all a player's land (under 15 starts revolts)
   surrender <name>              make a player give up all their land
   kick <name>                   remove a player completely; their land is freed
   rename <name> <new name>
   shield <name> <minutes>       nobody can attack this player for a while
+
+  THE WORLD
   endat <percent>               change when nuclear war starts (now ${Math.round(R.endShare * 100)}%)
+  backup                        save a copy of the world next to the save file
+  prune                         remove players who are offline, landless and in no alliance (asks first)
   wipe                          delete the whole world, players too (asks first)
   help                          this list
 `;
@@ -814,8 +840,32 @@ function dropStreams(pid) {
   for (const res of streams.get(pid) || []) res.end();
   streams.delete(pid);
 }
+// country from typed words: names, aliases and small typos all work ("south africa", "drc", "argentna")
+function findCountry(words) {
+  const q = words.join(" ").trim();
+  if (!q) return { err: "Which country?" };
+  if (COUNTRIES[q.toLowerCase()]) return { k: q.toLowerCase() };
+  const r = Answer.check(INDEX, q, "");
+  if (r.exactKey && COUNTRIES[r.exactKey]) return { k: r.exactKey };
+  return { err: `"${q}" isn't one of the ${TOTAL} countries.` };
+}
+const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`; };
+// after a pause, every deadline moves later by however long the world was stopped
+function shiftTimers(since, d) {
+  const later = (t) => (t > since ? t + d : t);
+  for (const s of Object.values(W.sieges)) { s.started += d; s.ends += d; }
+  for (const v of Object.values(W.revolts)) { v.started += d; v.ends += d; }
+  if (W.doom) { W.doom.started += d; W.doom.ends += d; }
+  for (const p of Object.values(W.players)) { p.shieldUntil = later(p.shieldUntil || 0); if (p.nextRebel) p.nextRebel += d; }
+  for (const k in W.changed) if (W.changed[k] + R.recaptureMs > since) W.changed[k] += d;
+  for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);
+  for (const inv of Object.values(W.invites)) for (const v of Object.values(inv)) v.until = later(v.until);
+  W.admin.peaceUntil = later(W.admin.peaceUntil || 0);
+}
+// the words before the last one, and the last one (for "garrison south africa 20")
+const splitLast = (args) => [args.slice(0, -1), args[args.length - 1]];
 const sim2 = () => String(W.sim).padStart(2, "0");
-let wipeAsked = 0;
+let wipeAsked = 0, pruneAsked = 0;
 const admin = {
   help: () => HELP,
   status() {
@@ -825,6 +875,9 @@ const admin = {
     let out = `  Simulation ${sim2()}. ${np} ${np === 1 ? "player" : "players"}, ${on} online. ${claimed} of ${TOTAL} countries claimed; nuclear war at ${endAt()}.`;
     if (W.doom) out += `\n  Nuclear war in ${Math.max(0, Math.ceil((W.doom.ends - Date.now()) / 1000))} s.`;
     if (W.doomHold) out += `\n  The countdown is held (cancelled by you).`;
+    const set = [W.admin.paused ? "PAUSED" : "", W.admin.peaceUntil > Date.now() ? `peace for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min` : "",
+      W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : ""].filter(Boolean);
+    if (set.length) out += `\n  Host settings: ${set.join(", ")}.`;
     if ((W.history || []).length) out += `\n  Past simulations: ` + W.history.map((h) => `${String(h.sim).padStart(2, "0")}: ${(h.winners || [h.winner]).filter(Boolean).join(" & ") || "nobody"}`).join(", ");
     return out;
   },
@@ -840,6 +893,143 @@ const admin = {
     if (!list.length) return "  No alliances yet.";
     return list.map((a) => `  ${a.name.padEnd(16)} ${String(allianceLands(a)).padStart(3)} land   ` +
       a.members.map((m) => (W.players[m] || {}).name + (m === a.leader ? " (leader)" : "")).join(", ")).join("\n");
+  },
+  info(name) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const p = f.p, lands = landsOf(p.id), r = rates(p.id), al = allianceOf(p.id);
+    const avg = lands.length ? Math.round(lands.reduce((a, k) => a + happyOf(k), 0) / lands.length) : 0;
+    const lines = [
+      `  ${p.name}${online(p.id) ? " (online)" : " (offline)"}, joined ${ago(p.joined || W.created)} ago, ${p.wins || 0} simulations won`,
+      `  Capital: ${p.home ? `${COUNTRIES[p.home].name}, garrison ${W.garrison[p.home] || 0} of ${capitalNeed(p)} needed` : "none"}`,
+      `  Land: ${lands.length} (limit ${adminCap(p.id)})${lands.length ? ": " + lands.map((k) => COUNTRIES[k].name).join(", ") : ""}`,
+      `  Gold ${Math.floor(p.gold)} (+${r.gold.toFixed(1)}/s), troops ${Math.floor(p.troops)} (+${r.troops.toFixed(1)}/s), supplies ${Math.floor(p.supplies)} (${r.supplies >= 0 ? "+" : ""}${r.supplies.toFixed(2)}/s), hints ${p.hints}`,
+      `  Morale ${Math.round(p.morale)}, average happiness ${avg}, seas charted ${(W.charted[p.id] || []).length}`,
+      `  Alliance: ${al ? al.name + (al.leader === p.id ? " (leader)" : "") : "none"}${Date.now() < (p.shieldUntil || 0) ? `   Protected for ${Math.ceil((p.shieldUntil - Date.now()) / 60e3)} more min` : ""}`,
+    ];
+    const rv = Object.values(W.revolts).filter((v) => v.owner === p.id);
+    if (rv.length) lines.push(`  ${rv[0].rebellion ? "Rebellion" : "Revolt"} going on in ${COUNTRIES[rv[0].country].name}`);
+    return lines.join("\n");
+  },
+  land(...words) {
+    const c = findCountry(words); if (c.err) return "  " + c.err;
+    const k = c.k, o = W.players[W.owner[k]], f = W.fac[k] || {}, b = Object.keys(f).filter((x) => f[x]);
+    if (!o) return `  ${COUNTRIES[k].name} is unclaimed.`;
+    const s = W.sieges[k], v = W.revolts[k];
+    return `  ${COUNTRIES[k].name}: held by ${o.name}${o.home === k ? " (their capital)" : ""}. Garrison ${W.garrison[k] || 0}, happiness ${Math.round(happyOf(k))}` +
+      `, buildings: ${b.length ? b.join(", ") : "none"}.` + (s ? `\n  Under siege by ${(W.players[s.attacker] || {}).name}, ${Math.max(0, Math.ceil((s.ends - Date.now()) / 1000))} s left.` : "") +
+      (v ? `\n  ${v.rebellion ? "Rebellion" : "Revolt"}, ${Math.max(0, Math.ceil((v.ends - Date.now()) / 1000))} s left.` : "");
+  },
+  log(n) {
+    const k = Math.max(1, Math.min(40, Number(n) || 15));
+    const rows = W.log.slice(-k);
+    return rows.length ? rows.map((e) => `  ${ago(e.t).padStart(4)} ago  ${e.text}`).join("\n") : "  The log is empty.";
+  },
+  pause() {
+    if (W.admin.paused) return "  Already paused. Type \"resume\" to start the clock again.";
+    W.admin.paused = Date.now();
+    log("The host paused the world.");
+    return "  Paused. No income, no timers, no moves until you type \"resume\".";
+  },
+  resume() {
+    if (!W.admin.paused) return "  The world isn't paused.";
+    const since = W.admin.paused, d = Date.now() - since;
+    W.admin.paused = 0;
+    shiftTimers(since, d);
+    lastTick = Date.now();
+    log("The host resumed the world.");
+    return `  Resumed after ${Math.round(d / 1000)} s. Sieges, revolts and countdowns pick up where they stopped.`;
+  },
+  peace(minutes) {
+    const m = Number(minutes);
+    if (!(m >= 0 && m <= 24 * 60)) return "  Usage: peace <minutes>   (0 ends it)";
+    W.admin.peaceUntil = m ? Date.now() + m * 60e3 : 0;
+    log(m ? `The host called a peace: no attacks for ${m} min.` : "The peace is over. Attacks are allowed again.");
+    return m ? `  Peace for ${m} min. Sieges already going still finish.` : "  Peace ended.";
+  },
+  rebels(arg) {
+    if (arg !== "on" && arg !== "off") return `  Usage: rebels on|off   (now ${W.admin.noRebels ? "off" : "on"})`;
+    W.admin.noRebels = arg === "off";
+    if (W.admin.noRebels) { const n = Object.keys(W.revolts).length; W.revolts = {}; log("The host has calmed every revolt. There won't be more for now."); return `  Revolts and rebellions are off.${n ? ` ${n} going on ${n === 1 ? "was" : "were"} calmed.` : ""}`; }
+    log("Revolts and rebellions can happen again.");
+    return "  Revolts and rebellions are on.";
+  },
+  income(x) {
+    const v = Number(x);
+    if (!(v >= 0 && v <= 5)) return `  Usage: income <multiplier>   0 to 5, 1 is normal (now ${W.admin.income ?? 1})`;
+    W.admin.income = v;
+    log(v === 1 ? "Income is back to normal." : `The host set income to x${v}.`);
+    return `  Gold and troop income is now x${v} for everyone.`;
+  },
+  giveall(amount, what = "troops") {
+    const n = Number(amount);
+    if (!isFinite(n) || !["gold", "troops", "hints", "supplies", "morale"].includes(what)) return "  Usage: giveall <amount> <gold|troops|hints|supplies|morale>";
+    const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99, supplies: E.supplyCap, morale: 100 }[what];
+    const all = Object.values(W.players);
+    for (const p of all) p[what] = Math.max(0, Math.min(cap, p[what] + n));
+    log(`The host ${n >= 0 ? "gave everyone" : "took from everyone"} ${Math.abs(n)} ${what}.`);
+    return `  Done for ${all.length} ${all.length === 1 ? "player" : "players"}.`;
+  },
+  take(name, ...words) {
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const c = findCountry(words); if (c.err) return "  " + c.err + "   Usage: take <name> <country>";
+    const k = c.k, prev = W.players[W.owner[k]];
+    if (prev === f.p) return `  ${f.p.name} already holds ${COUNTRIES[k].name}.`;
+    if (prev && prev.home === k) prev.home = landsOf(prev.id).filter((x) => x !== k).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
+    delete W.sieges[k]; delete W.revolts[k];
+    setOwner(k, f.p.id);
+    W.garrison[k] = Math.max(5, W.garrison[k] || 0);
+    W.happy[k] = E.happyStart;
+    W.changed[k] = Date.now();
+    if (!f.p.home) f.p.home = k;
+    log(`The host gave ${COUNTRIES[k].name} to ${f.p.name}${prev ? ` (it was ${prev.name}'s)` : ""}.`);
+    return `  ${COUNTRIES[k].name} now belongs to ${f.p.name}${f.p.home === k ? " and is their capital" : ""}.`;
+  },
+  free(...words) {
+    const c = findCountry(words); if (c.err) return "  " + c.err;
+    const k = c.k, prev = W.players[W.owner[k]];
+    if (!prev) return `  ${COUNTRIES[k].name} is already unclaimed.`;
+    dropOwner(k); delete W.garrison[k]; delete W.fac[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; delete W.sieges[k];
+    W.changed[k] = Date.now();
+    if (prev.home === k) prev.home = landsOf(prev.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
+    log(`The host freed ${COUNTRIES[k].name}.`);
+    return `  ${COUNTRIES[k].name} is unclaimed now${prev.home ? "" : `; ${prev.name} has no land left`}.`;
+  },
+  garrison(...args) {
+    const [words, n] = splitLast(args), v = Number(n);
+    if (!(v >= 0 && v <= 9999)) return "  Usage: garrison <country> <troops>";
+    const c = findCountry(words); if (c.err) return "  " + c.err;
+    if (!W.owner[c.k]) return `  ${COUNTRIES[c.k].name} is unclaimed.`;
+    W.garrison[c.k] = Math.floor(v);
+    return `  ${COUNTRIES[c.k].name} now has ${Math.floor(v)} troops.`;
+  },
+  build(...args) {
+    const [words, type] = splitLast(args), t = String(type || "").toLowerCase();
+    if (!FAC[t] && t !== "none") return `  Usage: build <country> <${Object.keys(FAC).join("|")}|none>`;
+    const c = findCountry(words); if (c.err) return "  " + c.err;
+    const k = c.k;
+    if (!W.owner[k]) return `  ${COUNTRIES[k].name} is unclaimed. Give it to someone first ("take").`;
+    if (t === "port" && !COAST[k].length) return `  ${COUNTRIES[k].name} has no coast on any of the seas.`;
+    if (t === "none") { delete W.fac[k]; return `  Every building in ${COUNTRIES[k].name} is gone.`; }
+    W.fac[k] = { ...(W.fac[k] || {}), [t]: 1 };
+    return `  ${COUNTRIES[k].name} now has a ${t}.`;
+  },
+  backup() {
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+    const file = path.join(path.dirname(SAVE), `world-backup-${stamp}.json`);
+    fs.writeFileSync(file, JSON.stringify(W));
+    return `  Saved a copy to ${file}\n  To go back to it: stop the server, copy it over ${path.basename(SAVE)}, and start again.`;
+  },
+  prune(arg) {
+    const inAlliance = new Set(Object.values(W.alliances).flatMap((a) => a.members));
+    const idle = Object.values(W.players).filter((p) => !online(p.id) && !landsOf(p.id).length && !inAlliance.has(p.id));
+    if (!idle.length) return "  Nobody to remove: every player is online, holds land, or is in an alliance.";
+    if (arg !== "yes" || Date.now() > pruneAsked + 30e3) {
+      pruneAsked = Date.now();
+      return `  This removes ${idle.length} ${idle.length === 1 ? "player" : "players"} (${idle.slice(0, 8).map((p) => p.name).join(", ")}${idle.length > 8 ? ", ..." : ""}). Type "prune yes" within 30 s to do it.`;
+    }
+    pruneAsked = 0;
+    for (const p of idle) { delete W.invites[p.id]; delete W.charted[p.id]; delete W.players[p.id]; }
+    return `  Removed ${idle.length}. They can join again with a new name.`;
   },
   disband(...words) {
     const n = words.join(" ").toLowerCase();
