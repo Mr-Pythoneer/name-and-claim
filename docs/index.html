@@ -311,6 +311,36 @@ h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
   .missed { columns: 1; }
 }
 
+/* ---------- shared world: surrender, world meter, nuclear war ---------- */
+body:not(.world) #btn-surrender { display: none; }
+#btn-surrender.armed { background: #5a1410; border-color: #ff5a4a; color: #fff; }
+.pw { margin-left: 6px; font-size: 11px; color: var(--ink-3); }
+.pl-w { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11.5px; color: var(--ink-2); }
+.pl-bar { position: relative; height: 4px; margin-top: 4px; background: rgba(255, 255, 255, .08); }
+.pl-bar i { display: block; height: 100%; background: var(--ink-2); }
+.pl-bar b { position: absolute; top: -3px; width: 2px; height: 10px; background: #ff5a4a; }
+
+#doom { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; width: min(520px, calc(100% - 24px)); padding: 10px 14px 12px; background: rgba(40, 6, 4, .95); border: 1px solid #ff5a4a; box-shadow: 0 0 40px rgba(255, 50, 30, .3); animation: doom-pulse 1s steps(1) infinite; }
+.doom-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; color: #ff8a7a; text-transform: uppercase; letter-spacing: 1px; }
+.doom-head span { font-size: 11px; color: #c46a5e; }
+.doom-text { margin-top: 4px; font-size: 13px; color: #f0c4bc; }
+.doom-bar { height: 4px; margin-top: 9px; background: rgba(255, 255, 255, .1); }
+.doom-bar i { display: block; height: 100%; background: #ff5a4a; transition: width .3s linear; }
+@keyframes doom-pulse { 50% { border-color: #7a1d15; } }
+body.doom #alert { top: 118px; }
+
+#nuke { position: fixed; inset: 0; z-index: 40; background: #000; display: grid; place-items: center; }
+.nuke-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 55%, #fff 0%, #fff4d6 35%, #ffb347 70%, #b3261e 100%); }
+#nuke.go .nuke-flash { animation: nuke-flash 1.8s ease-out forwards; }
+@keyframes nuke-flash { 0% { opacity: 0; } 4% { opacity: 1; } 30% { opacity: 1; } 100% { opacity: 0; } }
+.nuke-screen { position: relative; width: min(640px, calc(100% - 32px)); font: 15px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #ffb238; text-shadow: 0 0 6px rgba(255, 170, 50, .5); }
+#nuke.go .nuke-screen { animation: nuke-in .5s 1.2s both; }
+@keyframes nuke-in { from { opacity: 0; transform: scale(1, .01); } to { opacity: 1; transform: none; } }
+#nuke-text { margin: 0; white-space: pre-wrap; min-height: 14em; }
+#nuke-go { margin-top: 18px; font-family: inherit; color: #ffb238; background: transparent; border: 1px solid #ffb238; border-radius: 0; padding: 9px 16px; }
+#nuke-go:hover, #nuke-go:focus-visible { background: #ffb238; color: #140c00; outline: none; }
+@media (prefers-reduced-motion: reduce) { #nuke.go .nuke-flash { animation-duration: .01s; } #doom { animation: none; } }
+
 </style>
 <style>
 /* Two looks on top of style.css:
@@ -596,6 +626,16 @@ body.sim-enter #sim-enter { animation: enter-text 1.3s ease-out; }
 #command > * { min-width: 0; }
 @media (max-width: 760px) { #command #btn-go { letter-spacing: 0; padding-left: 10px; padding-right: 10px; } }
 
+/* nuclear war countdown: the simulation goes red */
+#doom { font-family: var(--mono); border-radius: 2px; }
+.pl-w { font-family: var(--mono); color: var(--sim-2); }
+.pl-bar i { background: var(--sim); }
+body.doom .corner { border-color: #ff5a4a; }
+body.doom #sim-fx::after { background: linear-gradient(to bottom, transparent, rgba(255, 70, 50, .06) 80%, rgba(255, 90, 70, .2)); animation-duration: 2.5s; }
+body.doom #sim-fx::before { background-image: linear-gradient(rgba(255, 80, 60, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 80, 60, .06) 1px, transparent 1px); }
+body.doom .sea { stroke: rgba(255, 90, 74, .5); }
+body.doom #sim-mode { color: #ff8a7a; }
+
 </style>
 </head>
 <body>
@@ -620,6 +660,7 @@ body.sim-enter #sim-enter { animation: enter-text 1.3s ease-out; }
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
       <button id="btn-atlas" class="ghost">Atlas</button>
+      <button id="btn-surrender" class="ghost" hidden title="Give up all your land and start again">Surrender</button>
       <button id="btn-menu" class="ghost">Menu</button>
     </div>
   </header>
@@ -636,6 +677,11 @@ body.sim-enter #sim-enter { animation: enter-text 1.3s ease-out; }
       <div class="alert-kind" id="alert-kind"></div>
       <div class="alert-text" id="alert-text"></div>
       <div class="alert-bar"><i id="alert-bar"></i></div>
+    </div>
+    <div id="doom" hidden role="alert">
+      <div class="doom-head"><b>Nuclear war in <span id="doom-time">1:00</span></b><span id="doom-sim"></span></div>
+      <div class="doom-text" id="doom-text"></div>
+      <div class="doom-bar"><i id="doom-bar"></i></div>
     </div>
     <aside id="panel" hidden></aside>
     <div id="side">
@@ -671,6 +717,12 @@ body.sim-enter #sim-enter { animation: enter-text 1.3s ease-out; }
 </section>
 
 <div id="fx-off" hidden></div>
+
+<!-- End of a shared-world simulation -->
+<div id="nuke" hidden>
+  <div class="nuke-flash"></div>
+  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button></div>
+</div>
 
 <!-- Title screen -->
 <section id="scr-title" class="screen">
@@ -1531,10 +1583,12 @@ window.LAND_LINKS = [
   }
 
   // ---------- readout ----------
+  let simNo = 1;
+  const setSim = (n) => { if (n !== simNo) { simNo = n; updateMode(); } };
   const MODES = { campaign: "SOLO CAMPAIGN", world: "SHARED WORLD  LIVE", practice: "PRACTICE TEST" };
   function updateMode() {
     const m = window.NC && window.NC.mode;
-    $("#sim-mode").textContent = "SIM 01  " + (MODES[m] || "STANDBY");
+    $("#sim-mode").textContent = "SIM " + String(m === "world" ? simNo : 1).padStart(2, "0") + "  " + (MODES[m] || "STANDBY");
     document.body.dataset.sim = m || "";
   }
   let raf = 0, last = null;
@@ -1557,7 +1611,7 @@ window.LAND_LINKS = [
   svg.addEventListener("wheel", queue, { passive: true });
   setInterval(() => { if (!document.body.classList.contains("screen-open")) queue(); }, 500); // zoom also changes from buttons and jumps
 
-  window.SimFX = { boot, screenChange, updateMode };
+  window.SimFX = { boot, screenChange, updateMode, setSim };
 })();
 
 </script>
@@ -2562,7 +2616,8 @@ window.LAND_LINKS = [
   const { map, ui, feedback, show, Mastery, PLACES, COUNTRIES, WATERS, LAND, COAST } = N;
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TOKEN_KEY = "nameclaim.world.token", NAME_KEY = "nameclaim.world.name";
+  const TOKEN_KEY = "nameclaim.world.token", NAME_KEY = "nameclaim.world.name", SEEN_KEY = "nameclaim.world.seenEnd";
+  const pad = (n) => String(n).padStart(2, "0");
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
@@ -2573,10 +2628,11 @@ window.LAND_LINKS = [
   };
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
-  let skew = 0, sel = null, lastLogT = 0, hadLands = false;
+  let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
   const missedOnce = new Set(), assisted = new Set();
   let mySieges = {}; // country -> siege I was running, to report the outcome
   let shownSiege = null;
+  let seenEnd = Number(store.get(SEEN_KEY)) || 0;
 
   // ---------- server calls ----------
   const hasServer = () => location.protocol === "http:" || location.protocol === "https:";
@@ -2661,6 +2717,7 @@ window.LAND_LINKS = [
       skew = Date.now() - pub.now;
       if (firstState) {
         firstState = false;
+        if (pub.lastEnd && pub.lastEnd.at > seenEnd && Date.now() - skew - pub.lastEnd.at > 10 * 60e3) markSeen(pub.lastEnd.at);
         const p = myPlayer();
         if (p && p.home && mine(p.home)) map.focusCountry(p.home, { pad: 3, minZoom: 2, maxZoom: 3 });
       }
@@ -2674,6 +2731,10 @@ window.LAND_LINKS = [
     document.body.classList.remove("world");
     $("#players").hidden = true;
     $("#alert").hidden = true;
+    $("#btn-surrender").hidden = true;
+    $("#doom").hidden = true;
+    $("#nuke").hidden = true;
+    document.body.classList.remove("doom");
     ui.panel.hidden = true;
     ui.go.textContent = "Claim";
     sel = null;
@@ -2720,7 +2781,8 @@ window.LAND_LINKS = [
     if (!active || !pub) return;
     const p = myPlayer();
     const def = defending();
-    if (myLands().length) hadLands = true;
+    if (gaveUp && !myLands().length) { gaveUp = false; hadLands = false; } // the surrender has reached us
+    else if (!gaveUp && myLands().length) hadLands = true;
 
     // map
     for (const k of map.countryKeys) {
@@ -2755,11 +2817,16 @@ window.LAND_LINKS = [
       $("#s-lands").textContent = p.lands;
       $("#s-waters").textContent = charted().length;
     }
+    $("#btn-surrender").hidden = !myLands().length;
+    if (window.SimFX) window.SimFX.setSim(pub.sim || 1);
 
     // players
     const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
+    const claimed = Object.keys(pub.owner).length;
     $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}</span><span class="pc">${r.lands}</span></div>`).join("");
+      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
+      `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
 
     // log
     for (const e of pub.log) if (e.t > lastLogT) { lastLogT = e.t; N.log(e.text); }
@@ -2774,6 +2841,22 @@ window.LAND_LINKS = [
     }
     const att = attacking();
     if (att) mySieges[att.country] = att;
+
+    // the end of the simulation
+    document.body.classList.toggle("doom", !!pub.doom);
+    if (pub.doom) {
+      const left = Math.max(0, pub.doom.ends - now());
+      const lead = rows.find((r) => r.lands > 0);
+      $("#doom").hidden = false;
+      const secs = Math.ceil(left / 1000);
+      $("#doom-time").textContent = `${Math.floor(secs / 60)}:${pad(secs % 60)}`;
+      $("#doom-sim").textContent = `Simulation ${pad(pub.sim)}`;
+      $("#doom-text").textContent = `${claimed} of ${pub.total} countries are claimed. When the timer hits zero the map is wiped and the next simulation starts.` +
+        (!lead ? "" : rows[1] && rows[1].lands === lead.lands ? ` Most land wins. It's tied at ${lead.lands}.`
+          : ` Most land wins: ${lead.id === myId ? "you are" : lead.name + " is"} ahead with ${lead.lands}.`);
+      $("#doom-bar").style.width = Math.max(0, (100 * left) / pub.rules.endWarnMs) + "%";
+    } else $("#doom").hidden = true;
+    if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
     // alert
     const A = $("#alert");
@@ -2883,6 +2966,69 @@ window.LAND_LINKS = [
     if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
+  });
+
+  // ---------- giving up ----------
+  let armedUntil = 0;
+  const surrenderBtn = $("#btn-surrender");
+  function disarm() { armedUntil = 0; surrenderBtn.textContent = "Surrender"; surrenderBtn.classList.remove("armed"); }
+  surrenderBtn.addEventListener("click", async () => {
+    if (!active) return;
+    if (Date.now() > armedUntil) { // first click only asks
+      armedUntil = Date.now() + 6000;
+      surrenderBtn.textContent = "Really surrender?";
+      surrenderBtn.classList.add("armed");
+      feedback(`Click again to give up all ${myLands().length} of your countries and start over.`, "bad");
+      setTimeout(() => { if (Date.now() >= armedUntil) disarm(); }, 6100);
+      return;
+    }
+    disarm();
+    const r = await move("surrender");
+    if (r.ok) { sel = null; gaveUp = true; mySieges = {}; }
+    feedback(r.msg, r.ok ? "info" : "bad");
+    render();
+  });
+
+  // ---------- the end of a simulation ----------
+  function markSeen(at) { seenEnd = at; store.set(SEEN_KEY, String(at)); }
+  let typing = 0;
+  function playEnd(e) {
+    markSeen(e.at);
+    sel = null; hadLands = false; mySieges = {}; shownSiege = null;
+    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
+    box.hidden = false; go.hidden = true; out.textContent = "";
+    box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
+    const lines = [
+      `SIMULATION ${pad(e.sim)} TERMINATED`,
+      "CAUSE: NUCLEAR EXCHANGE",
+      `${e.claimed} OF ${pub.total} COUNTRIES WERE CLAIMED`,
+      "",
+      "FINAL STANDINGS",
+      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
+      "",
+      `LOADING SIMULATION ${pad(e.sim + 1)}...`,
+    ];
+    const run = ++typing;
+    let text = "";
+    (async () => {
+      await new Promise((r) => setTimeout(r, 1400)); // let the flash burn out first
+      for (const l of lines) {
+        if (run !== typing) return;
+        text += l + "\n";
+        out.textContent = text + "_";
+        await new Promise((r) => setTimeout(r, l ? 170 : 90));
+      }
+      go.hidden = false;
+      if (!N.coarse) go.focus();
+    })();
+  }
+  $("#nuke-go").addEventListener("click", () => {
+    typing++;
+    $("#nuke").hidden = true;
+    map.reset();
+    if (window.SimFX) window.SimFX.screenChange("nuke", null);
+    feedback("A new simulation. Every country is free: pick one to start in.", "info");
+    render();
   });
 
   // ---------- input ----------

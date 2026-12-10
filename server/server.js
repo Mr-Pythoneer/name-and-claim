@@ -5,6 +5,7 @@
 //   node server/server.js            start (port 8790, or PORT=...)
 //   node server/server.js --reset    wipe the shared world first
 //   node server/server.js --save test.json    use another save file (for testing)
+//   node server/server.js --end-at 0.05       end the simulation at 5% claimed (for testing)
 //
 // Every answer is checked here, not in the browser, so nobody can claim land from the console.
 "use strict";
@@ -52,11 +53,17 @@ const R = {
   offlineDefence: 1.5,         // and are harder to attack (cost x1.5), so nobody gets wiped overnight
   troopCap: 600, goldCap: 3000,
   hintMax: 4, officeEverySec: 110,
+  endShare: 0.75,              // once 75% of the countries are claimed, nuclear war ends the simulation
+  endWarnMs: 60e3,             // after a 60 s countdown everyone can see
   // no cyans or teals: the map's own land colour is cyan, so players need to stand out from it
   palette: ["#ffb000", "#ff4fd8", "#ff5555", "#f4f450", "#b6ff3a", "#e6e6e6", "#ff8a3d", "#b18cff",
     "#ff9ec7", "#5bff8f", "#6f7dff", "#c8a06a", "#d94cff", "#ff7a7a", "#fff3a0", "#ffd1a1"],
 };
-if (process.argv.includes("--fast")) { R.shieldMs = 4e3; R.recaptureMs = 6e3; console.log("--fast: short shields for testing"); }
+if (process.argv.includes("--fast")) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; console.log("--fast: short timers for testing"); }
+const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
+if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
+const TOTAL = Object.keys(COUNTRIES).length;
+const endAt = () => Math.ceil(TOTAL * R.endShare);
 const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60 };
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
@@ -79,7 +86,7 @@ function rates(pid) {
 
 // ---------- world state ----------
 function blankWorld() {
-  return { v: 1, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
+  return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now() };
 }
 let W = blankWorld();
 if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
@@ -106,6 +113,39 @@ const online = (pid) => (streams.get(pid) || new Set()).size > 0;
 function log(text) {
   W.log.push({ t: Date.now(), text });
   if (W.log.length > 40) W.log.shift();
+}
+
+// give every country a player holds back to the world
+function freeLands(pid) {
+  for (const k of landsOf(pid)) { delete W.owner[k]; delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; }
+  for (const k in W.sieges) if (W.sieges[k].attacker === pid || W.sieges[k].defender === pid) delete W.sieges[k];
+  delete W.charted[pid];
+}
+function freshStart(p) {
+  Object.assign(p, { gold: R.startGold, troops: R.startTroops, hints: 1, hintClock: 0, home: null, shieldUntil: 0 });
+  for (const k in misses) if (k.startsWith(p.id + ":")) delete misses[k];
+  for (const k in cooldown) if (k.startsWith(p.id + ":")) delete cooldown[k];
+}
+
+// the end of a simulation: rank everyone, wipe the map, start the next one
+function endSimulation(now) {
+  const top = Object.values(W.players)
+    .map((p) => ({ id: p.id, name: p.name, color: p.color, lands: landsOf(p.id).length }))
+    .filter((r) => r.lands > 0)
+    .sort((a, b) => b.lands - a.lands)
+    .slice(0, 8);
+  const best = top.filter((r) => r.lands === top[0].lands); // a tie shares the win
+  for (const r of best) if (W.players[r.id]) W.players[r.id].wins = (W.players[r.id].wins || 0) + 1;
+  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top };
+  W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
+  for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
+  W.owner = {}; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null;
+  W.log = [];
+  const names = best.map((r) => r.name);
+  log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
+    (!names.length ? "" : names.length === 1 ? ` ${names[0]} held the most land (${top[0].lands}).` : ` ${names.slice(0, -1).join(", ")} and ${names.at(-1)} tied with ${top[0].lands}.`));
+  W.sim++;
+  log(`Simulation ${String(W.sim).padStart(2, "0")} has begun. Every country is free.`);
 }
 
 function reach(pid, key) {
@@ -255,6 +295,15 @@ const moves = {
     return { ok: true, msg: `Moved ${n} troops in.` };
   },
 
+  surrender(p) {
+    const n = landsOf(p.id).length;
+    if (!n) return { ok: false, msg: "You don't hold any land to give up." };
+    freeLands(p.id);
+    freshStart(p);
+    log(`${p.name} surrendered. ${n} ${n === 1 ? "country is" : "countries are"} free.`);
+    return { ok: true, msg: "You surrendered. Pick any unclaimed country to start again." };
+  },
+
   hint(p, { key }) {
     if (!PLACES[key]) return { ok: false, msg: "Select something to name first." };
     if (p.hints <= 0) return { ok: false, msg: "No hint tokens. A Map Office makes them." };
@@ -294,6 +343,12 @@ setInterval(() => {
     if (a && d) log(`${a.name} took a country from ${d.name}.`);
     if (d && !landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
   }
+  const claimed = Object.keys(W.owner).length;
+  if (!W.doom && claimed >= endAt()) {
+    W.doom = { started: now, ends: now + R.endWarnMs };
+    log(`${claimed} of ${TOTAL} countries are claimed. Nuclear war in ${Math.round(R.endWarnMs / 1000)} seconds.`);
+  }
+  if (W.doom && now >= W.doom.ends) endSimulation(now);
   broadcast();
   save();
 }, 1000);
@@ -306,12 +361,13 @@ function publicState() {
     players: Object.values(W.players).map((p) => ({
       id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(p.troops), hints: p.hints,
       lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
-      rates: rates(p.id), stats: p.stats,
+      rates: rates(p.id), stats: p.stats, wins: p.wins || 0,
     })),
+    sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL,
     owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
-    rules: { siegeMs: R.siegeMs, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs },
+    rules: { siegeMs: R.siegeMs, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
   };
 }
 function privateState(pid) {
@@ -416,5 +472,5 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log(`Name & Claim world is running.`);
   console.log(`  You:      http://localhost:${PORT}`);
   for (const a of addrs) console.log(`  Friends:  http://${a}:${PORT}   (same Wi-Fi)`);
-  console.log(`  Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in server/world.json.`);
+  console.log(`  Simulation ${String(W.sim).padStart(2, "0")}, ${endAt()} of ${TOTAL} claimed ends it. Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in server/world.json.`);
 });

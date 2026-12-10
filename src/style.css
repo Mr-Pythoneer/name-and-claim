@@ -301,3 +301,33 @@ h2 { font: 700 18px var(--display); margin: 18px 0 8px; color: var(--ink); }
   .endstats { grid-template-columns: repeat(2, 1fr); }
   .missed { columns: 1; }
 }
+
+/* ---------- shared world: surrender, world meter, nuclear war ---------- */
+body:not(.world) #btn-surrender { display: none; }
+#btn-surrender.armed { background: #5a1410; border-color: #ff5a4a; color: #fff; }
+.pw { margin-left: 6px; font-size: 11px; color: var(--ink-3); }
+.pl-w { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11.5px; color: var(--ink-2); }
+.pl-bar { position: relative; height: 4px; margin-top: 4px; background: rgba(255, 255, 255, .08); }
+.pl-bar i { display: block; height: 100%; background: var(--ink-2); }
+.pl-bar b { position: absolute; top: -3px; width: 2px; height: 10px; background: #ff5a4a; }
+
+#doom { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; width: min(520px, calc(100% - 24px)); padding: 10px 14px 12px; background: rgba(40, 6, 4, .95); border: 1px solid #ff5a4a; box-shadow: 0 0 40px rgba(255, 50, 30, .3); animation: doom-pulse 1s steps(1) infinite; }
+.doom-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; color: #ff8a7a; text-transform: uppercase; letter-spacing: 1px; }
+.doom-head span { font-size: 11px; color: #c46a5e; }
+.doom-text { margin-top: 4px; font-size: 13px; color: #f0c4bc; }
+.doom-bar { height: 4px; margin-top: 9px; background: rgba(255, 255, 255, .1); }
+.doom-bar i { display: block; height: 100%; background: #ff5a4a; transition: width .3s linear; }
+@keyframes doom-pulse { 50% { border-color: #7a1d15; } }
+body.doom #alert { top: 118px; }
+
+#nuke { position: fixed; inset: 0; z-index: 40; background: #000; display: grid; place-items: center; }
+.nuke-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 55%, #fff 0%, #fff4d6 35%, #ffb347 70%, #b3261e 100%); }
+#nuke.go .nuke-flash { animation: nuke-flash 1.8s ease-out forwards; }
+@keyframes nuke-flash { 0% { opacity: 0; } 4% { opacity: 1; } 30% { opacity: 1; } 100% { opacity: 0; } }
+.nuke-screen { position: relative; width: min(640px, calc(100% - 32px)); font: 15px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #ffb238; text-shadow: 0 0 6px rgba(255, 170, 50, .5); }
+#nuke.go .nuke-screen { animation: nuke-in .5s 1.2s both; }
+@keyframes nuke-in { from { opacity: 0; transform: scale(1, .01); } to { opacity: 1; transform: none; } }
+#nuke-text { margin: 0; white-space: pre-wrap; min-height: 14em; }
+#nuke-go { margin-top: 18px; font-family: inherit; color: #ffb238; background: transparent; border: 1px solid #ffb238; border-radius: 0; padding: 9px 16px; }
+#nuke-go:hover, #nuke-go:focus-visible { background: #ffb238; color: #140c00; outline: none; }
+@media (prefers-reduced-motion: reduce) { #nuke.go .nuke-flash { animation-duration: .01s; } #doom { animation: none; } }

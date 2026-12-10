@@ -31,6 +31,7 @@
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
       <button id="btn-atlas" class="ghost">Atlas</button>
+      <button id="btn-surrender" class="ghost" hidden title="Give up all your land and start again">Surrender</button>
       <button id="btn-menu" class="ghost">Menu</button>
     </div>
   </header>
@@ -47,6 +48,11 @@
       <div class="alert-kind" id="alert-kind"></div>
       <div class="alert-text" id="alert-text"></div>
       <div class="alert-bar"><i id="alert-bar"></i></div>
+    </div>
+    <div id="doom" hidden role="alert">
+      <div class="doom-head"><b>Nuclear war in <span id="doom-time">1:00</span></b><span id="doom-sim"></span></div>
+      <div class="doom-text" id="doom-text"></div>
+      <div class="doom-bar"><i id="doom-bar"></i></div>
     </div>
     <aside id="panel" hidden></aside>
     <div id="side">
@@ -82,6 +88,12 @@
 </section>
 
 <div id="fx-off" hidden></div>
+
+<!-- End of a shared-world simulation -->
+<div id="nuke" hidden>
+  <div class="nuke-flash"></div>
+  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button></div>
+</div>
 
 <!-- Title screen -->
 <section id="scr-title" class="screen">

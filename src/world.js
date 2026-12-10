@@ -6,7 +6,8 @@
   const { map, ui, feedback, show, Mastery, PLACES, COUNTRIES, WATERS, LAND, COAST } = N;
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const TOKEN_KEY = "nameclaim.world.token", NAME_KEY = "nameclaim.world.name";
+  const TOKEN_KEY = "nameclaim.world.token", NAME_KEY = "nameclaim.world.name", SEEN_KEY = "nameclaim.world.seenEnd";
+  const pad = (n) => String(n).padStart(2, "0");
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
@@ -17,10 +18,11 @@
   };
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
-  let skew = 0, sel = null, lastLogT = 0, hadLands = false;
+  let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
   const missedOnce = new Set(), assisted = new Set();
   let mySieges = {}; // country -> siege I was running, to report the outcome
   let shownSiege = null;
+  let seenEnd = Number(store.get(SEEN_KEY)) || 0;
 
   // ---------- server calls ----------
   const hasServer = () => location.protocol === "http:" || location.protocol === "https:";
@@ -105,6 +107,7 @@
       skew = Date.now() - pub.now;
       if (firstState) {
         firstState = false;
+        if (pub.lastEnd && pub.lastEnd.at > seenEnd && Date.now() - skew - pub.lastEnd.at > 10 * 60e3) markSeen(pub.lastEnd.at);
         const p = myPlayer();
         if (p && p.home && mine(p.home)) map.focusCountry(p.home, { pad: 3, minZoom: 2, maxZoom: 3 });
       }
@@ -118,6 +121,10 @@
     document.body.classList.remove("world");
     $("#players").hidden = true;
     $("#alert").hidden = true;
+    $("#btn-surrender").hidden = true;
+    $("#doom").hidden = true;
+    $("#nuke").hidden = true;
+    document.body.classList.remove("doom");
     ui.panel.hidden = true;
     ui.go.textContent = "Claim";
     sel = null;
@@ -164,7 +171,8 @@
     if (!active || !pub) return;
     const p = myPlayer();
     const def = defending();
-    if (myLands().length) hadLands = true;
+    if (gaveUp && !myLands().length) { gaveUp = false; hadLands = false; } // the surrender has reached us
+    else if (!gaveUp && myLands().length) hadLands = true;
 
     // map
     for (const k of map.countryKeys) {
@@ -199,11 +207,16 @@
       $("#s-lands").textContent = p.lands;
       $("#s-waters").textContent = charted().length;
     }
+    $("#btn-surrender").hidden = !myLands().length;
+    if (window.SimFX) window.SimFX.setSim(pub.sim || 1);
 
     // players
     const rows = pub.players.slice().sort((a, b) => b.lands - a.lands || a.name.localeCompare(b.name));
+    const claimed = Object.keys(pub.owner).length;
     $("#players").innerHTML = `<div class="pl-h">Players ${rows.filter((r) => r.online).length}/${rows.length}</div>` + rows.slice(0, 12).map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}</span><span class="pc">${r.lands}</span></div>`).join("");
+      `<div class="pl${r.id === myId ? " me" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
+      `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
 
     // log
     for (const e of pub.log) if (e.t > lastLogT) { lastLogT = e.t; N.log(e.text); }
@@ -218,6 +231,22 @@
     }
     const att = attacking();
     if (att) mySieges[att.country] = att;
+
+    // the end of the simulation
+    document.body.classList.toggle("doom", !!pub.doom);
+    if (pub.doom) {
+      const left = Math.max(0, pub.doom.ends - now());
+      const lead = rows.find((r) => r.lands > 0);
+      $("#doom").hidden = false;
+      const secs = Math.ceil(left / 1000);
+      $("#doom-time").textContent = `${Math.floor(secs / 60)}:${pad(secs % 60)}`;
+      $("#doom-sim").textContent = `Simulation ${pad(pub.sim)}`;
+      $("#doom-text").textContent = `${claimed} of ${pub.total} countries are claimed. When the timer hits zero the map is wiped and the next simulation starts.` +
+        (!lead ? "" : rows[1] && rows[1].lands === lead.lands ? ` Most land wins. It's tied at ${lead.lands}.`
+          : ` Most land wins: ${lead.id === myId ? "you are" : lead.name + " is"} ahead with ${lead.lands}.`);
+      $("#doom-bar").style.width = Math.max(0, (100 * left) / pub.rules.endWarnMs) + "%";
+    } else $("#doom").hidden = true;
+    if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
     // alert
     const A = $("#alert");
@@ -327,6 +356,69 @@
     if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
+  });
+
+  // ---------- giving up ----------
+  let armedUntil = 0;
+  const surrenderBtn = $("#btn-surrender");
+  function disarm() { armedUntil = 0; surrenderBtn.textContent = "Surrender"; surrenderBtn.classList.remove("armed"); }
+  surrenderBtn.addEventListener("click", async () => {
+    if (!active) return;
+    if (Date.now() > armedUntil) { // first click only asks
+      armedUntil = Date.now() + 6000;
+      surrenderBtn.textContent = "Really surrender?";
+      surrenderBtn.classList.add("armed");
+      feedback(`Click again to give up all ${myLands().length} of your countries and start over.`, "bad");
+      setTimeout(() => { if (Date.now() >= armedUntil) disarm(); }, 6100);
+      return;
+    }
+    disarm();
+    const r = await move("surrender");
+    if (r.ok) { sel = null; gaveUp = true; mySieges = {}; }
+    feedback(r.msg, r.ok ? "info" : "bad");
+    render();
+  });
+
+  // ---------- the end of a simulation ----------
+  function markSeen(at) { seenEnd = at; store.set(SEEN_KEY, String(at)); }
+  let typing = 0;
+  function playEnd(e) {
+    markSeen(e.at);
+    sel = null; hadLands = false; mySieges = {}; shownSiege = null;
+    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
+    box.hidden = false; go.hidden = true; out.textContent = "";
+    box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
+    const lines = [
+      `SIMULATION ${pad(e.sim)} TERMINATED`,
+      "CAUSE: NUCLEAR EXCHANGE",
+      `${e.claimed} OF ${pub.total} COUNTRIES WERE CLAIMED`,
+      "",
+      "FINAL STANDINGS",
+      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
+      "",
+      `LOADING SIMULATION ${pad(e.sim + 1)}...`,
+    ];
+    const run = ++typing;
+    let text = "";
+    (async () => {
+      await new Promise((r) => setTimeout(r, 1400)); // let the flash burn out first
+      for (const l of lines) {
+        if (run !== typing) return;
+        text += l + "\n";
+        out.textContent = text + "_";
+        await new Promise((r) => setTimeout(r, l ? 170 : 90));
+      }
+      go.hidden = false;
+      if (!N.coarse) go.focus();
+    })();
+  }
+  $("#nuke-go").addEventListener("click", () => {
+    typing++;
+    $("#nuke").hidden = true;
+    map.reset();
+    if (window.SimFX) window.SimFX.screenChange("nuke", null);
+    feedback("A new simulation. Every country is free: pick one to start in.", "info");
+    render();
   });
 
   // ---------- input ----------

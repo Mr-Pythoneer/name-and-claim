@@ -80,10 +80,12 @@
   }
 
   // ---------- readout ----------
+  let simNo = 1;
+  const setSim = (n) => { if (n !== simNo) { simNo = n; updateMode(); } };
   const MODES = { campaign: "SOLO CAMPAIGN", world: "SHARED WORLD  LIVE", practice: "PRACTICE TEST" };
   function updateMode() {
     const m = window.NC && window.NC.mode;
-    $("#sim-mode").textContent = "SIM 01  " + (MODES[m] || "STANDBY");
+    $("#sim-mode").textContent = "SIM " + String(m === "world" ? simNo : 1).padStart(2, "0") + "  " + (MODES[m] || "STANDBY");
     document.body.dataset.sim = m || "";
   }
   let raf = 0, last = null;
@@ -106,5 +108,5 @@
   svg.addEventListener("wheel", queue, { passive: true });
   setInterval(() => { if (!document.body.classList.contains("screen-open")) queue(); }, 500); // zoom also changes from buttons and jumps
 
-  window.SimFX = { boot, screenChange, updateMode };
+  window.SimFX = { boot, screenChange, updateMode, setSim };
 })();

@@ -280,3 +280,13 @@ body.sim-enter #sim-enter { animation: enter-text 1.3s ease-out; }
 #answer { width: 0; }
 #command > * { min-width: 0; }
 @media (max-width: 760px) { #command #btn-go { letter-spacing: 0; padding-left: 10px; padding-right: 10px; } }
+
+/* nuclear war countdown: the simulation goes red */
+#doom { font-family: var(--mono); border-radius: 2px; }
+.pl-w { font-family: var(--mono); color: var(--sim-2); }
+.pl-bar i { background: var(--sim); }
+body.doom .corner { border-color: #ff5a4a; }
+body.doom #sim-fx::after { background: linear-gradient(to bottom, transparent, rgba(255, 70, 50, .06) 80%, rgba(255, 90, 70, .2)); animation-duration: 2.5s; }
+body.doom #sim-fx::before { background-image: linear-gradient(rgba(255, 80, 60, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 80, 60, .06) 1px, transparent 1px); }
+body.doom .sea { stroke: rgba(255, 90, 74, .5); }
+body.doom #sim-mode { color: #ff8a7a; }
