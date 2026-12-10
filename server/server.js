@@ -4,6 +4,7 @@
 //
 //   node server/server.js            start (port 8790, or PORT=...)
 //   node server/server.js --reset    wipe the shared world first
+//   node server/server.js --save test.json    use another save file (for testing)
 //
 // Every answer is checked here, not in the browser, so nobody can claim land from the console.
 "use strict";
@@ -16,7 +17,9 @@ const crypto = require("crypto");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = Number(process.env.PORT) || 8790;
-const SAVE = path.join(__dirname, "world.json");
+// --save <file> keeps a test world apart from the real one
+const saveArg = process.argv.indexOf("--save");
+const SAVE = saveArg > 0 && process.argv[saveArg + 1] ? path.resolve(process.argv[saveArg + 1]) : path.join(__dirname, "world.json");
 const PAGE = path.join(ROOT, "docs", "index.html");
 
 // ---------- shared game data (same files the page uses) ----------
@@ -231,7 +234,7 @@ const moves = {
     return { ok: true, msg: `Charted ${WATERS[water].name}. Its coasts are in reach.`, grade: graded(water, res) };
   },
 
-  build(p, { country, type }) {
+  build(p, { country, facility: type }) { // not "type": that field names the move itself
     if (W.owner[country] !== p.id) return { ok: false, msg: "Not your land." };
     if (!FAC[type]) return { ok: false, msg: "Unknown building." };
     if ((W.fac[country] || {})[type]) return { ok: false, msg: "Already built." };

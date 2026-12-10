@@ -324,7 +324,7 @@
     const b = e.target.closest("button");
     if (!b) return;
     let r;
-    if (b.dataset.build) r = await move("build", { country: sel.key, type: b.dataset.build });
+    if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
   });
