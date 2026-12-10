@@ -142,6 +142,7 @@
 
   function start() {
     $("#train-offer").hidden = true;
+    if (window.MAPSET !== "study") return NC().switchMap("study", { training: true });
     NC().startTraining();
     coach.hidden = false;
     document.body.classList.add("training");

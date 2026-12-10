@@ -8,7 +8,7 @@ const vm = require("vm");
 const root = path.join(__dirname, "..");
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
 }
 const W = ctx.window;
@@ -99,6 +99,34 @@ const cases = [
 for (const [key, typed, want] of cases) {
   const r = A.check(index, typed, key);
   if (r.ok !== want) fail(`check("${typed}" → ${key}) = ${r.ok}, want ${want}`);
+}
+// the entire-world map: shapes, connectivity, names
+{
+  const F = W.buildMapset("full");
+  const all = F.COUNTRY_ROWS.map(([key, id, name, region, aliases]) => ({ key, id, name, region, aliases }));
+  const keys = new Set(all.map((c) => c.key));
+  if (keys.size !== all.length) fail("full map: duplicate country keys");
+  const names = new Set(topo.objects.countries.geometries.map((g) => g.properties.name));
+  for (const c of all) if (c.id ? !ids.has(c.id) : !Object.values(F.SHAPE_MERGE).includes(c.key)) fail(`full map: no shape for ${c.name}`);
+  for (const [n, k] of Object.entries(F.SHAPE_MERGE)) { if (!names.has(n)) fail(`full map: no shape named ${n}`); if (!keys.has(k)) fail(`full map: merge into unknown ${k}`); }
+  for (const r of all) if (!want[r.region]) fail(`full map: ${r.name} has unknown region ${r.region}`);
+  const adj = {}; keys.forEach((k) => (adj[k] = new Set()));
+  for (const [a, b] of F.LAND_LINKS) { if (!keys.has(a) || !keys.has(b)) { fail(`full map: link ${a}-${b}`); continue; } adj[a].add(b); adj[b].add(a); }
+  for (const w of F.WATER_ROWS) for (const a of w.coasts) { if (!keys.has(a)) fail(`full map: ${w.name} coast ${a}`); for (const b of w.coasts) if (a !== b && keys.has(a) && keys.has(b)) adj[a].add(b); }
+  const st = ["france"], vis = new Set(st);
+  while (st.length) for (const n of adj[st.pop()]) if (!vis.has(n)) { vis.add(n); st.push(n); }
+  const lost = [...keys].filter((k) => !vis.has(k));
+  if (lost.length) fail(`full map: unreachable ${lost.join(", ")}`);
+  const fidx = A.buildIndex([...all, ...F.WATER_ROWS]);
+  const exact = new Map();
+  for (const f of fidx.forms) { const o = exact.get(f.form); if (o && o !== f.key) fail(`full map: name "${f.form}" is both ${o} and ${f.key}`); exact.set(f.form, f.key); }
+  for (const [key, typed, ok] of [["guinea", "guinea", true], ["guyana", "guinea", false], ["congo", "congo", true], ["drcongo", "drc", true],
+    ["northkorea", "north korea", true], ["southkorea", "korea", true], ["mali", "malta", false], ["austria", "austria", true], ["niger", "nigeria", false],
+    ["eswatini", "swaziland", true], ["myanmar", "burma", true], ["ivorycoast", "ivory coast", true], ["dominica", "dominican republic", false]]) {
+    const r = A.check(fidx, typed, key);
+    if (r.ok !== ok) fail(`full map: check("${typed}" -> ${key}) = ${r.ok}, want ${ok}`);
+  }
+  console.log(`entire world: ${keys.size} countries, ${F.LAND_LINKS.length} borders, connected=${!lost.length}`);
 }
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);

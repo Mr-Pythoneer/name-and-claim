@@ -63,6 +63,18 @@
     } finally { clearTimeout(t); }
   }
 
+  // the host picks the map (study list or entire world); reload into it and come straight back to the world
+  function followMap(m) {
+    let last = 0;
+    try { last = Number(sessionStorage.getItem("nameclaim.followed")) || 0; } catch { /* none */ }
+    if (Date.now() - last < 3000) return false; // never loop reloading
+    if (es) es.close();
+    try { sessionStorage.setItem("nameclaim.followed", String(Date.now())); sessionStorage.setItem("nameclaim.then", JSON.stringify({ world: true })); } catch { /* storage blocked */ }
+    history.replaceState(null, "", location.pathname + location.search + "#map=" + m);
+    location.reload();
+    return true;
+  }
+
   async function openJoin() {
     show("scr-join");
     $("#join-body").hidden = false;
@@ -70,6 +82,7 @@
     $("#join-msg").textContent = "Connecting...";
     const ok = await probe();
     if (!ok) { $("#join-body").hidden = true; $("#join-offline").hidden = false; return; }
+    if (ok.map && ok.map !== window.MAPSET && followMap(ok.map)) { $("#join-msg").textContent = "Loading the host's map..."; return; }
     $("#join-name").value = store.get(NAME_KEY) || "";
     if (token) {
       const r = await api("/api/join", { token });
@@ -99,8 +112,8 @@
     ui.skip.hidden = true;
     ui.hint.hidden = false;
     $("#players").hidden = false;
-    $("#s-lands-t").textContent = "/76";
-    $("#s-waters-t").textContent = "/15";
+    $("#s-lands-t").textContent = "/" + Object.keys(N.COUNTRIES).length;
+    $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
     sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3;
     N.buildJump();
     map.reset();
@@ -115,6 +128,7 @@
     es.onmessage = (e) => {
       const d = JSON.parse(e.data);
       if (!d.me && active) return gone();
+      if (d.pub.map && d.pub.map !== window.MAPSET && followMap(d.pub.map)) return;
       pub = d.pub; me = d.me;
       skew = Date.now() - pub.now;
       if (firstState) {

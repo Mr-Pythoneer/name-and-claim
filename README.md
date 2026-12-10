@@ -15,6 +15,11 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   Places you've missed come up more often.
 - Rival empires grow and invade. Name the country under attack to defend it.
 - Campaigns: the whole world, or one region (Americas, Europe, Africa, Asia & Oceania). Easy, Normal or Hard.
+- **Entire world**: every country on the map, 198 of them, not just the 76 on the study list (`src/data/full.js`).
+  Borders come from the map shapes themselves, so you expand through Bolivia, Honduras or Pakistan instead of
+  skipping past them. Territories (Guam, Hong Kong, the Falklands...) and Antarctica stay grey. Four rival empires.
+  Picking it reloads the page into the bigger map; picking any other campaign switches back. The Practice test and
+  the Atlas always stay on the study list.
 - **Training (Simulation 00)**: a guided three-minute run on a corner of Africa. It's offered the first time someone
   opens the site and can be replayed from Training on the menu.
 
@@ -39,7 +44,8 @@ node server/server.js
 No installs are needed beyond Node. The server prints addresses like `http://192.168.1.20:8790`.
 Everyone on the same Wi-Fi opens that address, picks **JOIN THE WORLD** and types a name.
 The world is saved to `server/world.json`, so stopping and starting the server keeps it.
-`node server/server.js --reset` wipes it.
+`node server/server.js --reset` wipes it. `node server/server.js --full-world` plays on every country instead of the
+study list (the choice is saved with the world; `--map study` switches back). Everyone's page loads the host's map.
 
 The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
 
@@ -114,6 +120,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `rename <name> <new name>` | change a player's name |
 | `shield <name> <minutes>` | protect a player from attacks (0 removes it) |
 | **The world** | |
+| `map full\|study` | switch to every country or back to the study list, live. Land off the study list goes back to nobody, and everyone's page reloads into the new map |
 | `endat <percent>` | change when nuclear war starts, until the server restarts |
 | `backup` | save a copy of the world next to the save file |
 | `prune` | remove players who are offline, landless and in no alliance (asks you to type `prune yes`) |
@@ -136,5 +143,6 @@ or put the same server on any host that runs Node.
 ```
 python3 tools/build.py      # bundles src/ + vendor/ into docs/index.html (one offline file, no network requests)
 node tools/check_data.js    # every place has a shape, all campaigns are connected, aliases don't collide
+node tools/make_full_links.js  # rebuilds src/data/full-links.js (borders for the entire world) after editing full.js
 ```
 Map data comes from world-atlas 2.0.2 (Natural Earth 1:50m), and d3-geo / topojson-client are vendored in `vendor/`.

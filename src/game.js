@@ -22,10 +22,22 @@
   for (const k in COUNTRIES) COAST[k] = [];
   for (const w of window.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
   const ALL_REGIONS = window.REGIONS.map((r) => r.key);
+  // Practice and the Atlas always stay on the study list, whichever map is loaded
+  const onList = (k) => !!WATERS[k] || !window.STUDY_KEYS || window.STUDY_KEYS.has(k);
+  const STUDY_COUNT = Object.keys(PLACES).filter(onList).length;
+  // switch between the study map and the entire world: remember the choice, reload, then carry on with `then`
+  function switchMap(to, then) {
+    try { localStorage.setItem("nameclaim.map", to); sessionStorage.setItem("nameclaim.then", JSON.stringify(then)); } catch { /* storage blocked */ }
+    history.replaceState(null, "", location.pathname + location.search);
+    location.reload();
+  }
+  const mapOf = (campaign) => (CAMPAIGNS[campaign] && CAMPAIGNS[campaign].map) || "study";
   const REGION_NAME = Object.fromEntries(window.REGIONS.map((r) => [r.key, r.name]));
 
   const CAMPAIGNS = {
     world: { name: "Whole world", regions: ALL_REGIONS, waters: window.WATER_ROWS.map((w) => w.key), rivals: 3 },
+    // every country on the map, not just the study list (src/data/full.js); the page reloads into that map
+    full: { name: "Entire world", regions: ALL_REGIONS, waters: window.WATER_ROWS.map((w) => w.key), rivals: 4, map: "full" },
     americas: { name: "The Americas", regions: ["americas"], waters: window.REGION_WATERS.americas, rivals: 2 },
     europe: { name: "Europe", regions: ["europe"], waters: window.REGION_WATERS.europe, rivals: 2 },
     africa: { name: "Africa", regions: ["africa"], waters: window.REGION_WATERS.africa, rivals: 2 },
@@ -53,6 +65,7 @@
     { id: "r0", name: "Teal Empire" },
     { id: "r1", name: "Ochre Empire" },
     { id: "r2", name: "Slate Empire" },
+    { id: "r3", name: "Rust Empire" },
   ];
   const rivalName = (id) => (RIVALS.find((r) => r.id === id) || {}).name || "A rival";
 
@@ -150,6 +163,7 @@
   }
 
   function newCampaign(campaign, diff) {
+    if (mapOf(campaign) !== window.MAPSET) return switchMap(mapOf(campaign), { start: [campaign, diff] });
     S = {
       v: 1, campaign, diff, t: 0, gold: 30, troops: 18, hints: DIFF[diff].startHints, hintClock: 0,
       owner: {}, fac: {}, charted: {}, rivals: [], misses: {}, cooldown: {}, scouted: {}, hinted: {},
@@ -881,7 +895,7 @@
 
   function save() {
     if (!S || S.over || mode !== "campaign" || S.training) return;
-    store.set(SAVE_KEY, { ...S, queue: [], paused: false });
+    store.set(SAVE_KEY, { ...S, queue: [], paused: false, map: window.MAPSET });
   }
   function load() {
     const s = store.get(SAVE_KEY);
@@ -938,7 +952,7 @@
   // ---------- practice test ----------
   let practiceFilter = "all";
   function practiceItems(filter) {
-    const cs = Object.values(COUNTRIES), ws = Object.values(WATERS);
+    const cs = Object.values(COUNTRIES).filter((c) => onList(c.key)), ws = Object.values(WATERS);
     if (filter === "all") return [...cs, ...ws].map((p) => p.key);
     if (filter === "waters") return ws.map((p) => p.key);
     if (filter === "weak") {
@@ -1027,12 +1041,13 @@
     }
     const counts = [0, 0, 0, 0];
     for (const k in PLACES) {
+      if (!onList(k)) continue;
       const lv = Mastery.level(k);
       counts[lv]++;
       if (WATERS[k]) atlasMap.setWater(k, { "data-lv": lv }); else atlasMap.setCountry(k, { "data-lv": lv });
     }
-    $("#atlas-sum").textContent = `${counts[3]} gold, ${counts[2]} silver, ${counts[1]} bronze, ${counts[0]} not yet learned, out of 91 places. Hover or tap the map to see names.`;
-    const groups = [...window.REGIONS.map((r) => [r.name, Object.values(COUNTRIES).filter((c) => c.region === r.key)]), ["Bodies of water", Object.values(WATERS)]];
+    $("#atlas-sum").textContent = `${counts[3]} gold, ${counts[2]} silver, ${counts[1]} bronze, ${counts[0]} not yet learned, out of ${STUDY_COUNT} places. Hover or tap the map to see names.`;
+    const groups = [...window.REGIONS.map((r) => [r.name, Object.values(COUNTRIES).filter((c) => c.region === r.key && onList(c.key))]), ["Bodies of water", Object.values(WATERS)]];
     $("#atlas-list").innerHTML = groups.map(([title, list]) => `<div class="agroup"><h4>${title}</h4>${list
       .slice().sort((a, b) => a.name.localeCompare(b.name))
       .map((p) => { const r = Mastery.rec(p.key); return `<div class="arow"><span class="lv lv${Mastery.level(p.key)}"></span><span class="an">${p.name}</span><span class="aa">${r.c + r.m ? `${r.c}/${r.c + r.m}` : ""}</span></div>`; })
@@ -1077,7 +1092,11 @@
     WM().openJoin();
   });
   $("#btn-continue").addEventListener("click", () => {
-    if (!(S && !S.over && mode === "campaign")) { S = load(); if (!S) return; setCamp(); }
+    if (!(S && !S.over && mode === "campaign")) {
+      const s = load(); if (!s) return;
+      if ((s.map || "study") !== window.MAPSET) return switchMap(s.map || "study", { cont: true });
+      S = s; setCamp();
+    }
     startCampaignView();
     feedback(S.started ? "Welcome back." : "Choose your homeland.", "info");
   });
@@ -1113,7 +1132,7 @@
   // shared pieces for world.js (multiplayer)
   window.NC = {
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
-    theName, letterHint, placeXY, coarse, buildJump, toTitle,
+    theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
     setMode(m) {
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
@@ -1144,7 +1163,18 @@
   buildJump();
   for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain" });
   for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain" });
-  if (window.SimFX) {
+  let then = null;
+  try { then = JSON.parse(sessionStorage.getItem("nameclaim.then") || "null"); sessionStorage.removeItem("nameclaim.then"); } catch { /* none */ }
+  if (then) { // the page just reloaded into another map: skip the boot screen and do what was asked
+    toTitle();
+    const after = (fn) => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", fn) : setTimeout(fn, 0));
+    after(() => { // once the later scripts (tutorial.js, world.js) have run
+      if (then.start) newCampaign(then.start[0], then.start[1]);
+      else if (then.cont) $("#btn-continue").click();
+      else if (then.training && window.Training) window.Training.start();
+      else if (then.world && WM()) WM().openJoin(then.world);
+    });
+  } else if (window.SimFX) {
     const lands = Object.keys(PLACES).filter((k) => Mastery.level(k) >= 1).length;
     window.SimFX.boot(show, { known: lands, total: Object.keys(PLACES).length }).then(() => { toTitle(); window.Training && window.Training.offer(); });
   } else { toTitle(); window.Training && window.Training.offer(); }

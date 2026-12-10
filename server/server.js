@@ -28,20 +28,29 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/economy.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/economy.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
-const COUNTRIES = {}, WATERS = {}, PLACES = {};
-for (const [key, , name, region, aliases] of D.COUNTRY_ROWS) COUNTRIES[key] = PLACES[key] = { key, name, region, aliases };
-for (const w of D.WATER_ROWS) WATERS[w.key] = PLACES[w.key] = w;
-const INDEX = Answer.buildIndex(Object.values(PLACES));
-const LAND = {};
-for (const k in COUNTRIES) LAND[k] = new Set();
-for (const [a, b] of D.LAND_LINKS) { LAND[a].add(b); LAND[b].add(a); }
-const COAST = {};
-for (const k in COUNTRIES) COAST[k] = [];
-for (const w of D.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
+// The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
+// filled in place, so the host can switch maps while the server runs (admin "map").
+const COUNTRIES = {}, WATERS = {}, PLACES = {}, LAND = {}, COAST = {};
+const hopCache = new Map(); // capital -> hops to every country
+let INDEX = null, TOTAL = 0, MAP = "study";
+function loadMap(name) {
+  MAP = name === "full" ? "full" : "study";
+  const m = D.buildMapset(MAP);
+  for (const o of [COUNTRIES, WATERS, PLACES, LAND, COAST]) for (const k in o) delete o[k];
+  for (const [key, , name, region, aliases] of m.COUNTRY_ROWS) COUNTRIES[key] = PLACES[key] = { key, name, region, aliases };
+  for (const w of m.WATER_ROWS) WATERS[w.key] = PLACES[w.key] = w;
+  INDEX = Answer.buildIndex(Object.values(PLACES));
+  for (const k in COUNTRIES) { LAND[k] = new Set(); COAST[k] = []; }
+  for (const [a, b] of m.LAND_LINKS) { LAND[a].add(b); LAND[b].add(a); }
+  for (const w of m.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
+  TOTAL = Object.keys(COUNTRIES).length;
+  hopCache.clear();
+}
+loadMap("study");
 
 // ---------- rules (all the balance numbers live here) ----------
 const R = {
@@ -66,7 +75,6 @@ const FAST = process.argv.includes("--fast");
 if (FAST) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; E.rebelCheckMs = 5e3; console.log("--fast: short timers for testing"); }
 const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
-const TOTAL = Object.keys(COUNTRIES).length;
 const endAt = () => Math.ceil(TOTAL * R.endShare);
 const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost };
 
@@ -94,7 +102,6 @@ function rates(pid) {
 }
 const adminCap = (pid) => E.adminCap(landsOf(pid).filter((k) => (W.fac[k] || {}).office).length);
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
-const hopCache = new Map(); // capital -> hops to every country
 function hopsFrom(home) {
   if (!home) return {};
   if (!hopCache.has(home)) hopCache.set(home, E.hops(home, LAND));
@@ -120,18 +127,37 @@ function capitalFell(d, lost, now) {
   d.home = rest[0] || null;
   log(`${d.name}'s capital fell.${gone ? ` ${gone} ${gone === 1 ? "country" : "countries"} broke away.` : ""}`);
 }
+// switch the map: land on countries the new map doesn't have goes back to nobody
+function setMap(name) {
+  loadMap(name);
+  W.map = MAP;
+  let freed = 0;
+  for (const k of Object.keys(W.owner)) {
+    if (COUNTRIES[k]) continue;
+    dropOwner(k); freed++;
+    for (const o of [W.garrison, W.fac, W.happy, W.revolts, W.festCool, W.revoltCool, W.sieges, W.changed]) delete o[k];
+  }
+  for (const p of Object.values(W.players)) if (p.home && !COUNTRIES[p.home]) p.home = landsOf(p.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
+  for (const v of Object.values(W.sieges)) if (!COUNTRIES[v.country]) delete W.sieges[v.country];
+  landsCache = null;
+  return freed;
+}
 const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E.moraleStart) + E.morale[what]); };
 
 // ---------- world state ----------
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
-    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1 } }; // host settings, kept in the save
+    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1 }, // host settings, kept in the save
+    map: "study" };
 }
 let W = blankWorld();
 if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
   try { W = { ...blankWorld(), ...JSON.parse(fs.readFileSync(SAVE, "utf8")) }; } catch (e) { console.error("world.json unreadable, starting fresh:", e.message); }
 }
 for (const p of Object.values(W.players)) { p.supplies ??= E.startSupplies; p.morale ??= E.moraleStart; }
+// --full-world (or --map full / --map study) picks the map; otherwise the saved world's map is kept
+const mapArg = process.argv.includes("--full-world") ? "full" : process.argv.includes("--map") ? process.argv[process.argv.indexOf("--map") + 1] : null;
+if (mapArg) W.map = mapArg === "full" ? "full" : "study";
 const misses = {}; // `${pid}:${key}` -> count (not saved)
 const cooldown = {}; // `${pid}:${key}` -> until ms
 
@@ -636,7 +662,7 @@ function publicState() {
     revolts: Object.values(W.revolts),
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
     allyMax: ALLY_MAX, paused: !!W.admin.paused, peaceUntil: W.admin.peaceUntil || 0,
-    sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL,
+    sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL, map: MAP,
     owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
@@ -717,7 +743,7 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(PAGE).pipe(res);
     }
     if (req.method === "GET" && url.pathname === "/api/hello") {
-      return json(res, 200, { ok: true, players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length });
+      return json(res, 200, { ok: true, map: MAP, players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length });
     }
     if (req.method === "GET" && url.pathname === "/api/stream") {
       const p = byToken(url.searchParams.get("token"));
@@ -776,11 +802,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+setMap(W.map);
 server.listen(PORT, "0.0.0.0", () => {
   const addrs = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a.address);
   console.log(`Name & Claim world is running.`);
   console.log(`  You:      http://localhost:${PORT}`);
   for (const a of addrs) console.log(`  Friends:  http://${a}:${PORT}   (same Wi-Fi)`);
+  console.log(`  Map: ${MAP === "full" ? `the entire world, ${TOTAL} countries` : `the study list, ${TOTAL} countries`} (type "map full" or "map study" to switch).`);
   console.log(`  Simulation ${String(W.sim).padStart(2, "0")}, ${endAt()} of ${TOTAL} claimed ends it. Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in ${path.relative(process.cwd(), SAVE).startsWith("..") ? SAVE : path.relative(process.cwd(), SAVE)}.`);
 });
 
@@ -821,6 +849,7 @@ const HELP = `
   shield <name> <minutes>       nobody can attack this player for a while
 
   THE WORLD
+  map full|study                play on every country, or just the 76 on the study list (players' pages reload)
   endat <percent>               change when nuclear war starts (now ${Math.round(R.endShare * 100)}%)
   backup                        save a copy of the world next to the save file
   prune                         remove players who are offline, landless and in no alliance (asks first)
@@ -1116,6 +1145,13 @@ const admin = {
     if (!(m >= 0 && m <= 24 * 60)) return "  Usage: shield <name> <minutes>   (0 removes it)";
     f.p.shieldUntil = m ? Date.now() + m * 60e3 : 0;
     return m ? `  ${f.p.name} is protected for ${m} min.` : `  ${f.p.name}'s protection is off.`;
+  },
+  map(name) {
+    if (name !== "full" && name !== "study") return `  Usage: map full|study   (now ${MAP}: ${MAP === "full" ? "every country" : "the 76 on the study list"}, ${TOTAL} countries)`;
+    if (name === MAP) return `  The map is already ${name}.`;
+    const freed = setMap(name);
+    log(name === "full" ? `The host opened up the entire world: ${TOTAL} countries.` : `The host switched back to the ${TOTAL} countries on the study list.`);
+    return `  Map is now ${name} (${TOTAL} countries, nuclear war at ${endAt()}).${freed ? ` ${freed} ${freed === 1 ? "country" : "countries"} off the list went back to nobody.` : ""} Everyone's page reloads into it.`;
   },
   endat(pct) {
     const v = Number(String(pct).replace("%", ""));

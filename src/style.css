@@ -16,6 +16,7 @@
   --r0: #2a9d8f;
   --r1: #d9a22b;
   --r2: #7b93b8;
+  --r3: #b5654a;
   --good: #6fbf73;
   --bad: #ef6f53;
   --focus: #ffd166;
@@ -78,10 +79,12 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 [data-state~="r0"].land { fill: var(--r0); }
 [data-state~="r1"].land { fill: var(--r1); }
 [data-state~="r2"].land { fill: var(--r2); }
+[data-state~="r3"].land { fill: var(--r3); }
 [data-state~="r0"].ring { stroke: var(--r0); }
 [data-state~="r1"].ring { stroke: var(--r1); }
 [data-state~="r2"].ring { stroke: var(--r2); }
-[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land { stroke: var(--land-reach); stroke-width: 1.4; stroke-dasharray: 3 2; }
+[data-state~="r3"].ring { stroke: var(--r3); }
+[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land, [data-state~="reach"][data-state~="r3"].land { stroke: var(--land-reach); stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-fort].land { stroke: #ffe1d6; stroke-width: 1.2; }
 [data-sel].land, [data-sel].ring { stroke: #fff; stroke-width: 2.4; filter: brightness(1.1); }
 [data-flash].land, [data-flash].ring { animation: flash .9s steps(2, jump-none) infinite; stroke: #fff; stroke-width: 2; }
@@ -141,7 +144,7 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 .ping.reveal rect, .ping.reveal .dot { fill: var(--focus); }
 .ping.other rect { fill: #cfe3f1; }
 .ping.claim rect { fill: #ffd9cc; }
-.ping.rival-r0 .dot { fill: var(--r0); } .ping.rival-r1 .dot { fill: var(--r1); } .ping.rival-r2 .dot { fill: var(--r2); }
+.ping.rival-r0 .dot { fill: var(--r0); } .ping.rival-r1 .dot { fill: var(--r1); } .ping.rival-r2 .dot { fill: var(--r2); } .ping.rival-r3 .dot { fill: var(--r3); }
 @keyframes ping { from { r: 14; opacity: .2; } }
 .tip { pointer-events: none; }
 .tip rect { fill: #fff; }

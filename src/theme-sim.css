@@ -29,6 +29,7 @@
   /* rivals kept clear of the cyan land */
   --r0: #e05ad0;
   --r2: #a98bff;
+  --r3: #ff8a5c;
 }
 
 /* =========================================================
@@ -177,10 +178,10 @@ html, body { background: var(--sim-bg); }
 /* someone else's land in reach keeps its owner's colour, with a dashed edge */
 [data-state~="owned"][data-state~="reach"].land { fill: var(--pc, var(--r2)); fill-opacity: .82; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-state~="ally"].land { stroke: #fff; stroke-width: 1.2; stroke-dasharray: 2 2; }
-[data-state~="reach"][data-state~="r0"].land { fill: var(--r0); } [data-state~="reach"][data-state~="r1"].land { fill: var(--r1); } [data-state~="reach"][data-state~="r2"].land { fill: var(--r2); }
-[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land { fill-opacity: .8; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
+[data-state~="reach"][data-state~="r0"].land { fill: var(--r0); } [data-state~="reach"][data-state~="r1"].land { fill: var(--r1); } [data-state~="reach"][data-state~="r2"].land { fill: var(--r2); } [data-state~="reach"][data-state~="r3"].land { fill: var(--r3); }
+[data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land, [data-state~="reach"][data-state~="r3"].land { fill-opacity: .8; stroke: #b8f4ff; stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-state="mine"].land { fill: var(--me); fill-opacity: .85; stroke: #ffd2bf; stroke-width: .8; }
-[data-state~="r0"].land, [data-state~="r1"].land, [data-state~="r2"].land { fill-opacity: .8; stroke: rgba(255, 255, 255, .45); }
+[data-state~="r0"].land, [data-state~="r1"].land, [data-state~="r2"].land, [data-state~="r3"].land { fill-opacity: .8; stroke: rgba(255, 255, 255, .45); }
 [data-state~="owned"].land { fill-opacity: .82; stroke: rgba(255, 255, 255, .5); }
 [data-state~="owned"][data-state~="me"].land { stroke: #fff; stroke-width: 1; }
 [data-sel].land, [data-sel].ring { stroke: #fff; stroke-width: 2.4; fill-opacity: .9; animation: sel-pulse 1.6s ease-in-out infinite; }
