@@ -10,6 +10,11 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 ## How it plays
 - Pick a homeland and name it. Then expand into countries that touch your land, spending troops.
 - Build Markets (gold), Barracks (troops), Forts (survive one loss), Map Offices (hint tokens) and Ports.
+- Click a building again to upgrade it. Markets, Barracks, Factories and Plazas go to level 10, Map Offices to 5,
+  Forts to 3. Each level adds the same amount again (a level 3 Market makes 3.6 gold a second). A Plaza adds +20 happiness
+  at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
+  hints faster. A Fort holds once per level; in the shared world it adds 15 to the siege cost per level. Every level
+  costs half as much again as the one before, so a level 10 Plaza costs about 3,400 gold in all.
 - A Port lets you chart the water on its coast. Once you name that water, every country on its shores is in reach.
 - Your lands rebel and storms close your sea routes. Name the flashing place before the timer runs out.
   Places you've missed come up more often.
@@ -112,7 +117,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `take <name> <country>` | hand a country to a player (their capital if they have none) |
 | `free <country>` | make a country unclaimed |
 | `garrison <country> <troops>` | set the troops in a country |
-| `build <country> <building>` | add a market, barracks, port, fort, office, factory or plaza (`none` clears them) |
+| `build <country> <building> [level]` | add or upgrade a market, barracks, port, fort, office, factory or plaza; a level sets it directly (0 removes it, `none` clears them all) |
 | `rebel <name>` | start a rebellion in one of a player's countries |
 | `mood <name> <0-100>` | set the happiness of all a player's land (under 15 starts revolts) |
 | `surrender <name>` | make a player give up all their land |

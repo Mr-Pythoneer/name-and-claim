@@ -13,7 +13,7 @@
     // --- administration: how many countries you can run before people get unhappy ---
     adminBase: 6,
     adminPerOffice: 3,
-    adminCap(offices) { return E.adminBase + E.adminPerOffice * offices; },
+    adminCap(officeAdmin) { return E.adminBase + officeAdmin; }, // officeAdmin: the sum of E.officeAdmin over your Map Offices
 
     // --- happiness, per country, 0 to 100 ---
     happyStart: 60,           // a capital, or free land you settle
@@ -31,8 +31,8 @@
     festivalBoost: 30,
     festivalCooldownMs: 45000,
     festivalCost(lands) { return 8 + Math.floor(lands / 2); },
-    target({ plaza, hops, over, short, weak }) {
-      return Math.max(0, Math.min(100, E.happyBase + (plaza ? E.plazaBonus : 0) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
+    target({ plaza, hops, over, short, weak }) { // plaza: its level (true counts as 1)
+      return Math.max(0, Math.min(100, E.happyBase + E.plazaAt(E.lv(plaza)) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
     },
 
     // --- shared world: big empires need a strong capital, and rebel more ---
@@ -68,6 +68,31 @@
     buildings: {
       factory: { name: "Factory", cost: 40, desc: "+0.6 supplies a second" },
       plaza: { name: "Plaza", cost: 30, desc: "+20 happiness here" },
+    },
+
+    // --- building levels: a building is stored as its level (old saves hold 1 or true) ---
+    maxLevel: { market: 10, barracks: 10, factory: 10, plaza: 10, office: 5, fort: 3, port: 1 },
+    lv(v) { return v === true ? 1 : Math.max(0, Math.floor(Number(v) || 0)); },
+    levelOf(f, type) { return E.lv((f || {})[type]); },
+    // the next level costs half as much again as the one before; more of the same building elsewhere costs 15% more each
+    levelCost(base, level, elsewhere) { return Math.round(base * (1 + 0.15 * elsewhere) * Math.pow(1.5, level)); },
+    marketGold(l) { return 1.2 * l; },
+    barracksTroops(l) { return 0.9 * l; },
+    factoryAt(l) { return E.factorySupplies * l; },
+    plazaAt(l) { return l ? E.plazaBonus + 5 * (l - 1) : 0; },   // 20, 25, ... 65 at level 10
+    officeAdmin(l) { return l ? E.adminPerOffice + (l - 1) : 0; }, // 3, 4, ... 7 at level 5
+    // what a building does at a level, in words (the page shows this level and the next)
+    facEffect(type, l) {
+      const n = (x) => (Math.round(x * 10) / 10).toString();
+      switch (type) {
+        case "market": return `+${n(E.marketGold(l))} gold a second`;
+        case "barracks": return `+${n(E.barracksTroops(l))} troops a second`;
+        case "factory": return `+${n(E.factoryAt(l))} supplies a second`;
+        case "plaza": return `+${E.plazaAt(l)} happiness here`;
+        case "office": return `${l > 1 ? `Hints come ${l} times as fast. ` : ""}Lets you run ${E.officeAdmin(l)} more countries`;
+        case "fort": return l === 1 ? "Saves this country from one rebellion or invasion" : `Saves this country from ${l} rebellions or invasions`;
+        default: return "";
+      }
     },
 
     // hops from the capital over land links; countries with no land route count as overseas

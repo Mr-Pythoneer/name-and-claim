@@ -80,10 +80,15 @@ const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory:
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
 const chartCost = (pid) => 15 + 5 * (W.charted[pid] || []).length;
-const facCost = (pid, type) => Math.round(FAC[type] * (1 + 0.15 * landsOf(pid).filter((k) => (W.fac[k] || {})[type]).length));
+const lvOf = (k, type) => E.levelOf(W.fac[k], type);
+// cost of the next level of a building in country k (level 1 = building it); more of the same elsewhere costs more
+const facCost = (pid, type, k) => {
+  const l = k ? lvOf(k, type) : 0;
+  return E.levelCost(FAC[type], l, landsOf(pid).filter((c) => c !== k && lvOf(c, type)).length);
+};
 function attackCost(country) {
   const def = W.owner[country];
-  let c = 10 + (W.garrison[country] || 0) + ((W.fac[country] || {}).fort ? 15 : 0);
+  let c = 10 + (W.garrison[country] || 0) + 15 * lvOf(country, "fort");
   if (def && !online(def)) c = Math.ceil(c * R.offlineDefence);
   return c;
 }
@@ -93,14 +98,14 @@ function rates(pid) {
   let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5;
   for (const k of lands) { // each country pays in according to its mood
     const m = E.incomeMult(happyOf(k)), f = W.fac[k] || {};
-    gold += (0.22 + (f.market ? 1.2 : 0)) * m;
-    troops += (0.12 + (f.barracks ? 0.9 : 0)) * m;
+    gold += (0.22 + E.marketGold(E.levelOf(f, "market"))) * m;
+    troops += (0.12 + E.barracksTroops(E.levelOf(f, "barracks"))) * m;
   }
-  const factories = lands.filter((k) => (W.fac[k] || {}).factory).length;
+  const factories = lands.reduce((a, k) => a + lvOf(k, "factory"), 0); // levels, not buildings
   const im = W.admin.income ?? 1;
   return { gold: gold * im, troops: troops * im, supplies: E.baseSupplies + E.factorySupplies * factories - E.upkeep * lands.length };
 }
-const adminCap = (pid) => E.adminCap(landsOf(pid).filter((k) => (W.fac[k] || {}).office).length);
+const adminCap = (pid) => E.adminCap(landsOf(pid).reduce((a, k) => a + E.officeAdmin(lvOf(k, "office")), 0));
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
 function hopsFrom(home) {
   if (!home) return {};
@@ -413,13 +418,14 @@ const moves = {
   build(p, { country, facility: type }) { // not "type": that field names the move itself
     if (W.owner[country] !== p.id) return { ok: false, msg: "Not your land." };
     if (!FAC[type]) return { ok: false, msg: "Unknown building." };
-    if ((W.fac[country] || {})[type]) return { ok: false, msg: "Already built." };
+    const l = lvOf(country, type);
+    if (l >= (E.maxLevel[type] || 1)) return { ok: false, msg: "Already at its top level." };
     if (type === "port" && !COAST[country].length) return { ok: false, msg: "Landlocked. No port." };
-    const cost = facCost(p.id, type);
+    const cost = facCost(p.id, type, country);
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
     p.gold -= cost;
-    W.fac[country] = { ...(W.fac[country] || {}), [type]: 1 };
-    return { ok: true, msg: `Built.` };
+    W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
+    return { ok: true, msg: l ? `Upgraded to level ${l + 1}.` : "Built." };
   },
 
   reinforce(p, { country, amount }) {
@@ -564,7 +570,7 @@ setInterval(() => {
       const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home), weak = capitalWeak(p);
       let revolting = Object.values(W.revolts).some((v) => v.owner === p.id);
       for (const k of landsOf(p.id)) {
-        const t = E.target({ plaza: (W.fac[k] || {}).plaza, hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
+        const t = E.target({ plaza: lvOf(k, "plaza"), hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
         const h = happyOf(k);
         W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
         if (!revolting && !W.admin.noRebels && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
@@ -590,7 +596,7 @@ setInterval(() => {
         }
       }
     }
-    const offices = landsOf(p.id).filter((k) => (W.fac[k] || {}).office).length;
+    const offices = landsOf(p.id).reduce((a, k) => a + lvOf(k, "office"), 0); // a level 3 office counts 3 times
     if (offices && p.hints < R.hintMax) {
       p.hintClock = (p.hintClock || 0) + dt * offices * f;
       if (p.hintClock >= R.officeEverySec) { p.hintClock -= R.officeEverySec; p.hints++; }
@@ -606,7 +612,7 @@ setInterval(() => {
     W.happy[s.country] = E.happyConquered;
     delete W.revolts[s.country];
     bumpMorale(a, "siegeWon"); bumpMorale(d, "lost");
-    if (W.fac[s.country]) delete W.fac[s.country].fort;
+    if (W.fac[s.country]) delete W.fac[s.country].fort; // the walls don't change sides
     W.changed[s.country] = now;
     if (a) a.stats.taken++;
     if (d && d.home === s.country) capitalFell(d, s.country, now);
@@ -682,7 +688,8 @@ function privateState(pid) {
       .map(([aid, v]) => ({ id: aid, name: W.alliances[aid].name, from: (W.players[v.from] || {}).name || "?" })),
     truces: Object.fromEntries(Object.entries(W.truces).filter(([key, until]) => until > Date.now() && key.split(":").includes(pid))
       .map(([key, until]) => [key.split(":").find((o) => o !== pid) || pid, until])),
-    facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])),
+    facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])), // new buildings
+    upCost: Object.fromEntries(landsOf(pid).filter((k) => W.fac[k]).map((k) => [k, Object.fromEntries(Object.keys(W.fac[k]).filter((t) => FAC[t] && lvOf(k, t)).map((t) => [t, facCost(pid, t, k)]))])), // next levels
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
   };
 }
@@ -840,7 +847,8 @@ const HELP = `
   take <name> <country>         hand a country to a player (it becomes their capital if they have none)
   free <country>                make a country unclaimed
   garrison <country> <troops>   set the troops stationed in a country
-  build <country> <building>    add a building: market barracks port fort office factory plaza (or "none" to clear)
+  build <country> <building> [level]  add or upgrade a building: market barracks port fort office factory plaza
+                                (level 0 removes it; "none" clears every building there)
   rebel <name>                  start a rebellion in one of a player's countries
   mood <name> <0-100>           set the happiness of all a player's land (under 15 starts revolts)
   surrender <name>              make a player give up all their land
@@ -941,7 +949,7 @@ const admin = {
   },
   land(...words) {
     const c = findCountry(words); if (c.err) return "  " + c.err;
-    const k = c.k, o = W.players[W.owner[k]], f = W.fac[k] || {}, b = Object.keys(f).filter((x) => f[x]);
+    const k = c.k, o = W.players[W.owner[k]], f = W.fac[k] || {}, b = Object.keys(f).filter((x) => lvOf(k, x)).map((x) => (lvOf(k, x) > 1 ? `${x} ${lvOf(k, x)}` : x));
     if (!o) return `  ${COUNTRIES[k].name} is unclaimed.`;
     const s = W.sieges[k], v = W.revolts[k];
     return `  ${COUNTRIES[k].name}: held by ${o.name}${o.home === k ? " (their capital)" : ""}. Garrison ${W.garrison[k] || 0}, happiness ${Math.round(happyOf(k))}` +
@@ -1032,15 +1040,19 @@ const admin = {
     return `  ${COUNTRIES[c.k].name} now has ${Math.floor(v)} troops.`;
   },
   build(...args) {
+    let lvl = null;
+    if (args.length > 2 && /^\d+$/.test(args[args.length - 1])) lvl = Number(args.pop());
     const [words, type] = splitLast(args), t = String(type || "").toLowerCase();
-    if (!FAC[t] && t !== "none") return `  Usage: build <country> <${Object.keys(FAC).join("|")}|none>`;
+    if (!FAC[t] && t !== "none") return `  Usage: build <country> <${Object.keys(FAC).join("|")}|none> [level]`;
     const c = findCountry(words); if (c.err) return "  " + c.err;
     const k = c.k;
     if (!W.owner[k]) return `  ${COUNTRIES[k].name} is unclaimed. Give it to someone first ("take").`;
     if (t === "port" && !COAST[k].length) return `  ${COUNTRIES[k].name} has no coast on any of the seas.`;
     if (t === "none") { delete W.fac[k]; return `  Every building in ${COUNTRIES[k].name} is gone.`; }
-    W.fac[k] = { ...(W.fac[k] || {}), [t]: 1 };
-    return `  ${COUNTRIES[k].name} now has a ${t}.`;
+    const max = E.maxLevel[t] || 1, to = lvl == null ? Math.min(max, lvOf(k, t) + 1) : Math.min(max, lvl);
+    W.fac[k] = { ...(W.fac[k] || {}), [t]: to };
+    if (!to) delete W.fac[k][t];
+    return to ? `  ${COUNTRIES[k].name} now has a level ${to} ${t}${to === max && max > 1 ? " (the top level)" : ""}.` : `  The ${t} in ${COUNTRIES[k].name} is gone.`;
   },
   backup() {
     const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);

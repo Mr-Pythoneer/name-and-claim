@@ -56,7 +56,7 @@
     barracks: { name: "Barracks", cost: 25, desc: "+0.9 troops a second" },
     port: { name: "Port", cost: 30, desc: "Lets you chart the seas on this coast", coastal: true },
     fort: { name: "Fort", cost: 35, desc: "Saves this country from one rebellion or invasion" },
-    office: { name: "Map Office", cost: 60, desc: `Makes a hint token every couple of minutes. Raises your administration limit by ${ECON.adminPerOffice}`, hints: true },
+    office: { name: "Map Office", cost: 60, desc: "Makes a hint token every couple of minutes", hints: true },
     factory: { ...ECON.buildings.factory },
     plaza: { ...ECON.buildings.plaza },
   };
@@ -202,7 +202,9 @@
   const mine = (k) => S.owner[k] === "p";
   const myLands = () => Object.keys(S.owner).filter((k) => S.owner[k] === "p");
   const facOf = (k) => S.fac[k] || {};
-  const countFac = (type) => myLands().filter((k) => facOf(k)[type]).length;
+  const lvOf = (k, type) => ECON.levelOf(facOf(k), type);
+  const countFac = (type) => myLands().filter((k) => lvOf(k, type)).length;
+  const sumLv = (type, fn = (l) => l) => myLands().reduce((a, k) => a + fn(lvOf(k, type)), 0);
   const chartedCount = () => Object.keys(S.charted).filter((w) => S.charted[w]).length;
   const campCoasts = (k) => COAST[k].filter((w) => camp.waters.has(w));
 
@@ -227,21 +229,30 @@
   }
   const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
   const chartCost = () => 15 + 5 * chartedCount();
-  const facCost = (type) => Math.round(FAC[type].cost * (1 + 0.15 * countFac(type)));
+  // cost of the next level of a building in country k (level 1 = building it)
+  const facCost = (type, k) => { const l = k ? lvOf(k, type) : 0; return ECON.levelCost(FAC[type].cost, l, countFac(type) - (l ? 1 : 0)); };
+  function facDesc(type, l) {
+    if (type === "port") return FAC.port.desc;
+    if (type === "office") {
+      const hints = DIFF[S.diff].hintMax ? (l > 1 ? `Hints come ${l} times as fast. ` : "Makes a hint token every couple of minutes. ") : "";
+      return `${hints}Raises your administration limit by ${ECON.officeAdmin(l)}`;
+    }
+    return ECON.facEffect(type, l);
+  }
   function rates() {
     const lands = myLands();
     let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5;
     for (const k of lands) {
       const m = ECON.incomeMult(happyOf(k)), f = facOf(k);
-      gold += m * (0.22 + (f.market ? 1.2 : 0));
-      troops += m * (0.12 + (f.barracks ? 0.9 : 0));
+      gold += m * (0.22 + ECON.marketGold(ECON.levelOf(f, "market")));
+      troops += m * (0.12 + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
     }
-    return { gold, troops, supplies: ECON.baseSupplies + ECON.factorySupplies * countFac("factory") - ECON.upkeep * lands.length };
+    return { gold, troops, supplies: ECON.baseSupplies + sumLv("factory", ECON.factoryAt) - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
   const happyOf = (k) => (S.happy[k] == null ? ECON.happyStart : S.happy[k]);
-  const adminCap = () => ECON.adminCap(countFac("office"));
+  const adminCap = () => ECON.adminCap(sumLv("office", ECON.officeAdmin));
   const overCap = () => Math.max(0, myLands().length - adminCap());
   const isShort = (r) => S.supplies <= 0 && (r || rates()).supplies < 0;
   const addMorale = (what) => { S.morale = ECON.clampMorale(S.morale + ECON.morale[what]); };
@@ -252,7 +263,7 @@
     if (hopCache.home !== S.homeland) hopCache = { home: S.homeland, dist: ECON.hops(S.homeland, LAND) };
     return ECON.hopsOf(hopCache.dist, k);
   }
-  const happyTarget = (k, r) => ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over: overCap(), short: isShort(r) });
+  const happyTarget = (k, r) => ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over: overCap(), short: isShort(r) });
   const festCost = () => ECON.festivalCost(myLands().length);
   function moodOf(k) {
     if (!mine(k)) return false;
@@ -264,7 +275,7 @@
     const over = overCap(), short = isShort(r), step = ECON.happyDrift * dt;
     for (const k of myLands()) {
       const h = happyOf(k);
-      const t = ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over, short });
+      const t = ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over, short });
       S.happy[k] = h < t ? Math.min(t, h + step) : Math.max(t, h - step);
       if (k !== S.homeland && S.happy[k] < ECON.revoltBelow && (S.revoltCd[k] || 0) <= S.t && !(event && event.key === k)) {
         if (queueEvent({ kind: "revolt", type: "country", key: k })) S.revoltCd[k] = S.t + REVOLT_GAP;
@@ -425,11 +436,7 @@
       for (const type in FAC) {
         const def = FAC[type];
         if (def.coastal && !coasts) continue;
-        // on Hard there are no hints, but a Map Office still raises the administration limit
-        const desc = def.hints && DIFF[S.diff].hintMax === 0 ? `Raises your administration limit by ${ECON.adminPerOffice}` : def.desc;
-        if (f[type]) { h += `<div class="fac built"><b>${def.name}</b><small>${desc}</small><span>Built</span></div>`; continue; }
-        const cost = facCost(type);
-        h += `<button class="fac" data-build="${type}" ${S.gold < cost ? "disabled" : ""}><b>${def.name}</b><small>${desc}</small><span>${cost} gold</span></button>`;
+        h += facCard(type, def.name, lvOf(k, type), facDesc, facCost(type, k), S.gold);
       }
       return h + "</div>";
     }
@@ -443,6 +450,16 @@
     return h;
   }
 
+  // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
+  // Shared with world.js through NC.facCard.
+  function facCard(type, name, l, desc, cost, gold) {
+    const max = ECON.maxLevel[type] || 1, tag = max > 1 && l ? ` <em>Lv ${l}/${max}</em>` : "";
+    if (l >= max) return `<div class="fac built"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${max > 1 ? "Top level" : "Built"}</span></div>`;
+    if (!l) return `<button class="fac" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}</b><small>${desc(type, 1)}</small><span>${cost} gold</span></button>`;
+    return `<button class="fac up" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}${tag}</b><small>${desc(type, l)}</small>` +
+      `<small class="next">Level ${l + 1}: ${desc(type, l + 1)}</small><span>Upgrade<br>${cost} gold</span></button>`;
+  }
+
   function moodHTML(k) {
     const h = Math.round(happyOf(k)), t = Math.round(happyTarget(k));
     const why = [];
@@ -452,7 +469,7 @@
       const n = hopsTo(k);
       why.push(hopCache.dist[k] === undefined ? "overseas, no land route to your capital" : `${n} ${n === 1 ? "hop" : "hops"} from your capital`);
     }
-    if (facOf(k).plaza) why.push("a Plaza");
+    if (lvOf(k, "plaza")) why.push(lvOf(k, "plaza") > 1 ? `a level ${lvOf(k, "plaza")} Plaza` : "a Plaza");
     const over = overCap();
     if (over) why.push(`${over} over your limit`);
     if (isShort()) why.push("no supplies");
@@ -510,11 +527,13 @@
 
   function build(k, type) {
     if (!mine(k)) return;
-    const cost = facCost(type);
-    if (S.gold < cost) return feedback(`Not enough gold. ${FAC[type].name} costs ${cost}.`, "bad");
+    const l = lvOf(k, type), max = ECON.maxLevel[type] || 1;
+    if (l >= max) return feedback(`That ${FAC[type].name} is already at its top level.`, "info");
+    const cost = facCost(type, k);
+    if (S.gold < cost) return feedback(`Not enough gold. ${l ? `Level ${l + 1}` : FAC[type].name} costs ${cost}.`, "bad");
     S.gold -= cost;
-    S.fac[k] = { ...facOf(k), [type]: 1 };
-    log(`Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
+    S.fac[k] = { ...facOf(k), [type]: l + 1 };
+    log(l ? `Upgraded the ${FAC[type].name} in ${COUNTRIES[k].name} to level ${l + 1}.` : `Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
     paint(); hud(true); updatePanel();
     save();
   }
@@ -731,9 +750,10 @@
     if (ev.type === "water") {
       S.charted[k] = false;
       feedback(`${prefix}It was ${theName(k)}. The route is closed until you chart it again.`, "bad");
-    } else if (facOf(k).fort) {
-      S.fac[k] = { ...facOf(k) }; delete S.fac[k].fort;
-      feedback(`${prefix}It was ${name}. Its Fort held, but the Fort is gone now.`, "bad");
+    } else if (lvOf(k, "fort")) {
+      const left = lvOf(k, "fort") - 1;
+      S.fac[k] = { ...facOf(k), fort: left }; if (!left) delete S.fac[k].fort;
+      feedback(`${prefix}It was ${name}. Its Fort held, ${left ? `but dropped to level ${left}` : "but the Fort is gone now"}.`, "bad");
     } else {
       delete S.fac[k];
       delete S.happy[k];
@@ -861,7 +881,7 @@
     S.supplies = Math.max(0, Math.min(ECON.supplyCap, S.supplies + r.supplies * dt));
     S.morale += Math.sign(ECON.moraleRest - S.morale) * Math.min(Math.abs(ECON.moraleRest - S.morale), ECON.moraleDrift * dt);
     happyTick(dt, r);
-    const D = DIFF[S.diff], offices = countFac("office");
+    const D = DIFF[S.diff], offices = sumLv("office");
     if (D.hintMax && offices) {
       S.hintClock += dt * offices;
       if (S.hintClock >= D.officeEvery) { S.hintClock -= D.officeEvery; if (S.hints < D.hintMax) { S.hints++; log("Your Map Office drew up a new hint."); } }
@@ -1131,6 +1151,7 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
+    facCard,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },

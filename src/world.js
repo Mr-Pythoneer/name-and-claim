@@ -12,11 +12,8 @@
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
   };
-  const FAC = {
-    market: ["Market", "+1.2 gold a second"], barracks: ["Barracks", "+0.9 troops a second"], port: ["Port", "Lets you chart the water here"],
-    fort: ["Fort", "Makes it cost 15 more to attack"], office: ["Map Office", `Makes hint tokens, and lets you run ${ECON.adminPerOffice} more countries`],
-    factory: [ECON.buildings.factory.name, ECON.buildings.factory.desc], plaza: [ECON.buildings.plaza.name, ECON.buildings.plaza.desc],
-  };
+  const FAC = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: ECON.buildings.factory.name, plaza: ECON.buildings.plaza.name };
+  const facDesc = (t, l) => (t === "port" ? "Lets you chart the water here" : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
   let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
@@ -166,6 +163,7 @@
   const mine = (k) => pub && pub.owner[k] === myId;
   const myLands = () => (pub ? Object.keys(pub.owner).filter(mine) : []);
   const fac = (k) => (pub && pub.fac[k]) || {};
+  const fortWord = (k) => { const l = ECON.levelOf(fac(k), "fort"); return l > 1 ? `, level ${l} fort` : l ? ", fort" : ""; };
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
   // same formula as the server's siegeTime
@@ -435,16 +433,15 @@
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
         if (t === "port" && !COAST[k].length) continue;
-        if (fac(k)[t]) { h += `<div class="fac built"><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>Built</span></div>`; continue; }
-        const c = me ? me.facCost[t] : 0;
-        h += `<button class="fac" data-build="${t}" ${p && p.gold >= c ? "" : "disabled"}><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>${c} gold</span></button>`;
+        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] || 0 : me.facCost[t];
+        h += N.facCard(t, FAC[t], l, facDesc, c, p ? p.gold : 0);
       }
       return h + "</div>";
     }
     if (o && isAlly(o)) {
       const d = player(o);
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>`;
-      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Countries next to it are in your reach.</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Countries next to it are in your reach.</p>`;
       if (s) h += `<p class="sub"><b>Under siege by ${esc(player(s.attacker)?.name || "?")}.</b> Type the country's name to help break it.</p>`;
       return h;
     }
@@ -454,7 +451,7 @@
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
-      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
@@ -471,8 +468,9 @@
     const hv = happy(k), hops = p && p.home ? ECON.hopsOf(ECON.hops(p.home, LAND), k) : 6;
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
     const weak = me && me.capitalWeak;
-    const t = ECON.target({ plaza: fac(k).plaza, hops, over, short, weak });
-    const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", fac(k).plaza ? "a Plaza" : "",
+    const pl = ECON.levelOf(fac(k), "plaza");
+    const t = ECON.target({ plaza: pl, hops, over, short, weak });
+    const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", pl > 1 ? `a level ${pl} Plaza` : pl ? "a Plaza" : "",
       over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
     let h = `<div class="mood">Happiness ${hv} · ${ECON.moodWord(hv)}, heading to ${Math.round(t)} (${why}).` +

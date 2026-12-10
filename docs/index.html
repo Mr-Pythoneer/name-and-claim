@@ -183,6 +183,9 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 .fac span { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--focus); }
 .fac.built { border: 1px dashed var(--line); border-radius: 6px; opacity: .8; }
 .fac.built span { color: var(--good); }
+.fac b em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-2); margin-left: 6px; letter-spacing: 0; text-transform: none; }
+.fac small.next { color: var(--focus); }
+.fac.up span { text-align: right; line-height: 1.25; }
 button.wide { width: 100%; text-align: left; margin-top: 8px; }
 
 #side { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 8px; max-width: 320px; pointer-events: none; }
@@ -1443,7 +1446,7 @@ window.buildMapset = function (name) {
     // --- administration: how many countries you can run before people get unhappy ---
     adminBase: 6,
     adminPerOffice: 3,
-    adminCap(offices) { return E.adminBase + E.adminPerOffice * offices; },
+    adminCap(officeAdmin) { return E.adminBase + officeAdmin; }, // officeAdmin: the sum of E.officeAdmin over your Map Offices
 
     // --- happiness, per country, 0 to 100 ---
     happyStart: 60,           // a capital, or free land you settle
@@ -1461,8 +1464,8 @@ window.buildMapset = function (name) {
     festivalBoost: 30,
     festivalCooldownMs: 45000,
     festivalCost(lands) { return 8 + Math.floor(lands / 2); },
-    target({ plaza, hops, over, short, weak }) {
-      return Math.max(0, Math.min(100, E.happyBase + (plaza ? E.plazaBonus : 0) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
+    target({ plaza, hops, over, short, weak }) { // plaza: its level (true counts as 1)
+      return Math.max(0, Math.min(100, E.happyBase + E.plazaAt(E.lv(plaza)) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
     },
 
     // --- shared world: big empires need a strong capital, and rebel more ---
@@ -1498,6 +1501,31 @@ window.buildMapset = function (name) {
     buildings: {
       factory: { name: "Factory", cost: 40, desc: "+0.6 supplies a second" },
       plaza: { name: "Plaza", cost: 30, desc: "+20 happiness here" },
+    },
+
+    // --- building levels: a building is stored as its level (old saves hold 1 or true) ---
+    maxLevel: { market: 10, barracks: 10, factory: 10, plaza: 10, office: 5, fort: 3, port: 1 },
+    lv(v) { return v === true ? 1 : Math.max(0, Math.floor(Number(v) || 0)); },
+    levelOf(f, type) { return E.lv((f || {})[type]); },
+    // the next level costs half as much again as the one before; more of the same building elsewhere costs 15% more each
+    levelCost(base, level, elsewhere) { return Math.round(base * (1 + 0.15 * elsewhere) * Math.pow(1.5, level)); },
+    marketGold(l) { return 1.2 * l; },
+    barracksTroops(l) { return 0.9 * l; },
+    factoryAt(l) { return E.factorySupplies * l; },
+    plazaAt(l) { return l ? E.plazaBonus + 5 * (l - 1) : 0; },   // 20, 25, ... 65 at level 10
+    officeAdmin(l) { return l ? E.adminPerOffice + (l - 1) : 0; }, // 3, 4, ... 7 at level 5
+    // what a building does at a level, in words (the page shows this level and the next)
+    facEffect(type, l) {
+      const n = (x) => (Math.round(x * 10) / 10).toString();
+      switch (type) {
+        case "market": return `+${n(E.marketGold(l))} gold a second`;
+        case "barracks": return `+${n(E.barracksTroops(l))} troops a second`;
+        case "factory": return `+${n(E.factoryAt(l))} supplies a second`;
+        case "plaza": return `+${E.plazaAt(l)} happiness here`;
+        case "office": return `${l > 1 ? `Hints come ${l} times as fast. ` : ""}Lets you run ${E.officeAdmin(l)} more countries`;
+        case "fort": return l === 1 ? "Saves this country from one rebellion or invasion" : `Saves this country from ${l} rebellions or invasions`;
+        default: return "";
+      }
     },
 
     // hops from the capital over land links; countries with no land route count as overseas
@@ -2087,7 +2115,7 @@ window.buildMapset = function (name) {
     barracks: { name: "Barracks", cost: 25, desc: "+0.9 troops a second" },
     port: { name: "Port", cost: 30, desc: "Lets you chart the seas on this coast", coastal: true },
     fort: { name: "Fort", cost: 35, desc: "Saves this country from one rebellion or invasion" },
-    office: { name: "Map Office", cost: 60, desc: `Makes a hint token every couple of minutes. Raises your administration limit by ${ECON.adminPerOffice}`, hints: true },
+    office: { name: "Map Office", cost: 60, desc: "Makes a hint token every couple of minutes", hints: true },
     factory: { ...ECON.buildings.factory },
     plaza: { ...ECON.buildings.plaza },
   };
@@ -2233,7 +2261,9 @@ window.buildMapset = function (name) {
   const mine = (k) => S.owner[k] === "p";
   const myLands = () => Object.keys(S.owner).filter((k) => S.owner[k] === "p");
   const facOf = (k) => S.fac[k] || {};
-  const countFac = (type) => myLands().filter((k) => facOf(k)[type]).length;
+  const lvOf = (k, type) => ECON.levelOf(facOf(k), type);
+  const countFac = (type) => myLands().filter((k) => lvOf(k, type)).length;
+  const sumLv = (type, fn = (l) => l) => myLands().reduce((a, k) => a + fn(lvOf(k, type)), 0);
   const chartedCount = () => Object.keys(S.charted).filter((w) => S.charted[w]).length;
   const campCoasts = (k) => COAST[k].filter((w) => camp.waters.has(w));
 
@@ -2258,21 +2288,30 @@ window.buildMapset = function (name) {
   }
   const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
   const chartCost = () => 15 + 5 * chartedCount();
-  const facCost = (type) => Math.round(FAC[type].cost * (1 + 0.15 * countFac(type)));
+  // cost of the next level of a building in country k (level 1 = building it)
+  const facCost = (type, k) => { const l = k ? lvOf(k, type) : 0; return ECON.levelCost(FAC[type].cost, l, countFac(type) - (l ? 1 : 0)); };
+  function facDesc(type, l) {
+    if (type === "port") return FAC.port.desc;
+    if (type === "office") {
+      const hints = DIFF[S.diff].hintMax ? (l > 1 ? `Hints come ${l} times as fast. ` : "Makes a hint token every couple of minutes. ") : "";
+      return `${hints}Raises your administration limit by ${ECON.officeAdmin(l)}`;
+    }
+    return ECON.facEffect(type, l);
+  }
   function rates() {
     const lands = myLands();
     let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5;
     for (const k of lands) {
       const m = ECON.incomeMult(happyOf(k)), f = facOf(k);
-      gold += m * (0.22 + (f.market ? 1.2 : 0));
-      troops += m * (0.12 + (f.barracks ? 0.9 : 0));
+      gold += m * (0.22 + ECON.marketGold(ECON.levelOf(f, "market")));
+      troops += m * (0.12 + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
     }
-    return { gold, troops, supplies: ECON.baseSupplies + ECON.factorySupplies * countFac("factory") - ECON.upkeep * lands.length };
+    return { gold, troops, supplies: ECON.baseSupplies + sumLv("factory", ECON.factoryAt) - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
   const happyOf = (k) => (S.happy[k] == null ? ECON.happyStart : S.happy[k]);
-  const adminCap = () => ECON.adminCap(countFac("office"));
+  const adminCap = () => ECON.adminCap(sumLv("office", ECON.officeAdmin));
   const overCap = () => Math.max(0, myLands().length - adminCap());
   const isShort = (r) => S.supplies <= 0 && (r || rates()).supplies < 0;
   const addMorale = (what) => { S.morale = ECON.clampMorale(S.morale + ECON.morale[what]); };
@@ -2283,7 +2322,7 @@ window.buildMapset = function (name) {
     if (hopCache.home !== S.homeland) hopCache = { home: S.homeland, dist: ECON.hops(S.homeland, LAND) };
     return ECON.hopsOf(hopCache.dist, k);
   }
-  const happyTarget = (k, r) => ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over: overCap(), short: isShort(r) });
+  const happyTarget = (k, r) => ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over: overCap(), short: isShort(r) });
   const festCost = () => ECON.festivalCost(myLands().length);
   function moodOf(k) {
     if (!mine(k)) return false;
@@ -2295,7 +2334,7 @@ window.buildMapset = function (name) {
     const over = overCap(), short = isShort(r), step = ECON.happyDrift * dt;
     for (const k of myLands()) {
       const h = happyOf(k);
-      const t = ECON.target({ plaza: !!facOf(k).plaza, hops: hopsTo(k), over, short });
+      const t = ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over, short });
       S.happy[k] = h < t ? Math.min(t, h + step) : Math.max(t, h - step);
       if (k !== S.homeland && S.happy[k] < ECON.revoltBelow && (S.revoltCd[k] || 0) <= S.t && !(event && event.key === k)) {
         if (queueEvent({ kind: "revolt", type: "country", key: k })) S.revoltCd[k] = S.t + REVOLT_GAP;
@@ -2456,11 +2495,7 @@ window.buildMapset = function (name) {
       for (const type in FAC) {
         const def = FAC[type];
         if (def.coastal && !coasts) continue;
-        // on Hard there are no hints, but a Map Office still raises the administration limit
-        const desc = def.hints && DIFF[S.diff].hintMax === 0 ? `Raises your administration limit by ${ECON.adminPerOffice}` : def.desc;
-        if (f[type]) { h += `<div class="fac built"><b>${def.name}</b><small>${desc}</small><span>Built</span></div>`; continue; }
-        const cost = facCost(type);
-        h += `<button class="fac" data-build="${type}" ${S.gold < cost ? "disabled" : ""}><b>${def.name}</b><small>${desc}</small><span>${cost} gold</span></button>`;
+        h += facCard(type, def.name, lvOf(k, type), facDesc, facCost(type, k), S.gold);
       }
       return h + "</div>";
     }
@@ -2474,6 +2509,16 @@ window.buildMapset = function (name) {
     return h;
   }
 
+  // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
+  // Shared with world.js through NC.facCard.
+  function facCard(type, name, l, desc, cost, gold) {
+    const max = ECON.maxLevel[type] || 1, tag = max > 1 && l ? ` <em>Lv ${l}/${max}</em>` : "";
+    if (l >= max) return `<div class="fac built"><b>${name}${tag}</b><small>${desc(type, l)}</small><span>${max > 1 ? "Top level" : "Built"}</span></div>`;
+    if (!l) return `<button class="fac" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}</b><small>${desc(type, 1)}</small><span>${cost} gold</span></button>`;
+    return `<button class="fac up" data-build="${type}" ${gold < cost ? "disabled" : ""}><b>${name}${tag}</b><small>${desc(type, l)}</small>` +
+      `<small class="next">Level ${l + 1}: ${desc(type, l + 1)}</small><span>Upgrade<br>${cost} gold</span></button>`;
+  }
+
   function moodHTML(k) {
     const h = Math.round(happyOf(k)), t = Math.round(happyTarget(k));
     const why = [];
@@ -2483,7 +2528,7 @@ window.buildMapset = function (name) {
       const n = hopsTo(k);
       why.push(hopCache.dist[k] === undefined ? "overseas, no land route to your capital" : `${n} ${n === 1 ? "hop" : "hops"} from your capital`);
     }
-    if (facOf(k).plaza) why.push("a Plaza");
+    if (lvOf(k, "plaza")) why.push(lvOf(k, "plaza") > 1 ? `a level ${lvOf(k, "plaza")} Plaza` : "a Plaza");
     const over = overCap();
     if (over) why.push(`${over} over your limit`);
     if (isShort()) why.push("no supplies");
@@ -2541,11 +2586,13 @@ window.buildMapset = function (name) {
 
   function build(k, type) {
     if (!mine(k)) return;
-    const cost = facCost(type);
-    if (S.gold < cost) return feedback(`Not enough gold. ${FAC[type].name} costs ${cost}.`, "bad");
+    const l = lvOf(k, type), max = ECON.maxLevel[type] || 1;
+    if (l >= max) return feedback(`That ${FAC[type].name} is already at its top level.`, "info");
+    const cost = facCost(type, k);
+    if (S.gold < cost) return feedback(`Not enough gold. ${l ? `Level ${l + 1}` : FAC[type].name} costs ${cost}.`, "bad");
     S.gold -= cost;
-    S.fac[k] = { ...facOf(k), [type]: 1 };
-    log(`Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
+    S.fac[k] = { ...facOf(k), [type]: l + 1 };
+    log(l ? `Upgraded the ${FAC[type].name} in ${COUNTRIES[k].name} to level ${l + 1}.` : `Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
     paint(); hud(true); updatePanel();
     save();
   }
@@ -2762,9 +2809,10 @@ window.buildMapset = function (name) {
     if (ev.type === "water") {
       S.charted[k] = false;
       feedback(`${prefix}It was ${theName(k)}. The route is closed until you chart it again.`, "bad");
-    } else if (facOf(k).fort) {
-      S.fac[k] = { ...facOf(k) }; delete S.fac[k].fort;
-      feedback(`${prefix}It was ${name}. Its Fort held, but the Fort is gone now.`, "bad");
+    } else if (lvOf(k, "fort")) {
+      const left = lvOf(k, "fort") - 1;
+      S.fac[k] = { ...facOf(k), fort: left }; if (!left) delete S.fac[k].fort;
+      feedback(`${prefix}It was ${name}. Its Fort held, ${left ? `but dropped to level ${left}` : "but the Fort is gone now"}.`, "bad");
     } else {
       delete S.fac[k];
       delete S.happy[k];
@@ -2892,7 +2940,7 @@ window.buildMapset = function (name) {
     S.supplies = Math.max(0, Math.min(ECON.supplyCap, S.supplies + r.supplies * dt));
     S.morale += Math.sign(ECON.moraleRest - S.morale) * Math.min(Math.abs(ECON.moraleRest - S.morale), ECON.moraleDrift * dt);
     happyTick(dt, r);
-    const D = DIFF[S.diff], offices = countFac("office");
+    const D = DIFF[S.diff], offices = sumLv("office");
     if (D.hintMax && offices) {
       S.hintClock += dt * offices;
       if (S.hintClock >= D.officeEvery) { S.hintClock -= D.officeEvery; if (S.hints < D.hintMax) { S.hints++; log("Your Map Office drew up a new hint."); } }
@@ -3162,6 +3210,7 @@ window.buildMapset = function (name) {
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
+    facCard,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
@@ -3230,11 +3279,8 @@ window.buildMapset = function (name) {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
   };
-  const FAC = {
-    market: ["Market", "+1.2 gold a second"], barracks: ["Barracks", "+0.9 troops a second"], port: ["Port", "Lets you chart the water here"],
-    fort: ["Fort", "Makes it cost 15 more to attack"], office: ["Map Office", `Makes hint tokens, and lets you run ${ECON.adminPerOffice} more countries`],
-    factory: [ECON.buildings.factory.name, ECON.buildings.factory.desc], plaza: [ECON.buildings.plaza.name, ECON.buildings.plaza.desc],
-  };
+  const FAC = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: ECON.buildings.factory.name, plaza: ECON.buildings.plaza.name };
+  const facDesc = (t, l) => (t === "port" ? "Lets you chart the water here" : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
   let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
@@ -3384,6 +3430,7 @@ window.buildMapset = function (name) {
   const mine = (k) => pub && pub.owner[k] === myId;
   const myLands = () => (pub ? Object.keys(pub.owner).filter(mine) : []);
   const fac = (k) => (pub && pub.fac[k]) || {};
+  const fortWord = (k) => { const l = ECON.levelOf(fac(k), "fort"); return l > 1 ? `, level ${l} fort` : l ? ", fort" : ""; };
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
   // same formula as the server's siegeTime
@@ -3653,16 +3700,15 @@ window.buildMapset = function (name) {
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
         if (t === "port" && !COAST[k].length) continue;
-        if (fac(k)[t]) { h += `<div class="fac built"><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>Built</span></div>`; continue; }
-        const c = me ? me.facCost[t] : 0;
-        h += `<button class="fac" data-build="${t}" ${p && p.gold >= c ? "" : "disabled"}><b>${FAC[t][0]}</b><small>${FAC[t][1]}</small><span>${c} gold</span></button>`;
+        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] || 0 : me.facCost[t];
+        h += N.facCard(t, FAC[t], l, facDesc, c, p ? p.gold : 0);
       }
       return h + "</div>";
     }
     if (o && isAlly(o)) {
       const d = player(o);
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>`;
-      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Countries next to it are in your reach.</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Countries next to it are in your reach.</p>`;
       if (s) h += `<p class="sub"><b>Under siege by ${esc(player(s.attacker)?.name || "?")}.</b> Type the country's name to help break it.</p>`;
       return h;
     }
@@ -3672,7 +3718,7 @@ window.buildMapset = function (name) {
       let h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
-      h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
@@ -3689,8 +3735,9 @@ window.buildMapset = function (name) {
     const hv = happy(k), hops = p && p.home ? ECON.hopsOf(ECON.hops(p.home, LAND), k) : 6;
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
     const weak = me && me.capitalWeak;
-    const t = ECON.target({ plaza: fac(k).plaza, hops, over, short, weak });
-    const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", fac(k).plaza ? "a Plaza" : "",
+    const pl = ECON.levelOf(fac(k), "plaza");
+    const t = ECON.target({ plaza: pl, hops, over, short, weak });
+    const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", pl > 1 ? `a level ${pl} Plaza` : pl ? "a Plaza" : "",
       over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
     let h = `<div class="mood">Happiness ${hv} · ${ECON.moodWord(hv)}, heading to ${Math.round(t)} (${why}).` +
