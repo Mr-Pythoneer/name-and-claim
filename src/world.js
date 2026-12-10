@@ -153,6 +153,13 @@
   const fac = (k) => (pub && pub.fac[k]) || {};
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
+  // same formula as the server's siegeTime
+  function siegeTime(defId) {
+    const a = myPlayer(), d = player(defId), R = pub.rules;
+    if (!a || !d || !R.siegeMin) return R.siegeMs;
+    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)))) / 100) * 100;
+  }
+  const secs = (ms) => (ms / 1000).toFixed(ms % 1000 ? 1 : 0) + "s";
   const myAlliance = () => pub && (pub.alliances || []).find((a) => a.members.includes(myId));
   const allianceOfP = (pid) => pub && (pub.alliances || []).find((a) => a.members.includes(pid));
   const isAlly = (pid) => !!pid && pid !== myId && !!myAlliance() && myAlliance().members.includes(pid);
@@ -291,13 +298,13 @@
       $("#alert-kind").textContent = forAlly ? `Ally under siege: ${player(def.attacker)?.name || "someone"} is attacking ${player(def.defender)?.name || "your ally"}`
         : `Under siege: ${player(def.attacker)?.name || "someone"}`;
       $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege." : "Type the name of the flashing country to break the siege.";
-      $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / pub.rules.siegeMs) + "%";
+      $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / (def.ends - def.started)) + "%";
     } else if (att) {
       A.hidden = false;
       A.dataset.kind = "attacking";
       $("#alert-kind").textContent = `Siege: ${player(att.defender)?.name || "defender"} has ${Math.max(0, Math.ceil((att.ends - now()) / 1000))}s`;
       $("#alert-text").textContent = player(att.defender)?.online ? "They're online. If they name it in time, the siege breaks." : "They're offline. Hold on.";
-      $("#alert-bar").style.width = Math.max(0, (100 * (att.ends - now())) / pub.rules.siegeMs) + "%";
+      $("#alert-bar").style.width = Math.max(0, (100 * (att.ends - now())) / (att.ends - att.started)) + "%";
     } else {
       A.hidden = true;
       shownSiege = null;
@@ -332,7 +339,7 @@
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || `Name it to lay siege (${pub.costs[k]} troops).`;
+      return why || `Name it to lay siege (${pub.costs[k]} troops). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.`;
     }
     return `Name it to take it (${me ? me.claimCost + (how === "sea" ? 3 : 0) : "?"} troops${how === "sea" ? ", by sea" : ""}).`;
   }
@@ -387,6 +394,7 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += `<p class="sub">Garrison ${g}${fac(k).fort ? ", fort" : ""}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
       else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }

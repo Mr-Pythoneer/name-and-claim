@@ -33,7 +33,9 @@ The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how t
 Rules (all the numbers live at the top of `server/server.js`):
 - Pick any unclaimed country and name it to start. You get 5 minutes of protection.
 - To take an unclaimed country, name it (costs troops). To take another player's country, name it to start a
-  **20-second siege**. If the owner types the name in time, the siege breaks and you lose the troops you sent.
+  **siege**. If the owner types the name in time, the siege breaks and you lose the troops you sent.
+- The owner gets about **10 seconds** when both armies are similar. A bigger attacking army cuts that (down to 4 s); a
+  bigger defending army stretches it (up to 20 s). The attack panel shows how long they'd get before you commit.
 - Siege cost = 10 + the garrison inside + 15 for a fort. Offline players are 50% harder to attack, and they earn at a quarter of the normal rate.
 - Move troops into a country to make it more expensive to attack.
 - A capital can't be attacked while its owner holds anything else. A country that just changed hands is safe for 2 minutes.

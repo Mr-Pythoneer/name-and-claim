@@ -46,7 +46,8 @@ for (const w of D.WATER_ROWS) for (const c of w.coasts) COAST[c].push(w.key);
 const R = {
   startGold: 40, startTroops: 20,
   shieldMs: 5 * 60e3,          // new empires can't be attacked for 5 minutes
-  siegeMs: 10e3,               // owner (or an ally) has 10 s to name the country and break a siege
+  siegeMs: 10e3,               // owner (or an ally) has about 10 s to name the country and break a siege when armies are even
+  siegeMin: 4e3, siegeMax: 20e3, // a much bigger attacking army cuts that toward 4 s; a much bigger defending army stretches it toward 20 s
   recaptureMs: 2 * 60e3,       // a country that just changed hands can't be attacked again for 2 minutes
   revealAfter: 2, scoutCooldownMs: 6e3,
   missPenalty: 0.3,
@@ -123,6 +124,9 @@ function hsl(h, s, l) {
   const f = (n) => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
   return "#" + f(0) + f(8) + f(4);
 }
+// time the defender gets: 10 s at even troops, scaled by the square root of defender/attacker troops
+// (+10 on each side so small early armies don't swing it wildly). Same formula in src/world.js.
+const siegeTime = (att, def) => Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)))) / 100) * 100;
 const landsOf = (pid) => Object.keys(W.owner).filter((k) => W.owner[k] === pid);
 const streams = new Map(); // pid -> Set(res)
 const anon = new Set();    // spectator streams
@@ -280,9 +284,10 @@ const moves = {
       p.stats.claimed++;
       return { ok: true, msg: `Took ${COUNTRIES[country].name}.${res.typo ? ` (Spelled ${COUNTRIES[country].name}.)` : ""}`, grade: graded(country, res) };
     }
-    W.sieges[country] = { country, attacker: p.id, defender: def, cost, started: Date.now(), ends: Date.now() + R.siegeMs, tries: 0 };
+    const ms = siegeTime(p.troops + cost, W.players[def].troops); // the attacker's army as it was before paying
+    W.sieges[country] = { country, attacker: p.id, defender: def, cost, started: Date.now(), ends: Date.now() + ms, tries: 0 };
     log(`${p.name} laid siege to land held by ${W.players[def].name}.`);
-    return { ok: true, msg: `Siege started. If ${W.players[def].name} can't name it in ${R.siegeMs / 1000}s, it's yours.`, grade: graded(country, res) };
+    return { ok: true, msg: `Siege started. If ${W.players[def].name} can't name it in ${(ms / 1000).toFixed(ms % 1000 ? 1 : 0)}s, it's yours.`, grade: graded(country, res) };
   },
 
   defend(p, { country, answer }) {
@@ -481,7 +486,7 @@ function publicState() {
     owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
-    rules: { siegeMs: R.siegeMs, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
+    rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
   };
 }
 function privateState(pid) {
