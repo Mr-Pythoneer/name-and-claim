@@ -112,7 +112,7 @@
     $("#stat-army").hidden = false;
     $("#s-lands-t").textContent = "/" + Object.keys(N.COUNTRIES).length;
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
-    sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3;
+    sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3; troubles = {}; clearTrouble();
     N.buildJump();
     map.reset();
     feedback(`Welcome, ${r.name}.`, "info");
@@ -227,6 +227,38 @@
     .sort((a, b) => (a.defender === myId ? 0 : 1) - (b.defender === myId ? 0 : 1) || a.ends - b.ends)[0];
   const attacking = () => pub && pub.sieges.find((s) => s.attacker === myId);
 
+  // ---------- trouble: sounds, and showing where it is ----------
+  const snd = (n) => window.Sound && window.Sound.play(n);
+  let troubles = {};        // country -> { kind, ally } for every siege on me or my allies, and every revolt in my land
+  let alarmOff = null, alarmKey = null, lastTick = null, doomHeard = 0;
+  function showTrouble(k, label, ms) { // centre the map on it with some land around it, and mark it until it's over
+    map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    map.raise(k);
+    if (alarmOff) alarmOff();
+    alarmOff = map.alarm(N.placeXY(k), label, Math.max(2000, ms + 1500));
+    alarmKey = k;
+  }
+  function countdown(ends) { // a tick each of the last three seconds
+    const left = Math.ceil((ends - now()) / 1000);
+    if (left >= 1 && left <= 3 && lastTick !== ends + ":" + left) { lastTick = ends + ":" + left; snd("tick"); }
+  }
+  function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; alarmKey = null; }
+  function watchTrouble() {
+    const now_ = {};
+    for (const s of pub.sieges) if ((s.defender === myId || isAlly(s.defender)) && s.ends > now() - 1500) now_[s.country] = { kind: "siege", ally: s.defender !== myId };
+    for (const v of pub.revolts || []) if (v.owner === myId) now_[v.country] = { kind: "revolt" };
+    for (const k in troubles) {
+      if (now_[k]) continue;
+      const t = troubles[k], ok = t.ally ? isAlly(pub.owner[k]) : mine(k);
+      snd(ok ? "held" : "lost");
+      if (!t.ally) feedback(ok ? (t.kind === "siege" ? "Siege broken. The land is still yours." : "The revolt is over. The land is still yours.")
+        : (t.kind === "siege" ? "The siege worked. You lost that country." : "It broke away. You lost that country."), ok ? "ok" : "bad");
+      if (k === alarmKey) clearTrouble();
+    }
+    for (const k in now_) if (!troubles[k] && now_[k].kind === "revolt") snd("police");
+    troubles = now_;
+  }
+
   // ---------- drawing ----------
   let raf = 0;
   // setTimeout, not requestAnimationFrame: background tabs must keep up with sieges too
@@ -318,14 +350,15 @@
       if (siegeOn(k)) continue;
       const s = mySieges[k];
       delete mySieges[k];
-      if (mine(k)) { feedback(`The siege worked. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2500); }
-      else feedback(`${esc(player(s.defender)?.name || "They")} held ${COUNTRIES[k].name}. You lost ${s.cost} troops.`, "bad");
+      if (mine(k)) { snd("held"); feedback(`The siege worked. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2500); }
+      else snd("wrong"), feedback(`${esc(player(s.defender)?.name || "They")} held ${COUNTRIES[k].name}. You lost ${s.cost} troops.`, "bad");
     }
     const att = attacking();
     if (att) mySieges[att.country] = att;
 
     // the end of the simulation
     document.body.classList.toggle("doom", !!pub.doom);
+    if (pub.doom && pub.doom.started !== doomHeard) { doomHeard = pub.doom.started; snd("alarm"); }
     if (pub.doom) {
       const left = Math.max(0, pub.doom.ends - now());
       const lead = rows.find((r) => r.lands > 0);
@@ -341,14 +374,16 @@
     if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
     // alert
+    watchTrouble();
     const A = $("#alert");
     if (def) {
       if (shownSiege !== def.country + def.started) {
         shownSiege = def.country + def.started;
-        map.ensureVisible(def.country, false);
-        map.raise(def.country);
+        snd("raid");
+        showTrouble(def.country, def.defender === myId ? "SIEGE" : "ALLY", def.ends - now());
         if (!N.coarse) ui.input.focus();
       }
+      countdown(def.ends);
       A.hidden = false;
       A.dataset.kind = "siege";
       const forAlly = def.defender !== myId;
@@ -359,10 +394,10 @@
     } else if (rv) {
       if (shownSiege !== "rv" + rv.country + rv.started) {
         shownSiege = "rv" + rv.country + rv.started;
-        map.ensureVisible(rv.country, false);
-        map.raise(rv.country);
+        showTrouble(rv.country, rv.rebellion ? "REBELLION" : "REVOLT", rv.ends - now());
         if (!N.coarse) ui.input.focus();
       }
+      countdown(rv.ends);
       A.hidden = false;
       A.dataset.kind = "unrest";
       $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
@@ -377,6 +412,7 @@
     } else {
       A.hidden = true;
       shownSiege = null;
+      if (alarmKey && !troubles[alarmKey]) clearTrouble();
     }
 
     ui.prompt.innerHTML = prompt();
@@ -611,7 +647,7 @@
   let typing = 0;
   function playEnd(e) {
     markSeen(e.at);
-    sel = null; hadLands = false; mySieges = {}; shownSiege = null;
+    sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
     box.hidden = false; go.hidden = true; out.textContent = "";
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
@@ -649,6 +685,9 @@
     render();
   });
 
+  // the alert box takes you back to the trouble if you've moved the map away
+  $("#alert").addEventListener("click", () => { if (active && alarmKey) { map.focusCountry(alarmKey, { pad: 4, minZoom: 1.5, maxZoom: 4 }); if (!N.coarse) ui.input.focus(); } });
+
   // ---------- input ----------
   function select(type, key) { sel = { type, key }; render(); if (!N.coarse) ui.input.focus(); }
   function onCountry(k) { if (active) select("country", k); }
@@ -656,9 +695,13 @@
   function onWild() { if (!active) return; sel = null; render(); feedback("Not on the list. Nobody can claim it.", "info"); }
   function onEmpty() { if (!active) return; sel = null; render(); }
 
-  function handle(r, key) {
+  // quiet: a defence or a calmed revolt, whose ending (held or lost) has its own sound
+  function handle(r, key, quiet) {
     feedback(r.msg, r.ok ? "ok" : "bad");
     const g = r.grade;
+    if (g && !g.right) snd("wrong");
+    else if (r.tired) snd("lost");
+    else if (r.ok && !quiet) snd("claim");
     if (g) {
       if (g.right) { Mastery.record(g.key, true, assisted.has(g.key)); missedOnce.delete(g.key); assisted.delete(g.key); }
       else if (!missedOnce.has(g.key)) { Mastery.record(g.key, false); missedOnce.add(g.key); }
@@ -675,9 +718,9 @@
   async function submit(text) {
     if (!pub) return;
     const def = defending();
-    if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country);
+    if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
-    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country);
+    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };

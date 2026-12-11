@@ -153,6 +153,14 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 .ping.reveal rect, .ping.reveal .dot { fill: var(--focus); }
 .ping.other rect { fill: #cfe3f1; }
 .ping.claim rect { fill: #ffd9cc; }
+.ping.alarm .dot { fill: #ff5a3c; animation: none; }
+.ping.alarm .ring { fill: none; stroke: #ff5a3c; stroke-width: 2.5; transform-box: fill-box; transform-origin: center; animation: alarm-ring 1.2s ease-out infinite; }
+.ping.alarm .ring.r2 { animation-delay: .6s; }
+.ping.alarm rect { fill: #ff5a3c; }
+.ping.alarm text { fill: #fff; font-weight: 700; letter-spacing: .5px; }
+@keyframes alarm-ring { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.2); opacity: 0; } }
+#alert { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .ping.alarm .ring { animation: none; } }
 .ping.rival-r0 .dot { fill: var(--r0); } .ping.rival-r1 .dot { fill: var(--r1); } .ping.rival-r2 .dot { fill: var(--r2); } .ping.rival-r3 .dot { fill: var(--r3); }
 @keyframes ping { from { r: 14; opacity: .2; } }
 .tip { pointer-events: none; }
@@ -161,6 +169,9 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 /* ---------- overlays on the map ---------- */
 #zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
 #zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; background: rgba(15, 34, 49, .92); }
+#btn-sound svg { width: 16px; height: 16px; vertical-align: middle; }
+#btn-sound .x { display: none; }
+#btn-sound.off .x { display: inline; } #btn-sound.off .w { display: none; } #btn-sound.off { opacity: .6; }
 #jump { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 4px; flex-wrap: wrap; max-width: calc(100% - 70px); }
 #jump button { padding: 4px 9px; font-size: 12px; background: rgba(15, 34, 49, .88); }
 
@@ -599,6 +610,7 @@ html, body { background: var(--sim-bg); }
 .ping.reveal rect { stroke: var(--focus); } .ping.reveal text { fill: var(--focus); } .ping.reveal .dot { fill: var(--focus); }
 .ping.claim rect { stroke: var(--me-soft); } .ping.claim text { fill: #ffd9cc; }
 .ping.other rect { stroke: var(--sim-2); }
+.ping.alarm rect { fill: #ff5a3c; stroke: #ff5a3c; } .ping.alarm text { fill: #1a0500; } .ping.alarm .dot { fill: #ff5a3c; stroke: #1a0500; }
 
 /* overlays: grid, sweep, frame, readout */
 #sim-fx { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
@@ -760,6 +772,7 @@ body.training #side { display: none; }
       <button data-z="in" aria-label="Zoom in">+</button>
       <button data-z="out" aria-label="Zoom out">&minus;</button>
       <button data-z="reset" aria-label="Whole map">&#9711;</button>
+      <button data-z="sound" id="btn-sound" aria-label="Sound effects" aria-pressed="true" title="Sound effects: on"><svg viewBox="0 0 16 16"><path d="M2.5 6h2.6L8.6 3v10L5.1 10H2.5z" fill="currentColor"/><path class="w" d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.4 3.8a6 6 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path class="x" d="m10.8 6 3.6 4m0-4-3.6 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     </div>
     <div id="jump"></div>
     <div id="alert" hidden>
@@ -1670,6 +1683,121 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
 
 </script>
 <script>
+// Sound effects, made on the spot with Web Audio: no sound files, nothing downloaded.
+// Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep.
+// The browser only allows sound after a click or key press, so the first one unlocks it.
+(function () {
+  const KEY = "nameclaim.sound";
+  let on = true;
+  try { on = localStorage.getItem(KEY) !== "off"; } catch { /* storage blocked: sound stays on */ }
+  let ac = null, master = null, noise = null;
+  const busy = {}; // name -> time it finishes, so a siren never stacks on itself
+
+  function ctx() {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ac = new AC();
+      master = ac.createGain();
+      master.gain.value = 0.5;
+      const comp = ac.createDynamicsCompressor(); // keeps sirens on top of each other from clipping
+      master.connect(comp); comp.connect(ac.destination);
+    }
+    if (ac.state === "suspended") ac.resume();
+    return ac;
+  }
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { if (on) ctx(); }, { passive: true });
+
+  // one oscillator through an optional low-pass filter, with an attack/release envelope
+  function voice(type, t0, dur, peak, { lp, out } = {}) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.08, dur / 4));
+    g.gain.setValueAtTime(peak, t0 + dur * 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    let node = o;
+    if (lp) { const f = ac.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = lp; o.connect(f); node = f; }
+    node.connect(g); g.connect(out || master);
+    o.start(t0); o.stop(t0 + dur + 0.05);
+    return o.frequency;
+  }
+  function note(freq, t0, dur, peak = 0.25, type = "sine") { voice(type, t0, dur, peak).setValueAtTime(freq, t0); }
+  function noiseBuf() {
+    if (noise) return noise;
+    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return noise;
+  }
+
+  const SOUNDS = {
+    // air-raid siren: winds up, holds, winds down, with a little wobble
+    raid(t) {
+      const dur = 3.4;
+      for (const [type, mult, peak] of [["sawtooth", 1, 0.12], ["sine", 2, 0.06]]) {
+        const f = voice(type, t, dur, peak, { lp: 1400 });
+        f.setValueAtTime(140 * mult, t);
+        f.exponentialRampToValueAtTime(560 * mult, t + 1.3);
+        f.setValueAtTime(560 * mult, t + 2.1);
+        f.exponentialRampToValueAtTime(200 * mult, t + dur);
+        const lfo = ac.createOscillator(), lg = ac.createGain();
+        lfo.frequency.value = 5.5; lg.gain.value = 6 * mult;
+        lfo.connect(lg); lg.connect(f); lfo.start(t); lfo.stop(t + dur);
+      }
+      return dur;
+    },
+    // police wail: rises and falls twice
+    police(t) {
+      const dur = 2.6, f = voice("triangle", t, dur, 0.2, { lp: 3000 });
+      f.setValueAtTime(650, t);
+      for (let i = 0; i < 2; i++) {
+        f.linearRampToValueAtTime(1450, t + i * 1.3 + 0.55);
+        f.linearRampToValueAtTime(650, t + (i + 1) * 1.3);
+      }
+      return dur;
+    },
+    // klaxon: three rising honks
+    alarm(t) {
+      for (let i = 0; i < 3; i++) {
+        const s = t + i * 0.7, f = voice("sawtooth", s, 0.55, 0.13, { lp: 1800 });
+        f.setValueAtTime(260, s); f.exponentialRampToValueAtTime(520, s + 0.5);
+      }
+      return 2.1;
+    },
+    claim(t) { note(659, t, 0.18); note(988, t + 0.09, 0.3); return 0.4; },
+    held(t) { [523, 659, 784, 1047].forEach((n, i) => note(n, t + i * 0.09, 0.35, 0.2, "triangle")); return 0.7; },
+    wrong(t) { const f = voice("square", t, 0.28, 0.08, { lp: 900 }); f.setValueAtTime(140, t); f.linearRampToValueAtTime(100, t + 0.28); return 0.3; },
+    tick(t) { note(1200, t, 0.05, 0.12, "square"); return 0.06; },
+    beep(t) { note(880, t, 0.12, 0.18); note(880, t + 0.18, 0.12, 0.18); return 0.35; },
+    // land lost: a low thud with a rumble
+    lost(t) {
+      const f = voice("sine", t, 0.9, 0.4); f.setValueAtTime(110, t); f.exponentialRampToValueAtTime(35, t + 0.9);
+      const src = ac.createBufferSource(), lp = ac.createBiquadFilter(), g = ac.createGain();
+      src.buffer = noiseBuf(); lp.type = "lowpass"; lp.frequency.value = 300;
+      g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+      src.connect(lp); lp.connect(g); g.connect(master); src.start(t); src.stop(t + 0.85);
+      return 0.9;
+    },
+  };
+
+  function play(name) {
+    if (!on || !SOUNDS[name] || !ctx() || ac.state !== "running") return;
+    const t = ac.currentTime + 0.02;
+    if ((busy[name] || 0) > t) return;
+    try { busy[name] = t + SOUNDS[name](t); } catch (e) { console.warn("sound", name, e); } // an old browser missing a node type: stay quiet
+  }
+  function set(v) {
+    on = !!v;
+    try { localStorage.setItem(KEY, on ? "on" : "off"); } catch { /* not kept */ }
+    if (on) ctx();
+    document.dispatchEvent(new CustomEvent("soundchange"));
+  }
+  window.Sound = { play, set, toggle: () => set(!on), get on() { return on; }, get state() { return ac ? ac.state : "not started"; }, names: Object.keys(SOUNDS) };
+})();
+
+</script>
+<script>
 // SVG world map: unlabeled shapes, water markers, zoom/pan/pinch, click targets.
 (function () {
   const NS = "http://www.w3.org/2000/svg";
@@ -1980,6 +2108,21 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
         }
         setTimeout(() => g.remove(), ms);
       },
+      // a pulsing red marker on a country in trouble; it stays until the returned function is called (or ms runs out)
+      alarm(xy, text, ms = 20000) {
+        const g = el("g", { class: "ping alarm", transform: `translate(${xy[0]},${xy[1]})` }, pingLayer);
+        const inner = el("g", { class: "pi", transform: `scale(${1 / Math.pow(k, 0.85)})` }, g);
+        for (let i = 0; i < 2; i++) el("circle", { r: 16, class: "ring" + (i ? " r2" : "") }, inner);
+        el("circle", { r: 5, class: "dot" }, inner);
+        if (text) {
+          const t = el("text", { x: 0, y: -24, "text-anchor": "middle" }, inner);
+          t.textContent = text;
+          const bb = t.getBBox();
+          inner.insertBefore(el("rect", { x: bb.x - 5, y: bb.y - 2, width: bb.width + 10, height: bb.height + 4, rx: 2 }, inner), t);
+        }
+        const timer = setTimeout(() => g.remove(), ms);
+        return () => { clearTimeout(timer); g.remove(); };
+      },
     };
   }
 
@@ -2165,6 +2308,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     factory: { ...ECON.buildings.factory },
     plaza: { ...ECON.buildings.plaza },
   };
+  const snd = (n) => window.Sound && window.Sound.play(n);
   const REVOLT_GAP = 60; // game seconds before the same country can revolt again
   const RIVALS = [
     { id: "r0", name: "Teal Empire" },
@@ -2284,7 +2428,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; sel = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble();
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -2454,6 +2598,8 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     if (event) {
       const left = Math.max(0, event.until - S.t);
       $("#alert-bar").style.width = (100 * left) / event.total + "%";
+      const sec = Math.ceil(left); // a tick each of the last three seconds
+      if (sec >= 1 && sec <= 3 && lastTick !== event.until + ":" + sec) { lastTick = event.until + ":" + sec; snd("tick"); }
     }
     if (sel) updatePanel(true);
   }
@@ -2682,6 +2828,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
   }
 
   function miss(k, res, penaltyText) {
+    snd("wrong");
     S.misses[k] = (S.misses[k] || 0) + 1;
     S.stats.wrong++;
     if (S.misses[k] === 1) Mastery.record(k, false);
@@ -2730,6 +2877,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
     S.owner[k] = "p";
     S.stats.claimed++;
+    snd("claim");
     map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
     if (!S.started) {
       S.started = true;
@@ -2766,6 +2914,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     delete S.misses[w]; delete S.scouted[w]; delete S.hinted[w];
     S.gold -= cost;
     S.charted[w] = true;
+    snd("claim");
     const n = WATERS[w].coasts.filter((c) => camp.countries.has(c) && !mine(c)).length;
     feedback(`Charted ${theName(w)}. ${n} new ${n === 1 ? "coast is" : "coasts are"} in reach by sea.${res.typo ? " (Spelling: " + WATERS[w].name + ")" : ""}`, "ok");
     map.ping(map.waterPoint(w), WATERS[w].name, "claim", 2200);
@@ -2829,13 +2978,26 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
         : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
           : ev.kind === "revolt" ? "Name the flashing country before its people break away."
             : "One of your lands is about to rebel. Name the flashing country to keep it.";
-    map.ensureVisible(ev.key, ev.type === "water");
-    if (ev.type === "country") map.raise(ev.key);
+    // a sound for the kind of trouble, and a marker so it's easy to find (never its name: that's the question)
+    snd(ev.kind === "invasion" ? "raid" : ev.kind === "revolt" ? "police" : "beep");
+    showTrouble(ev);
     paint(); updatePanel(); hud(true);
     feedback("", "info");
     focusInput();
   }
+  let alarmOff = null, lastTick = null;
+  function showTrouble(ev) {
+    if (ev.type === "country") { map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
+    else map.ensureVisible(ev.key, true);
+    if (alarmOff) alarmOff();
+    const label = { invasion: "INVASION", revolt: "REVOLT", storm: "STORM" }[ev.kind] || "UNREST";
+    alarmOff = map.alarm(placeXY(ev.key), label, 120e3);
+  }
+  function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; }
+  // the alert box takes you back to the trouble if you've moved the map away
+  $("#alert").addEventListener("click", () => { if (mode === "campaign" && event) { showTrouble(event); focusInput(); } });
   function endEvent() {
+    clearTrouble();
     event = null;
     $("#alert").hidden = true;
     paint(); updatePanel(); hud(true);
@@ -2850,15 +3012,18 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
       if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; addMorale("defended"); feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
       else if (ev.kind === "revolt") { S.happy[ev.key] = Math.max(happyOf(ev.key), ECON.revoltCalm); feedback(`${PLACES[ev.key].name}: the revolt is over. Happiness is back to ${Math.round(S.happy[ev.key])}.`, "ok"); }
       else { S.gold += 6; feedback(`${PLACES[ev.key].name}: order restored. +6 gold.`, "ok"); }
+      snd("held");
       return endEvent();
     }
     ev.tries++;
     S.stats.wrong++;
     if (ev.tries === 1) Mastery.record(ev.key, false);
     if (ev.tries >= 2) return failEvent(wrongTyped(res));
+    snd("wrong");
     feedback(wrongTyped(res) + "Not that one. One more try.", "bad");
   }
   function failEvent(prefix = "") {
+    snd("lost");
     const ev = event;
     const k = ev.key;
     const name = PLACES[k].name;
@@ -3072,7 +3237,16 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     if (z === "in") map.zoomBy(1.6);
     if (z === "out") map.zoomBy(1 / 1.6);
     if (z === "reset") map.reset();
+    if (z === "sound") { window.Sound.toggle(); if (window.Sound.on) window.Sound.play("claim"); }
   });
+  function showSound() {
+    const b = $("#btn-sound"), on = !!(window.Sound && window.Sound.on);
+    b.classList.toggle("off", !on);
+    b.setAttribute("aria-pressed", String(on));
+    b.title = `Sound effects: ${on ? "on" : "off"}`;
+  }
+  document.addEventListener("soundchange", showSound);
+  showSound();
   function buildJump() {
     const regions = mode === "campaign" ? CAMPAIGNS[S.campaign].regions : ALL_REGIONS;
     const box = $("#jump");
@@ -3101,7 +3275,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
   function startPractice(keys) {
     if (mode === "campaign") save();
     mode = "practice";
-    event = null; bonus = false; fest = null; sel = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble();
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;
     document.body.classList.add("practicing");
@@ -3289,7 +3463,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     quitTraining() {
       if (!S || !S.training) return toTitle();
       S.over = true;
-      event = null; fest = null; S.queue = [];
+      event = null; fest = null; S.queue = []; clearTrouble();
       $("#alert").hidden = true;
       mode = "title";
       toTitle();
@@ -3436,7 +3610,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     $("#stat-army").hidden = false;
     $("#s-lands-t").textContent = "/" + Object.keys(N.COUNTRIES).length;
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
-    sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3;
+    sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3; troubles = {}; clearTrouble();
     N.buildJump();
     map.reset();
     feedback(`Welcome, ${r.name}.`, "info");
@@ -3551,6 +3725,38 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     .sort((a, b) => (a.defender === myId ? 0 : 1) - (b.defender === myId ? 0 : 1) || a.ends - b.ends)[0];
   const attacking = () => pub && pub.sieges.find((s) => s.attacker === myId);
 
+  // ---------- trouble: sounds, and showing where it is ----------
+  const snd = (n) => window.Sound && window.Sound.play(n);
+  let troubles = {};        // country -> { kind, ally } for every siege on me or my allies, and every revolt in my land
+  let alarmOff = null, alarmKey = null, lastTick = null, doomHeard = 0;
+  function showTrouble(k, label, ms) { // centre the map on it with some land around it, and mark it until it's over
+    map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    map.raise(k);
+    if (alarmOff) alarmOff();
+    alarmOff = map.alarm(N.placeXY(k), label, Math.max(2000, ms + 1500));
+    alarmKey = k;
+  }
+  function countdown(ends) { // a tick each of the last three seconds
+    const left = Math.ceil((ends - now()) / 1000);
+    if (left >= 1 && left <= 3 && lastTick !== ends + ":" + left) { lastTick = ends + ":" + left; snd("tick"); }
+  }
+  function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; alarmKey = null; }
+  function watchTrouble() {
+    const now_ = {};
+    for (const s of pub.sieges) if ((s.defender === myId || isAlly(s.defender)) && s.ends > now() - 1500) now_[s.country] = { kind: "siege", ally: s.defender !== myId };
+    for (const v of pub.revolts || []) if (v.owner === myId) now_[v.country] = { kind: "revolt" };
+    for (const k in troubles) {
+      if (now_[k]) continue;
+      const t = troubles[k], ok = t.ally ? isAlly(pub.owner[k]) : mine(k);
+      snd(ok ? "held" : "lost");
+      if (!t.ally) feedback(ok ? (t.kind === "siege" ? "Siege broken. The land is still yours." : "The revolt is over. The land is still yours.")
+        : (t.kind === "siege" ? "The siege worked. You lost that country." : "It broke away. You lost that country."), ok ? "ok" : "bad");
+      if (k === alarmKey) clearTrouble();
+    }
+    for (const k in now_) if (!troubles[k] && now_[k].kind === "revolt") snd("police");
+    troubles = now_;
+  }
+
   // ---------- drawing ----------
   let raf = 0;
   // setTimeout, not requestAnimationFrame: background tabs must keep up with sieges too
@@ -3642,14 +3848,15 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
       if (siegeOn(k)) continue;
       const s = mySieges[k];
       delete mySieges[k];
-      if (mine(k)) { feedback(`The siege worked. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2500); }
-      else feedback(`${esc(player(s.defender)?.name || "They")} held ${COUNTRIES[k].name}. You lost ${s.cost} troops.`, "bad");
+      if (mine(k)) { snd("held"); feedback(`The siege worked. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2500); }
+      else snd("wrong"), feedback(`${esc(player(s.defender)?.name || "They")} held ${COUNTRIES[k].name}. You lost ${s.cost} troops.`, "bad");
     }
     const att = attacking();
     if (att) mySieges[att.country] = att;
 
     // the end of the simulation
     document.body.classList.toggle("doom", !!pub.doom);
+    if (pub.doom && pub.doom.started !== doomHeard) { doomHeard = pub.doom.started; snd("alarm"); }
     if (pub.doom) {
       const left = Math.max(0, pub.doom.ends - now());
       const lead = rows.find((r) => r.lands > 0);
@@ -3665,14 +3872,16 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     if (pub.lastEnd && pub.lastEnd.at > seenEnd) playEnd(pub.lastEnd);
 
     // alert
+    watchTrouble();
     const A = $("#alert");
     if (def) {
       if (shownSiege !== def.country + def.started) {
         shownSiege = def.country + def.started;
-        map.ensureVisible(def.country, false);
-        map.raise(def.country);
+        snd("raid");
+        showTrouble(def.country, def.defender === myId ? "SIEGE" : "ALLY", def.ends - now());
         if (!N.coarse) ui.input.focus();
       }
+      countdown(def.ends);
       A.hidden = false;
       A.dataset.kind = "siege";
       const forAlly = def.defender !== myId;
@@ -3683,10 +3892,10 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     } else if (rv) {
       if (shownSiege !== "rv" + rv.country + rv.started) {
         shownSiege = "rv" + rv.country + rv.started;
-        map.ensureVisible(rv.country, false);
-        map.raise(rv.country);
+        showTrouble(rv.country, rv.rebellion ? "REBELLION" : "REVOLT", rv.ends - now());
         if (!N.coarse) ui.input.focus();
       }
+      countdown(rv.ends);
       A.hidden = false;
       A.dataset.kind = "unrest";
       $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
@@ -3701,6 +3910,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     } else {
       A.hidden = true;
       shownSiege = null;
+      if (alarmKey && !troubles[alarmKey]) clearTrouble();
     }
 
     ui.prompt.innerHTML = prompt();
@@ -3935,7 +4145,7 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
   let typing = 0;
   function playEnd(e) {
     markSeen(e.at);
-    sel = null; hadLands = false; mySieges = {}; shownSiege = null;
+    sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
     box.hidden = false; go.hidden = true; out.textContent = "";
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
@@ -3973,6 +4183,9 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
     render();
   });
 
+  // the alert box takes you back to the trouble if you've moved the map away
+  $("#alert").addEventListener("click", () => { if (active && alarmKey) { map.focusCountry(alarmKey, { pad: 4, minZoom: 1.5, maxZoom: 4 }); if (!N.coarse) ui.input.focus(); } });
+
   // ---------- input ----------
   function select(type, key) { sel = { type, key }; render(); if (!N.coarse) ui.input.focus(); }
   function onCountry(k) { if (active) select("country", k); }
@@ -3980,9 +4193,13 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
   function onWild() { if (!active) return; sel = null; render(); feedback("Not on the list. Nobody can claim it.", "info"); }
   function onEmpty() { if (!active) return; sel = null; render(); }
 
-  function handle(r, key) {
+  // quiet: a defence or a calmed revolt, whose ending (held or lost) has its own sound
+  function handle(r, key, quiet) {
     feedback(r.msg, r.ok ? "ok" : "bad");
     const g = r.grade;
+    if (g && !g.right) snd("wrong");
+    else if (r.tired) snd("lost");
+    else if (r.ok && !quiet) snd("claim");
     if (g) {
       if (g.right) { Mastery.record(g.key, true, assisted.has(g.key)); missedOnce.delete(g.key); assisted.delete(g.key); }
       else if (!missedOnce.has(g.key)) { Mastery.record(g.key, false); missedOnce.add(g.key); }
@@ -3999,9 +4216,9 @@ window.COUNTRY_AREA = {"afghanistan":642060,"albania":28337,"algeria":2322794,"a
   async function submit(text) {
     if (!pub) return;
     const def = defending();
-    if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country);
+    if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
-    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country);
+    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };

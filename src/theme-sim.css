@@ -202,6 +202,7 @@ html, body { background: var(--sim-bg); }
 .ping.reveal rect { stroke: var(--focus); } .ping.reveal text { fill: var(--focus); } .ping.reveal .dot { fill: var(--focus); }
 .ping.claim rect { stroke: var(--me-soft); } .ping.claim text { fill: #ffd9cc; }
 .ping.other rect { stroke: var(--sim-2); }
+.ping.alarm rect { fill: #ff5a3c; stroke: #ff5a3c; } .ping.alarm text { fill: #1a0500; } .ping.alarm .dot { fill: #ff5a3c; stroke: #1a0500; }
 
 /* overlays: grid, sweep, frame, readout */
 #sim-fx { position: absolute; inset: 0; pointer-events: none; z-index: 1; }

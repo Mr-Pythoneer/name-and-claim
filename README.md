@@ -42,6 +42,20 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 - **Morale** (per empire): right answers, won sieges and held invasions raise it; wrong answers and lost land lower it.
   High morale makes claims cheaper and gives defenders less time against you (and you more time to defend in solo).
 
+## Sounds and alerts
+
+When your land is in trouble the game makes a sound and shows you where:
+- an air-raid siren when your land (or an ally's) is under siege, or a rival invades in a campaign
+- a police siren when one of your countries revolts or rebels
+- a klaxon when the nuclear-war countdown starts
+- ticks for the last three seconds, then a fanfare if you held it or a thud if you lost it
+- smaller sounds for taking land and for wrong answers
+
+The map centres on the country with a pulsing red marker ("SIEGE", "REVOLT", "INVASION"). The marker never shows the
+name, because naming it is the point. If you've moved the map away, click the alert box to go back. The speaker button
+under the zoom buttons turns sound off or on, and the choice is remembered. The sounds are made in the browser with Web
+Audio (`src/sound.js`), so there are no sound files and nothing is downloaded.
+
 ## The shared world (multiplayer)
 One map, everyone on it. One computer hosts it:
 

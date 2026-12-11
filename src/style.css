@@ -144,6 +144,14 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 .ping.reveal rect, .ping.reveal .dot { fill: var(--focus); }
 .ping.other rect { fill: #cfe3f1; }
 .ping.claim rect { fill: #ffd9cc; }
+.ping.alarm .dot { fill: #ff5a3c; animation: none; }
+.ping.alarm .ring { fill: none; stroke: #ff5a3c; stroke-width: 2.5; transform-box: fill-box; transform-origin: center; animation: alarm-ring 1.2s ease-out infinite; }
+.ping.alarm .ring.r2 { animation-delay: .6s; }
+.ping.alarm rect { fill: #ff5a3c; }
+.ping.alarm text { fill: #fff; font-weight: 700; letter-spacing: .5px; }
+@keyframes alarm-ring { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.2); opacity: 0; } }
+#alert { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .ping.alarm .ring { animation: none; } }
 .ping.rival-r0 .dot { fill: var(--r0); } .ping.rival-r1 .dot { fill: var(--r1); } .ping.rival-r2 .dot { fill: var(--r2); } .ping.rival-r3 .dot { fill: var(--r3); }
 @keyframes ping { from { r: 14; opacity: .2; } }
 .tip { pointer-events: none; }
@@ -152,6 +160,9 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 /* ---------- overlays on the map ---------- */
 #zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
 #zoom button { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; background: rgba(15, 34, 49, .92); }
+#btn-sound svg { width: 16px; height: 16px; vertical-align: middle; }
+#btn-sound .x { display: none; }
+#btn-sound.off .x { display: inline; } #btn-sound.off .w { display: none; } #btn-sound.off { opacity: .6; }
 #jump { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 4px; flex-wrap: wrap; max-width: calc(100% - 70px); }
 #jump button { padding: 4px 9px; font-size: 12px; background: rgba(15, 34, 49, .88); }
 

@@ -308,6 +308,21 @@
         }
         setTimeout(() => g.remove(), ms);
       },
+      // a pulsing red marker on a country in trouble; it stays until the returned function is called (or ms runs out)
+      alarm(xy, text, ms = 20000) {
+        const g = el("g", { class: "ping alarm", transform: `translate(${xy[0]},${xy[1]})` }, pingLayer);
+        const inner = el("g", { class: "pi", transform: `scale(${1 / Math.pow(k, 0.85)})` }, g);
+        for (let i = 0; i < 2; i++) el("circle", { r: 16, class: "ring" + (i ? " r2" : "") }, inner);
+        el("circle", { r: 5, class: "dot" }, inner);
+        if (text) {
+          const t = el("text", { x: 0, y: -24, "text-anchor": "middle" }, inner);
+          t.textContent = text;
+          const bb = t.getBBox();
+          inner.insertBefore(el("rect", { x: bb.x - 5, y: bb.y - 2, width: bb.width + 10, height: bb.height + 4, rx: 2 }, inner), t);
+        }
+        const timer = setTimeout(() => g.remove(), ms);
+        return () => { clearTimeout(timer); g.remove(); };
+      },
     };
   }
 

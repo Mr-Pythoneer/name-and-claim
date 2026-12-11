@@ -60,6 +60,7 @@
     factory: { ...ECON.buildings.factory },
     plaza: { ...ECON.buildings.plaza },
   };
+  const snd = (n) => window.Sound && window.Sound.play(n);
   const REVOLT_GAP = 60; // game seconds before the same country can revolt again
   const RIVALS = [
     { id: "r0", name: "Teal Empire" },
@@ -179,7 +180,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; sel = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble();
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -349,6 +350,8 @@
     if (event) {
       const left = Math.max(0, event.until - S.t);
       $("#alert-bar").style.width = (100 * left) / event.total + "%";
+      const sec = Math.ceil(left); // a tick each of the last three seconds
+      if (sec >= 1 && sec <= 3 && lastTick !== event.until + ":" + sec) { lastTick = event.until + ":" + sec; snd("tick"); }
     }
     if (sel) updatePanel(true);
   }
@@ -577,6 +580,7 @@
   }
 
   function miss(k, res, penaltyText) {
+    snd("wrong");
     S.misses[k] = (S.misses[k] || 0) + 1;
     S.stats.wrong++;
     if (S.misses[k] === 1) Mastery.record(k, false);
@@ -625,6 +629,7 @@
     S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
     S.owner[k] = "p";
     S.stats.claimed++;
+    snd("claim");
     map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
     if (!S.started) {
       S.started = true;
@@ -661,6 +666,7 @@
     delete S.misses[w]; delete S.scouted[w]; delete S.hinted[w];
     S.gold -= cost;
     S.charted[w] = true;
+    snd("claim");
     const n = WATERS[w].coasts.filter((c) => camp.countries.has(c) && !mine(c)).length;
     feedback(`Charted ${theName(w)}. ${n} new ${n === 1 ? "coast is" : "coasts are"} in reach by sea.${res.typo ? " (Spelling: " + WATERS[w].name + ")" : ""}`, "ok");
     map.ping(map.waterPoint(w), WATERS[w].name, "claim", 2200);
@@ -724,13 +730,26 @@
         : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
           : ev.kind === "revolt" ? "Name the flashing country before its people break away."
             : "One of your lands is about to rebel. Name the flashing country to keep it.";
-    map.ensureVisible(ev.key, ev.type === "water");
-    if (ev.type === "country") map.raise(ev.key);
+    // a sound for the kind of trouble, and a marker so it's easy to find (never its name: that's the question)
+    snd(ev.kind === "invasion" ? "raid" : ev.kind === "revolt" ? "police" : "beep");
+    showTrouble(ev);
     paint(); updatePanel(); hud(true);
     feedback("", "info");
     focusInput();
   }
+  let alarmOff = null, lastTick = null;
+  function showTrouble(ev) {
+    if (ev.type === "country") { map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
+    else map.ensureVisible(ev.key, true);
+    if (alarmOff) alarmOff();
+    const label = { invasion: "INVASION", revolt: "REVOLT", storm: "STORM" }[ev.kind] || "UNREST";
+    alarmOff = map.alarm(placeXY(ev.key), label, 120e3);
+  }
+  function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; }
+  // the alert box takes you back to the trouble if you've moved the map away
+  $("#alert").addEventListener("click", () => { if (mode === "campaign" && event) { showTrouble(event); focusInput(); } });
   function endEvent() {
+    clearTrouble();
     event = null;
     $("#alert").hidden = true;
     paint(); updatePanel(); hud(true);
@@ -745,15 +764,18 @@
       if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; addMorale("defended"); feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
       else if (ev.kind === "revolt") { S.happy[ev.key] = Math.max(happyOf(ev.key), ECON.revoltCalm); feedback(`${PLACES[ev.key].name}: the revolt is over. Happiness is back to ${Math.round(S.happy[ev.key])}.`, "ok"); }
       else { S.gold += 6; feedback(`${PLACES[ev.key].name}: order restored. +6 gold.`, "ok"); }
+      snd("held");
       return endEvent();
     }
     ev.tries++;
     S.stats.wrong++;
     if (ev.tries === 1) Mastery.record(ev.key, false);
     if (ev.tries >= 2) return failEvent(wrongTyped(res));
+    snd("wrong");
     feedback(wrongTyped(res) + "Not that one. One more try.", "bad");
   }
   function failEvent(prefix = "") {
+    snd("lost");
     const ev = event;
     const k = ev.key;
     const name = PLACES[k].name;
@@ -967,7 +989,16 @@
     if (z === "in") map.zoomBy(1.6);
     if (z === "out") map.zoomBy(1 / 1.6);
     if (z === "reset") map.reset();
+    if (z === "sound") { window.Sound.toggle(); if (window.Sound.on) window.Sound.play("claim"); }
   });
+  function showSound() {
+    const b = $("#btn-sound"), on = !!(window.Sound && window.Sound.on);
+    b.classList.toggle("off", !on);
+    b.setAttribute("aria-pressed", String(on));
+    b.title = `Sound effects: ${on ? "on" : "off"}`;
+  }
+  document.addEventListener("soundchange", showSound);
+  showSound();
   function buildJump() {
     const regions = mode === "campaign" ? CAMPAIGNS[S.campaign].regions : ALL_REGIONS;
     const box = $("#jump");
@@ -996,7 +1027,7 @@
   function startPractice(keys) {
     if (mode === "campaign") save();
     mode = "practice";
-    event = null; bonus = false; fest = null; sel = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble();
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;
     document.body.classList.add("practicing");
@@ -1184,7 +1215,7 @@
     quitTraining() {
       if (!S || !S.training) return toTitle();
       S.over = true;
-      event = null; fest = null; S.queue = [];
+      event = null; fest = null; S.queue = []; clearTrouble();
       $("#alert").hidden = true;
       mode = "title";
       toTitle();
