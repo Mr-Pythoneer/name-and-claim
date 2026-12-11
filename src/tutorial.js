@@ -68,14 +68,14 @@
     },
     {
       title: "Factories make supplies",
-      text: "Every claim uses supplies, and every country you hold uses a little each second. Without Factories you run out and your people get unhappy.<br>Click <b>Kenya</b>, then build a <b>Factory</b>. (Training gives you the gold.)",
+      text: "Every claim uses supplies, and every country you hold uses a little each second. Without Factories you run out and your people get unhappy.<br>Click <b>Kenya</b>, press <b>Factory</b>, then type <b>Kenya</b>: building anything means naming the country it's in. (Training gives you the gold.)",
       enter() { topUp(80); point("kenya", "Kenya"); glow("#s-supplies"); },
       every() { topUp(50); },
       done: () => !!(S().fac.kenya || {}).factory,
     },
     {
       title: "Upgrade buildings",
-      text: "Buildings have levels. A level 2 Factory makes twice the supplies. Markets, Barracks, Factories and Plazas go up to level 10; each level costs more than the last.<br>Kenya's panel is open: click the <b>Factory</b> again to upgrade it to level 2.",
+      text: "Buildings have levels. A level 2 Factory makes twice the supplies. Markets, Barracks, Factories and Plazas go up to level 10; each level costs more than the last.<br>Kenya's panel is open: click the <b>Factory</b> again and name the country to upgrade it to level 2. Late in a game, building is how you keep practising the names of the land you already hold.",
       enter() { topUp(120); point("kenya", "Kenya"); },
       every() { topUp(90); },
       done: () => ((S().fac.kenya || {}).factory || 0) >= 2,

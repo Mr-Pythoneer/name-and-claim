@@ -380,7 +380,7 @@
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
-      let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${cap ? (grow ? `, training ${grow.toFixed(2)} a second up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
@@ -425,6 +425,7 @@
     if (rb) return rb.def === myId ? "<b>Battle:</b> name the flashing country to rally its defenders." : "<b>Ally in battle:</b> name the flashing country to rally its defenders.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key] ? `${lead}Type this country's name to start your empire here.` : `${lead}World War: pick a starting country. Click any unclaimed one.`;
@@ -741,6 +742,7 @@
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
@@ -803,7 +805,7 @@
       const d = defending(), rv = myRevolt();
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
-      let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       if (p && p.home === k && me) {
         const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
@@ -870,6 +872,12 @@
     if (!active || !sel) return;
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.build && nameToBuild()) { // study map: building takes the country's name too
+      sel = { type: "country", key: sel.key, build: b.dataset.build };
+      feedback(`Type the country's name to ${buildWord(sel.key, sel.build)}.`, "info");
+      if (!N.coarse) ui.input.focus();
+      return render();
+    }
     if (b.dataset.act === "festival") {
       sel = { type: "country", key: sel.key, fest: true };
       feedback("Type the country's name to hold the festival.", "info");
@@ -1066,6 +1074,14 @@
     render();
   }
 
+  // On the study map, building and upgrading take the country's name (server.js checks it), so the late game
+  // still practises the names of land you already hold; your own countries aren't named in the panel there.
+  const nameToBuild = () => window.MAPSET === "study";
+  function buildWord(k, type) {
+    const l = ECON.levelOf(fac(k), type), name = type === "airfield" ? WAR.airfield.name : FAC[type] || type;
+    return l ? `upgrade its ${name} to level ${l + 1}` : `build a ${name} here`;
+  }
+
   async function submit(text) {
     if (!pub) return;
     if (war()) return warSubmit(text);
@@ -1077,6 +1093,11 @@
       const k = sel.key;
       sel = { type: "country", key: k };
       return handle(await move("festival", { country: k, answer: text }), k);
+    }
+    if (sel && sel.build) {
+      const k = sel.key, facility = sel.build;
+      sel = { type: "country", key: k };
+      return handle(await move("build", { country: k, facility, answer: text }), k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
@@ -1100,6 +1121,11 @@
       const k = sel.key;
       sel = { type: "country", key: k };
       return handle(await move("festival", { country: k, answer: text }), k);
+    }
+    if (sel && sel.build) {
+      const k = sel.key, facility = sel.build;
+      sel = { type: "country", key: k };
+      return handle(await move("build", { country: k, facility, answer: text }), k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
     const k = sel.key;

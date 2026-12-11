@@ -18,6 +18,9 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
   hints faster. A Fort holds once per level; in the shared world it adds 15 to the siege cost per level. Every level
   costs half as much again as the one before, so a level 10 Plaza costs about 3,400 gold in all.
+- On the study map (not Entire world), building or upgrading also takes the country's name: press the building, then
+  type the name. Your own countries' names aren't shown in their panel there, so late in a game, when there's little
+  left to take, you still practise the land you hold. A wrong name costs a fifth of the price and builds nothing.
 - A Port lets you chart the water on its coast. Once you name that water, every country on its shores is in reach.
 - Your lands rebel and storms close your sea routes. Name the flashing place before the timer runs out.
   Places you've missed come up more often.

@@ -158,6 +158,10 @@
   let event = null;
   let bonus = false;
   let fest = null; // key of the country waiting for its festival answer
+  // On the study map, building and upgrading also take the country's name, so the late game (when there's little
+  // left to conquer) still practises the names. pend = { k, type } waits for that answer.
+  let pend = null;
+  const nameToBuild = () => window.MAPSET === "study";
   let P = null; // practice state
   let camp = { countries: new Set(), waters: new Set() };
 
@@ -190,7 +194,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; sel = null; clearTrouble();
+    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble();
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -376,7 +380,7 @@
 
   // ---------- selection & panel ----------
   function select(type, key) {
-    bonus = false; fest = null;
+    bonus = false; fest = null; pend = null;
     if (moving && moving.from !== key) moving = null;
     sel = { type, key };
     paint();
@@ -387,7 +391,7 @@
   function deselect() {
     if (mode === "world") return WM().onEmpty();
     if (mode !== "campaign") return;
-    sel = null; bonus = false; fest = null; moving = null;
+    sel = null; bonus = false; fest = null; pend = null; moving = null;
     paint(); updatePanel();
   }
   function onCountryClick(k) {
@@ -432,6 +436,7 @@
   function currentPrompt() {
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
+    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
     if (S.war) { const w = warPrompt(); if (w) return w; }
@@ -466,10 +471,12 @@
     }
     if (mine(k)) {
       // its name is the answer while it's in trouble, so it isn't shown then
+      // (on the study map your own countries go unnamed too, because building there means naming them)
       const hidden = (event && event.key === k) || fest === k || (S.war && threatened(k));
+      const unnamed = hidden || nameToBuild();
       const f = facOf(k);
       const coasts = campCoasts(k).length;
-      let h = `<h3>${hidden ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
+      let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
       h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)))}</p>`;
       if (S.war) h += warMineHTML(k);
       h += moodHTML(k) + `<div class="facs">`;
@@ -567,21 +574,48 @@
     if (!b || mode !== "campaign") return;
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
-    if (b.dataset.act === "lakes") { bonus = true; fest = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
+    if (b.dataset.act === "lakes") { bonus = true; fest = null; pend = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
     if (S.war && sel) warPanelClick(b.dataset);
   });
 
-  function build(k, type) {
+  function build(k, type, named) {
     if (!mine(k)) return;
     const l = lvOf(k, type), max = ECON.maxLevel[type] || 1;
     if (l >= max) return feedback(`That ${FAC[type].name} is already at its top level.`, "info");
     const cost = facCost(type, k);
     if (S.gold < cost) return feedback(`Not enough gold. ${l ? `Level ${l + 1}` : FAC[type].name} costs ${cost}.`, "bad");
+    if (nameToBuild() && !named) {
+      if ((S.cooldown[k] || 0) > S.t) return feedback(`Wait ${Math.ceil(S.cooldown[k] - S.t)}s, then try again.`, "info");
+      fest = null; bonus = false; pend = { k, type };
+      updatePanel();
+      feedback(`Name this country to ${l ? `upgrade its ${FAC[type].name} to level ${l + 1}` : `build a ${FAC[type].name}`}.`, "info");
+      return ui.input.focus();
+    }
     S.gold -= cost;
     S.fac[k] = { ...facOf(k), [type]: l + 1 };
     log(l ? `Upgraded the ${FAC[type].name} in ${COUNTRIES[k].name} to level ${l + 1}.` : `Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
     paint(); hud(true); updatePanel();
     save();
+  }
+
+  // the answer to "name this country to build here"
+  function buildAnswer(text) {
+    const { k, type } = pend;
+    pend = null;
+    if (!mine(k)) { updatePanel(); return; }
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      const lost = Math.ceil(facCost(type, k) * 0.2);
+      S.gold = Math.max(0, S.gold - lost);
+      hud(true); updatePanel();
+      return miss(k, res, `The builders went to the wrong place (-${lost} gold). `);
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    const l = lvOf(k, type);
+    build(k, type, true);
+    if (lvOf(k, type) > l) feedback(`${l ? `${FAC[type].name} upgraded to level ${l + 1}` : `${FAC[type].name} built`} in ${COUNTRIES[k].name}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
   }
 
   // ---------- answering ----------
@@ -595,6 +629,7 @@
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
     if (fest) return festAnswer(text);
+    if (pend) return buildAnswer(text);
     if (bonus) return lakeAnswer(text);
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
     if (sel.type === "water") return chartAnswer(sel.key, text);
@@ -731,7 +766,7 @@
   $("#btn-hint").addEventListener("click", () => {
     if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
-    const k = event ? event.key : fest ? fest : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
+    const k = event ? event.key : fest ? fest : pend ? pend.k : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
       || (S.war && sel.type === "country" && battleAt(sel.key) && canRally(battleAt(sel.key)))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
     if (S.hints <= 0) return feedback("No hint tokens. A Map Office makes more.", "bad");
@@ -754,7 +789,7 @@
     // high morale gives your defenders more time against an invasion
     const total = ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
     event = { ...ev, until: S.t + total, total, tries: 0 };
-    sel = null; bonus = false; fest = null; moving = null;
+    sel = null; bonus = false; fest = null; pend = null; moving = null;
     ui.input.value = "";
     const A = $("#alert");
     A.hidden = false;
@@ -1085,7 +1120,7 @@
   function battleOnMine(k, b) {
     if (event) return; // the alert is busy: the BATTLE marker stays, and the alert takes over once it's free
     warFocus(k, true);
-    if (!fest && !bonus && !moving && !ui.input.value.trim()) select("country", k);
+    if (!fest && !pend && !bonus && !moving && !ui.input.value.trim()) select("country", k);
     feedback(`The ${rivalName(b.att)} attacked. Name the country under attack to rally its defenders.`, "bad");
   }
   function endBattle(b, r) {
@@ -1531,6 +1566,7 @@
       if (mode === "world") return WM().onEmpty();
       if (mode === "campaign") {
         if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
+        else if (pend) { pend = null; updatePanel(); feedback("Building called off.", "info"); }
         else if (bonus) { bonus = false; updatePanel(); }
         else if (moving) { moving = null; updatePanel(); feedback("Move called off.", "info"); }
         else deselect();
@@ -1595,7 +1631,7 @@
   function startPractice(keys) {
     if (mode === "campaign") save();
     mode = "practice";
-    event = null; bonus = false; fest = null; sel = null; clearTrouble(); warOff();
+    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); warOff();
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;
     document.body.classList.add("practicing");
@@ -1779,7 +1815,7 @@
     setMode(m) {
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       mode = m;
-      fest = null;
+      fest = null; pend = null;
       warOff(); // the shared world draws its own armies
       for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
       $("#alert").hidden = true;
@@ -1795,7 +1831,7 @@
     quitTraining() {
       if (!S || !S.training) return toTitle();
       S.over = true;
-      event = null; fest = null; S.queue = []; clearTrouble();
+      event = null; fest = null; pend = null; S.queue = []; clearTrouble();
       $("#alert").hidden = true;
       mode = "title";
       toTitle();

@@ -660,7 +660,9 @@ const moves = {
     return { ok: true, msg: `Charted ${WATERS[water].name}. Its coasts are in reach.`, grade: graded(water, res) };
   },
 
-  build(p, { country, facility: type }) { // not "type": that field names the move itself
+  // on the study map the player also has to name the country they're building in, so the late game keeps
+  // practising names; a wrong name costs a fifth of the price
+  build(p, { country, facility: type, answer }) { // not "type": that field names the move itself
     if (W.owner[country] !== p.id) return { ok: false, msg: "Not your land." };
     if (!FAC[type]) return { ok: false, msg: "Unknown building." };
     const l = lvOf(country, type);
@@ -669,9 +671,22 @@ const moves = {
     if (type === "airfield" && !warOn()) return { ok: false, msg: "Airfields are only used in World War." };
     const cost = facCost(p.id, type, country);
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
+    let res = null;
+    if (MAP === "study") {
+      if (answer == null) return { ok: false, msg: "Name the country to build there." };
+      if (cooling(p, country)) return { ok: false, msg: `Wait ${Math.ceil(cooling(p, country) / 1000)}s.` };
+      res = Answer.check(INDEX, answer, country);
+      if (!res.ok) {
+        const lost = Math.ceil(cost * 0.2);
+        p.gold -= lost;
+        return miss(p, country, res, `Wrong name. The builders went to the wrong place (-${lost} gold).`);
+      }
+      delete misses[`${p.id}:${country}`];
+    }
     p.gold -= cost;
     W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
-    return { ok: true, msg: l ? `Upgraded to level ${l + 1}.` : "Built." };
+    const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name }[type] || type;
+    return { ok: true, msg: l ? `Upgraded the ${name} in ${COUNTRIES[country].name} to level ${l + 1}.` : `Built a ${name} in ${COUNTRIES[country].name}.`, ...(res ? { grade: graded(country, res) } : {}) };
   },
 
   reinforce(p, { country, amount }) {
