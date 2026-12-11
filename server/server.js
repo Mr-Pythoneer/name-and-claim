@@ -151,6 +151,8 @@ function setMap(name) {
   }
   for (const a of Object.values(W.armies || {})) if (!COUNTRIES[a.to] || !COUNTRIES[a.from]) { delete W.armies[a.id]; retreat(a.owner, a.n, a.from); }
   for (const b of Object.values(W.battles || {})) if (!COUNTRIES[b.country]) { delete W.battles[b.country]; retreat(b.att, b.a, b.from); }
+  W.clashes = W.clashes || {};
+  for (const c of Object.values(W.clashes)) if (!PLACES_OK(c)) { delete W.clashes[c.id]; retreat(c.att, c.a, c.armyA.from); retreat(c.def, c.d, c.armyB.from); }
   for (const p of Object.values(W.players)) if (p.home && !COUNTRIES[p.home]) p.home = landsOf(p.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
   for (const v of Object.values(W.sieges)) if (!COUNTRIES[v.country]) delete W.sieges[v.country];
   landsCache = null;
@@ -161,7 +163,7 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 // ---------- world state ----------
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
-    armies: {}, battles: {}, // World War: armies on the move (id -> army) and battles (country -> battle)
+    armies: {}, battles: {}, clashes: {}, // World War: armies on the move (id -> army), battles (country -> battle), clashes (id -> two armies that met)
     admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
 }
@@ -288,7 +290,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
-  W.armies = {}; W.battles = {};
+  W.armies = {}; W.battles = {}; W.clashes = {};
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
@@ -373,7 +375,7 @@ function noRoute(pid, from, to, via) {
 
 function warStart() {
   W.admin.war = true;
-  W.armies = {}; W.battles = {};
+  W.armies = {}; W.battles = {}; W.clashes = {};
   const sieges = Object.keys(W.sieges).length;
   W.sieges = {}; // called off: the defenders keep their land
   for (const p of Object.values(W.players)) {
@@ -388,6 +390,8 @@ function warEnd() {
   W.armies = {};
   for (const b of Object.values(W.battles)) battleHeld(b);
   W.battles = {};
+  for (const c of Object.values(W.clashes || {})) { retreat(c.att, c.a, c.armyA.from); retreat(c.def, c.d, c.armyB.from); }
+  W.clashes = {};
   W.admin.war = false;
   // troops pool again: each country keeps a guard (its capital what it needs), the rest goes back to its owner
   for (const p of Object.values(W.players)) {
@@ -461,6 +465,12 @@ function battleLost(b) {
   d.stats.defended++;
   if (a) log(`${d.name} held off an attack by ${a.name}.`);
 }
+// whether two players' armies fight when they meet: not allies, no truce or peace, and nobody still protected
+function clashFoes(x, y) {
+  const a = W.players[x], b = W.players[y], now = Date.now();
+  return !!a && !!b && !allied(x, y) && !truceLeft(x, y) && now >= (W.admin.peaceUntil || 0) && now >= (a.shieldUntil || 0) && now >= (b.shieldUntil || 0);
+}
+function PLACES_OK(c) { return !!(c && c.armyA && c.armyB && COUNTRIES[c.armyA.to] && COUNTRIES[c.armyB.to] && (COUNTRIES[c.place] || WATERS[c.place])); }
 // arrivals and battles, four times a second; the 1 s clock below sends the numbers out
 let lastWar = Date.now();
 setInterval(() => {
@@ -473,6 +483,31 @@ setInterval(() => {
     if (t < a.arr) continue;
     if (!W.players[a.owner]) { delete W.armies[a.id]; continue; }
     if (arrive(a, t)) { delete W.armies[a.id]; changed = true; }
+  }
+  // enemy armies that meet on the way stop and fight it out
+  for (const [A, B, xy] of WAR.meetings(Object.values(W.armies), t, clashFoes)) {
+    delete W.armies[A.id]; delete W.armies[B.id];
+    const id = "c" + crypto.randomBytes(4).toString("hex");
+    W.clashes[id] = WAR.newClash(id, A, B, xy, t, W.players[A.owner].morale, W.players[B.owner].morale);
+    log(`${W.players[A.owner].name}'s and ${W.players[B.owner].name}'s armies met on the way and are fighting.`);
+    changed = true;
+  }
+  for (const c of Object.values(W.clashes)) {
+    const pa = W.players[c.att], pd = W.players[c.def];
+    if (!pa || !pd) { // someone left the game: the other army goes on
+      delete W.clashes[c.id];
+      if (pa || pd) { const w = WAR.resume(c, pa ? "a" : "d", t); W.armies[w.id] = w; }
+      changed = true; continue;
+    }
+    const r = WAR.step(c, dt);
+    if (!r) continue;
+    delete W.clashes[c.id];
+    const w = WAR.resume(c, r === "att" ? "a" : "d", t);
+    W.armies[w.id] = w;
+    const win = r === "att" ? pa : pd, lose = r === "att" ? pd : pa;
+    bumpMorale(win, "defended"); bumpMorale(lose, "lost");
+    log(`${win.name}'s army beat ${lose.name}'s on the way.`);
+    changed = true;
   }
   for (const b of Object.values(W.battles)) {
     const o = W.owner[b.country];
@@ -488,6 +523,24 @@ setInterval(() => {
   }
   if (changed) { broadcastSoon(); save(); }
 }, 250);
+
+// rally your side of a clash by naming the place it's fought over (the sea, or the nearest country)
+function rallyClash(p, c, answer) {
+  if (!c) return { ok: false, msg: "That clash is over." };
+  const side = p.id === c.att ? "a" : p.id === c.def ? "d" : null;
+  if (!side) return { ok: false, msg: "You're not in that clash." };
+  if (c[side + "Rally"]) return { ok: false, msg: "Your side has already rallied in this clash." };
+  if ((c[side + "Tries"] || 0) >= 2) return { ok: false, msg: "Out of chances to rally in this clash." };
+  const res = Answer.check(INDEX, answer, c.place);
+  if (!res.ok) {
+    c[side + "Tries"] = (c[side + "Tries"] || 0) + 1;
+    bumpMorale(p, "wrong");
+    return { ok: false, msg: c[side + "Tries"] >= 2 ? "Wrong again. No rally in this clash." : "Wrong. One more try.", grade: graded(c.place, res) };
+  }
+  c[side + "Rally"] = true;
+  bumpMorale(p, "right");
+  return { ok: true, msg: `Rallied at ${PLACES[c.place].name}. Your troops fight ${WAR.rally} times as hard until the clash ends.`, grade: graded(c.place, res) };
+}
 
 function warSend(p, { from, to, n, via, answer }) {
   if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
@@ -520,7 +573,7 @@ function warSend(p, { from, to, n, via, answer }) {
     delete misses[`${p.id}:${to}`];
   }
   const t = nowS(), id = crypto.randomBytes(4).toString("hex");
-  W.armies[id] = { id, owner: p.id, n: want, via: r.via, path: r.path.map(([x, y]) => [x, y]), dep: t, arr: t + r.secs, from, to };
+  W.armies[id] = { id, owner: p.id, n: want, via: r.via, path: r.path.map(([x, y]) => [x, y]), dep: t, arr: t + r.secs, from, to, water: r.water || null };
   W.garrison[from] -= want;
   p.supplies -= sup;
   const d = W.players[W.owner[to]];
@@ -812,8 +865,9 @@ const moves = {
   },
 
   // World War: name a country where you're fighting to rally your side (once a battle, two tries)
-  rally(p, { country, answer }) {
+  rally(p, { country, answer, clash }) {
     if (!warOn()) return { ok: false, msg: "World War is off, so there are no battles." };
+    if (clash) return rallyClash(p, W.clashes[clash], answer);
     const b = W.battles[country];
     if (!b) return { ok: false, msg: "No battle there." };
     const side = p.id === b.att ? "a" : b.def && (p.id === b.def || allied(p.id, b.def)) ? "d" : null;
@@ -967,6 +1021,7 @@ function publicState() {
     ...(warOn() ? {
       war: true,
       armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: a.n, via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}) })),
+      clashes: Object.values(W.clashes).map(WAR.clashView),
       battles: Object.values(W.battles).map((b) => ({
         country: b.country, att: b.att, def: b.def, a: Math.round(b.a * 10) / 10, d: Math.round(b.d * 10) / 10, aStart: b.aStart, dStart: b.dStart,
         aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort,
@@ -1205,6 +1260,7 @@ function shiftTimers(since, d) {
   if (W.doom) { W.doom.started += d; W.doom.ends += d; }
   for (const a of Object.values(W.armies)) { a.dep += d / 1000; a.arr += d / 1000; } // World War clocks are in seconds
   for (const b of Object.values(W.battles)) b.start += d / 1000;
+  for (const c of Object.values(W.clashes || {})) c.start += d / 1000;
   for (const p of Object.values(W.players)) { p.shieldUntil = later(p.shieldUntil || 0); if (p.nextRebel) p.nextRebel += d; }
   for (const k in W.changed) if (W.changed[k] + R.recaptureMs > since) W.changed[k] += d;
   for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);

@@ -8,6 +8,7 @@
 //   now() -> the clock armies' dep/arr use, in seconds (call it as often as you like; it should move smoothly)
 // view.set(armies, battles)  armies: [{ id, owner, n, via, path, dep, arr, from, to }]
 //                            battles: [{ country, att, def, a, d, aStart, dStart, aRally, dRally, start }]
+//                            (a clash between two armies that met on the way has field: true, id and xy instead of country)
 // view.clear()
 (function () {
   const NS = "http://www.w3.org/2000/svg";
@@ -76,20 +77,21 @@
 
       const seenB = new Set();
       for (const b of battles) {
-        seenB.add(b.country);
-        let n = bNodes.get(b.country);
-        if (!n) { n = makeBattle(b); bNodes.set(b.country, n); }
+        const key = b.id || b.country;
+        seenB.add(key);
+        let n = bNodes.get(key);
+        if (!n) { n = makeBattle(b, key); bNodes.set(key, n); }
         n.b = b;
       }
       for (const [k, n] of bNodes) if (!seenB.has(k)) { n.g.remove(); bNodes.delete(k); pinned.delete(k); }
     }
 
-    function makeBattle(b) {
-      const [x, y] = xyOf(b.country);
-      const g = el("g", { class: "battle", transform: `translate(${x},${y})` }, fights);
+    function makeBattle(b, key) {
+      const [x, y] = b.xy || xyOf(b.country);
+      const g = el("g", { class: `battle${b.field ? " field" : ""}`, transform: `translate(${x},${y})` }, fights);
       // small marker
       const mark = el("g", { class: "bmark", "data-pick": "" }, g);
-      mark._pick = () => { pinned.add(b.country); map.focusPoint([x, y], Math.max(map.zoom, BATTLE_ZOOM + 0.8)); };
+      mark._pick = () => { pinned.add(key); map.focusPoint([x, y], Math.max(map.zoom, BATTLE_ZOOM + 0.8)); };
       el("circle", { r: 13, class: "bring" }, mark);
       el("circle", { r: 9, class: "bdisc" }, mark);
       el("path", { d: "M-4.5-4.5 4.5 4.5M4.5-4.5-4.5 4.5M-5.5-2.5-2.5-5.5M5.5-2.5 2.5-5.5", class: "swords" }, mark);
@@ -106,7 +108,7 @@
       const clock = el("text", { x: 96, y: -56, "text-anchor": "end", class: "btitle" }, big);
       const nA = el("text", { x: -96, y: -43, class: "bname" }, big);
       const nD = el("text", { x: 96, y: -43, "text-anchor": "end", class: "bname" }, big);
-      el("rect", { x: -96, y: -36, width: 192, height: 64, class: "field" }, big);
+      el("rect", { x: -96, y: -36, width: 192, height: 64, class: "field", ...(b.via === "sea" ? { style: "fill:#0a1c2e" } : b.via === "air" ? { style: "fill:#101b26" } : {}) }, big);
       const ground = el("g", {}, big);
       const ranksA = el("g", { class: "ranks" }, ground), ranksD = el("g", { class: "ranks" }, ground);
       const front = el("path", { class: "front" }, ground);
@@ -189,7 +191,7 @@
         const sc = 0.78 / k;
         n.big.setAttribute("transform", `scale(${sc.toFixed(4)}) translate(0 -66)`);
         n.bigOuter.firstChild.setAttribute("r", (3 / k).toFixed(3));
-        n.title.textContent = "BATTLE";
+        n.title.textContent = b.field ? (b.via === "sea" ? "CLASH AT SEA" : b.via === "air" ? "DOGFIGHT" : "CLASH") : "BATTLE";
         const secs = Math.max(0, Math.floor(t - (b.start ?? t)));
         n.clock.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
         n.nA.textContent = nameOf(b.att); n.nA.style.fill = ca;

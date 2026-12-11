@@ -801,6 +801,11 @@ body.training #side { display: none; }
 /* narrow screens: the WORLD WAR tag takes the SIM tag's place so the top bar stays on one line */
 @media (max-width: 1180px) { .brand:has(#war-tag:not([hidden])) .sim-tag:not(.war-tag) { display: none; } }
 
+/* a clash between two armies that met on the way: amber instead of red, and open water for ships */
+.battle.field .bmark .bring, .battle.field .bmark .bdisc, .battle.field .bdetail .panel { stroke: #ffb347; }
+.battle.field .bmark .bdisc { fill: #1a1000; }
+.battle.field .bdetail .btitle { fill: #ffc677; }
+
 </style>
 <style>
 /* World War in the shared world (src/world.js) */
@@ -1814,7 +1819,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     power(b) {
       const morale = (m) => 1 / E.costMult(m);          // 1.33 at 100 morale, 0.73 at 0
       const ap = morale(b.aMorale) * (b.aRally ? WAR.rally : 1);
-      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (WAR.defend + WAR.fortBonus * (b.fort || 0));
+      // a clash in the open (b.field) has no dug-in side
+      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (b.field ? 1 : WAR.defend + WAR.fortBonus * (b.fort || 0));
       return { ap, dp };
     },
     rally: 1.5,       // naming the country mid-battle: that side fights this much harder for the rest of it
@@ -1832,6 +1838,70 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (b.a < 0.5) { b.a = 0; return "def"; }
       return null;
     },
+    // ---- armies that meet on the way ----
+    // Two enemy armies on the same kind of route (tanks and tanks, ships and ships, planes and planes) that come this
+    // close stop where they are and fight a clash: a battle in the open, with no defenders' bonus. The winner goes on
+    // to where it was heading with whoever is left; the loser is gone. Either side can rally once by naming the place
+    // it's fought over (the sea for ships, otherwise the nearest country either army is going to or coming from).
+    meetDist: 9, // map units
+    moving(a, t) { return !a.wait && t >= a.dep + WAR.mobilize[a.via] && t < a.arr; },
+    // armies that have just met: [[armyA, armyB, [x, y]], ...]; foe(ownerA, ownerB) says whether they'd fight
+    meetings(armies, t, foe) {
+      const live = armies.filter((a) => WAR.moving(a, t)).map((a) => ({ a, p: WAR.posAt(a, t) }));
+      const out = [], used = new Set();
+      for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+        const A = live[i], B = live[j];
+        if (A.a.via !== B.a.via || A.a.owner === B.a.owner || used.has(A.a.id) || used.has(B.a.id)) continue;
+        if (Math.abs(A.p[0] - B.p[0]) > WAR.meetDist || dist(A.p, B.p) > WAR.meetDist || !foe(A.a.owner, B.a.owner)) continue;
+        used.add(A.a.id); used.add(B.a.id);
+        out.push([A.a, B.a, [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2]]);
+      }
+      return out;
+    },
+    placeOf(A, B, xy) {
+      if (A.via === "sea") {
+        if (A.water || B.water) return A.water || B.water;
+        let best = null, bd = Infinity;
+        for (const [k, pts] of Object.entries(WXY())) for (const p of pts) if (dist(p, xy) < bd) { bd = dist(p, xy); best = k; }
+        if (best) return best;
+      }
+      let best = A.to, bd = Infinity;
+      for (const k of [A.from, A.to, B.from, B.to]) { const p = XY()[k]; if (p && dist(p, xy) < bd) { bd = dist(p, xy); best = k; } }
+      return best;
+    },
+    // where an army is now and the corners it still has to pass
+    restPath(army, t) {
+      const p = army.path, [x, y] = WAR.posAt(army, t), go = WAR.mobilize[army.via];
+      const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
+      const seg = [];
+      let L = 0;
+      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      const out = [[x, y]];
+      let walked = 0;
+      for (let i = 0; i < seg.length; i++) { walked += seg[i]; if (walked > f * L + 1e-6) out.push(p[i + 1]); }
+      if (out.length < 2) out.push(p[p.length - 1]);
+      return out;
+    },
+    newClash(id, A, B, xy, t, aMorale, dMorale) {
+      return { ...WAR.newBattle({ a: A.n, d: B.n, aMorale, dMorale }), id, field: true, xy: [xy[0], xy[1]], via: A.via,
+        place: WAR.placeOf(A, B, xy), att: A.owner, def: B.owner, start: t, aTries: 0, dTries: 0,
+        armyA: A, armyB: B, restA: WAR.restPath(A, t), restB: WAR.restPath(B, t) };
+    },
+    // the winner of a clash sets off again from where it fought, already loaded up
+    resume(c, side, t) {
+      const army = side === "a" ? c.armyA : c.armyB, rest = side === "a" ? c.restA : c.restB;
+      const path = [c.xy, ...rest.slice(1)];
+      let d = 0;
+      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      return { ...army, n: Math.max(1, Math.round(side === "a" ? c.a : c.d)), path, dep: t - WAR.mobilize[army.via], arr: t + Math.max(0.5, d / WAR.speed[army.via]) };
+    },
+    // what goes out to the page: the clash without the armies' insides
+    clashView(c) {
+      return { id: c.id, field: true, xy: c.xy, via: c.via, place: c.place, att: c.att, def: c.def, a: Math.round(c.a * 10) / 10, d: Math.round(c.d * 10) / 10,
+        aStart: c.aStart, dStart: c.dStart, aRally: c.aRally, dRally: c.dRally, aTries: c.aTries || 0, dTries: c.dTries || 0, start: c.start,
+        aTo: c.armyA.to, dTo: c.armyB.to, aArmy: c.armyA.id, dArmy: c.armyB.id };
+    },
+
     // a rough guess for the order screen: who wins, and roughly how long it takes
     forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest } = {}) {
       const b = WAR.newBattle({ a, d, fort, aMorale, dMorale });
@@ -2426,6 +2496,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 //   now() -> the clock armies' dep/arr use, in seconds (call it as often as you like; it should move smoothly)
 // view.set(armies, battles)  armies: [{ id, owner, n, via, path, dep, arr, from, to }]
 //                            battles: [{ country, att, def, a, d, aStart, dStart, aRally, dRally, start }]
+//                            (a clash between two armies that met on the way has field: true, id and xy instead of country)
 // view.clear()
 (function () {
   const NS = "http://www.w3.org/2000/svg";
@@ -2494,20 +2565,21 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
       const seenB = new Set();
       for (const b of battles) {
-        seenB.add(b.country);
-        let n = bNodes.get(b.country);
-        if (!n) { n = makeBattle(b); bNodes.set(b.country, n); }
+        const key = b.id || b.country;
+        seenB.add(key);
+        let n = bNodes.get(key);
+        if (!n) { n = makeBattle(b, key); bNodes.set(key, n); }
         n.b = b;
       }
       for (const [k, n] of bNodes) if (!seenB.has(k)) { n.g.remove(); bNodes.delete(k); pinned.delete(k); }
     }
 
-    function makeBattle(b) {
-      const [x, y] = xyOf(b.country);
-      const g = el("g", { class: "battle", transform: `translate(${x},${y})` }, fights);
+    function makeBattle(b, key) {
+      const [x, y] = b.xy || xyOf(b.country);
+      const g = el("g", { class: `battle${b.field ? " field" : ""}`, transform: `translate(${x},${y})` }, fights);
       // small marker
       const mark = el("g", { class: "bmark", "data-pick": "" }, g);
-      mark._pick = () => { pinned.add(b.country); map.focusPoint([x, y], Math.max(map.zoom, BATTLE_ZOOM + 0.8)); };
+      mark._pick = () => { pinned.add(key); map.focusPoint([x, y], Math.max(map.zoom, BATTLE_ZOOM + 0.8)); };
       el("circle", { r: 13, class: "bring" }, mark);
       el("circle", { r: 9, class: "bdisc" }, mark);
       el("path", { d: "M-4.5-4.5 4.5 4.5M4.5-4.5-4.5 4.5M-5.5-2.5-2.5-5.5M5.5-2.5 2.5-5.5", class: "swords" }, mark);
@@ -2524,7 +2596,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const clock = el("text", { x: 96, y: -56, "text-anchor": "end", class: "btitle" }, big);
       const nA = el("text", { x: -96, y: -43, class: "bname" }, big);
       const nD = el("text", { x: 96, y: -43, "text-anchor": "end", class: "bname" }, big);
-      el("rect", { x: -96, y: -36, width: 192, height: 64, class: "field" }, big);
+      el("rect", { x: -96, y: -36, width: 192, height: 64, class: "field", ...(b.via === "sea" ? { style: "fill:#0a1c2e" } : b.via === "air" ? { style: "fill:#101b26" } : {}) }, big);
       const ground = el("g", {}, big);
       const ranksA = el("g", { class: "ranks" }, ground), ranksD = el("g", { class: "ranks" }, ground);
       const front = el("path", { class: "front" }, ground);
@@ -2607,7 +2679,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         const sc = 0.78 / k;
         n.big.setAttribute("transform", `scale(${sc.toFixed(4)}) translate(0 -66)`);
         n.bigOuter.firstChild.setAttribute("r", (3 / k).toFixed(3));
-        n.title.textContent = "BATTLE";
+        n.title.textContent = b.field ? (b.via === "sea" ? "CLASH AT SEA" : b.via === "air" ? "DOGFIGHT" : "CLASH") : "BATTLE";
         const secs = Math.max(0, Math.floor(t - (b.start ?? t)));
         n.clock.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
         n.nA.textContent = nameOf(b.att); n.nA.style.fill = ca;
@@ -2965,7 +3037,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
     S.war = war;
-    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], nextArmy: 1 });
+    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1 });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -3410,6 +3482,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (fest) return festAnswer(text);
     if (pend) return buildAnswer(text);
     if (bonus) return lakeAnswer(text);
+    if (S.war && S.started) { const c = clashFor(text); if (c) return clashRally(c, text); }
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
     if (sel.type === "water") return chartAnswer(sel.key, text);
     if (S.war && S.started) return warAnswer(sel.key, text);
@@ -3599,6 +3672,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   $("#alert").addEventListener("click", () => {
     if (mode !== "campaign") return;
     if (event) { showTrouble(event); focusInput(); }
+    else if (S && S.war && warShown && warShown.kind === "clash") { sel = null; map.focusPoint(warShown.c.xy, 3.4); updatePanel(); focusInput(); }
     else if (S && S.war && warShown) { warFocus(warShown.key, warShown.kind === "battle"); select("country", warShown.key); }
   });
   function endEvent() {
@@ -3755,7 +3829,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   }
   // your garrisons, counting defenders fighting in a battle
   const totalGar = () => myLands().reduce((a, k) => a + (battleAt(k) ? battleAt(k).d : garOf(k)), 0);
-  const wiped = () => !myLands().length && !(S.war && (S.armies.some((a) => a.owner === "p") || S.battles.some((b) => b.att === "p")));
+  const wiped = () => !myLands().length && !(S.war && (S.armies.some((a) => a.owner === "p") || S.battles.some((b) => b.att === "p") || S.clashes.some((c) => c.att === "p" || c.def === "p")));
 
   // ---- garrisons grow ----
   function warGrowth(k) {
@@ -3858,7 +3932,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   // ---- armies ----
   // free: a test army that doesn't come out of a garrison
   function launchArmy(owner, from, to, route, n, free) {
-    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to };
+    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to, water: route.water || null };
     if (!free) S.gar[from] = Math.max(0, garOf(from) - n);
     S.armies.push(a);
     if (owner !== "p" && mine(to)) { snd("raid"); log(`The ${rivalName(owner)} has sent an army toward your land.`); }
@@ -3945,6 +4019,20 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function warTick(dt) {
     growTick(dt);
     S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrive(a)));
+    // your armies that run into a rival's on the way stop and fight (rivals' armies leave each other alone)
+    for (const [A, B, xy] of WAR.meetings(S.armies, S.t, (x, y) => x === "p" || y === "p")) {
+      S.armies = S.armies.filter((a) => a !== A && a !== B);
+      const c = WAR.newClash("c" + S.nextArmy++, A, B, xy, S.t, A.owner === "p" ? S.morale : RIVAL_MORALE, B.owner === "p" ? S.morale : RIVAL_MORALE);
+      S.clashes.push(c);
+      clashStarted(c);
+    }
+    for (const c of S.clashes.slice()) {
+      if (c.att === "p") c.aMorale = S.morale;
+      if (c.def === "p") c.dMorale = S.morale;
+      const r = WAR.step(c, dt);
+      if (r) endClash(c, r);
+      if (S.over) return;
+    }
     for (const b of S.battles.slice()) {
       if (b.att === "p") b.aMorale = S.morale; // your morale counts as it changes
       if (b.def === "p") b.dMorale = S.morale;
@@ -3954,6 +4042,59 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     }
     warSync();
     warAlert();
+  }
+
+  // ---- clashes: armies that met on the way ----
+  const clashSide = (c) => (c.att === "p" ? "a" : c.def === "p" ? "d" : null);
+  const placeKind = (c) => (WATERS[c.place] ? "the water" : "the country");
+  const canRallyClash = (c) => { const s = clashSide(c); return s && !c[s + "Rally"] && (c[s + "Tries"] || 0) < 2 ? s : null; };
+  function clashStarted(c) {
+    const s = clashSide(c), mineA = s === "a" ? c.armyA : c.armyB, foe = s === "a" ? c.def : c.att;
+    const whose = mineA.to && mine(mineA.to) && mineA.from && mine(mineA.from) ? "troops on the move" : "army";
+    snd("raid");
+    map.alarm(c.xy, "CLASH", 3000, { below: true });
+    log(`Your ${whose} ran into the ${rivalName(foe)}'s army on the way.`);
+    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into the ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
+      `Name ${placeKind(c)} where they're fighting to rally your side. Click the alert to see it.`, "bad");
+    updatePanel();
+  }
+  function endClash(c, r) {
+    S.clashes = S.clashes.filter((x) => x !== c);
+    const won = r === "att" ? "a" : "d", w = WAR.resume(c, won, S.t);
+    S.armies.push(w);
+    const s = clashSide(c), foe = s === "a" ? c.def : c.att;
+    if (won === s) {
+      addMorale("defended"); snd("held");
+      feedback(`Your troops won the clash with the ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.`, "ok");
+    } else {
+      addMorale("lost"); snd("lost");
+      feedback(`The ${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.`, "bad");
+      if (wiped()) return lose();
+    }
+    hud(true); updatePanel(); save();
+  }
+  // the clash a typed name is for: one whose place it names, or, with nothing selected, the first one waiting
+  function clashFor(text) {
+    if (!S.war || !S.clashes) return null;
+    const open = S.clashes.filter((c) => canRallyClash(c));
+    return open.find((c) => Answer.check(INDEX, text, c.place).ok) || (!sel && open[0]) || null;
+  }
+  function clashRally(c, text) {
+    const side = canRallyClash(c), k = c.place;
+    if ((S.cooldown[k] || 0) > S.t) return feedback(`Wait ${Math.ceil(S.cooldown[k] - S.t)}s, then try again.`, "info");
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      c[side + "Tries"] = (c[side + "Tries"] || 0) + 1;
+      return miss(k, res, c[side + "Tries"] >= 2 ? "Wrong again: no rally in this clash. " : "Your troops didn't rally. One more try. ");
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    if (!S.misses[k] && !S.scouted[k]) addMorale("right");
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    c[side + "Rally"] = true;
+    snd("claim");
+    feedback(`${PLACES[k].name}: your troops rallied. They fight ${WAR.rally} times as hard until this clash ends.${res.typo ? " (Spelling: " + PLACES[k].name + ")" : ""}`, "ok");
+    hud(true); updatePanel(); save();
   }
 
   // ---- your orders ----
@@ -4030,6 +4171,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function warPrompt() {
     if (moving) return "<b>Move troops:</b> click another of your countries, or pick one in the panel. Esc to cancel.";
     if (!sel) {
+      const oc = S.clashes.find((c) => canRallyClash(c));
+      if (oc) return `<b>Clash:</b> your troops met the ${rivalName(clashSide(oc) === "a" ? oc.def : oc.att)}'s on the way. Name ${placeKind(oc)} where they're fighting to rally them.`;
       const t = warThreat();
       return t && t.kind === "battle" ? "<b>Battle:</b> one of your countries is under attack. Click the alert to find it, then name it to rally the defenders."
         : "Click a country next to your land to plan an attack, or one of yours to move troops.";
@@ -4186,7 +4329,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!(mode === "campaign" && S && S.war && !S.over)) return warOff();
     $("#war-tag").hidden = false;
     if (!warView) warView = WarView(map, { color: cssColor, name: (o) => (o === "p" ? "You" : rivalName(o)), me: "p", now: warNow });
-    warView.set(S.armies, S.battles);
+    warView.set(S.armies, S.battles.concat(S.clashes));
     const want = new Map();
     for (const a of S.armies) if (a.owner !== "p" && mine(a.to)) want.set(a.to, "INCOMING");
     for (const b of S.battles) if (b.def === "p" && mine(b.country)) want.set(b.country, "BATTLE");
@@ -4211,6 +4354,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function warThreat() {
     const bs = S.battles.filter((b) => b.def === "p" && mine(b.country));
     if (bs.length) { const b = bs[bs.length - 1]; return { kind: "battle", key: b.country, b, more: bs.length - 1 }; }
+    const cs = S.clashes.filter((c) => clashSide(c));
+    if (cs.length) return { kind: "clash", key: null, c: cs[0], more: cs.length - 1 };
     const as = S.armies.filter((a) => a.owner !== "p" && mine(a.to)).sort((x, y) => x.arr - y.arr);
     return as.length ? { kind: "incoming", key: as[0].to, a: as[0], more: as.length - 1 } : null;
   }
@@ -4222,7 +4367,13 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     A.hidden = false;
     A.dataset.kind = t.kind;
     const more = t.more ? ` ${t.more} more after this.` : "";
-    if (t.kind === "battle") {
+    if (t.kind === "clash") {
+      const c = t.c, s = clashSide(c), me = s === "a" ? c.a : c.d, them = s === "a" ? c.d : c.a;
+      $("#alert-kind").textContent = `Clash: ${rivalName(s === "a" ? c.def : c.att)}`;
+      $("#alert-text").textContent = `Your ${Math.round(me)} against their ${Math.round(them)}, out in the open. ` +
+        (canRallyClash(c) ? `Name ${placeKind(c)} where they're fighting to rally your side.` : c[s + "Rally"] ? "Your side has rallied." : "No rally left.") + more + " Click here to see it.";
+      $("#alert-bar").style.width = (100 * me) / Math.max(1, me + them) + "%";
+    } else if (t.kind === "battle") {
       const b = t.b;
       $("#alert-kind").textContent = `Battle: ${rivalName(b.att)}`;
       $("#alert-text").textContent = (b.dRally ? `Your defenders are rallied: ${Math.round(b.d)} against ${Math.round(b.a)}. Move troops in to help.`
@@ -4334,7 +4485,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     for (const k in s.owner) if (s.owner[k] === "p" && s.happy[k] == null) s.happy[k] = ECON.happyStart;
     // saves from before World War are classic campaigns
     s.war = s.war === true;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.nextArmy = s.nextArmy || 1; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; }
     return s;
   }
 
@@ -4645,11 +4796,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     sources: (k) => attackSources(k),
     // send a rival army of n at country k (rival: "r0".."r3", default the first alive). It leaves from a rival country
     // with a route if there is one, else from the rival's capital straight overland; it doesn't come out of a garrison.
-    rivalAttack(k, n = 20, rival) {
+    rivalAttack(k, n = 20, rival, via) {
       if (!S || !S.war || !S.started) return null;
       const rv = S.rivals.find((r) => r.id === rival) || S.rivals.find((r) => r.alive) || S.rivals[0];
       if (!rv) return null;
-      for (const from of rivalLands(rv.id)) { const r = WAR.routes(from, k, rivalCtx)[0]; if (r) return launchArmy(rv.id, from, k, r, n, true); }
+      for (const from of rivalLands(rv.id)) { const r = WAR.routes(from, k, rivalCtx).find((x) => !via || x.via === via); if (r) return launchArmy(rv.id, from, k, r, n, true); }
       const from = rivalLands(rv.id)[0] || rv.start;
       return launchArmy(rv.id, from, k, WAR.route("land", [XY(from), XY(k)]), n, true);
     },
@@ -4940,7 +5091,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         now: () => now() / 1000,
       });
     }
-    warView.set(pub.armies || [], pub.battles || []);
+    warView.set(pub.armies || [], (pub.battles || []).concat(pub.clashes || []));
   }
   const tNow = () => now() / 1000; // the clock armies and battles use
   const xyOf = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
@@ -4955,6 +5106,14 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   const guardBattles = () => (war() ? (pub.battles || []).filter((b) => b.def && (b.def === myId || isAlly(b.def)))
     .sort((a, b) => (a.def === myId ? 0 : 1) - (b.def === myId ? 0 : 1) || a.start - b.start) : []);
   const rallyBattle = () => guardBattles().find((b) => canRally(b)); // typing goes here first
+  // clashes: my army and an enemy's met on the way (a battle in the open; rally by naming the place it's fought over)
+  const myClashes = () => (war() ? (pub.clashes || []).filter((c) => c.att === myId || c.def === myId) : []);
+  const clashSide = (c) => (c.att === myId ? "a" : "d");
+  const canRallyClash = (c) => { const s = clashSide(c); return !c[s + "Rally"] && (c[s + "Tries"] || 0) < 2; };
+  const clashPlace = (c) => (WATERS[c.place] ? "the water" : "the country");
+  // the clash a typed name is for: one whose place it names, or, with nothing selected, the first one waiting
+  const clashFor = (text) => { const open = myClashes().filter(canRallyClash); return open.find((c) => Answer.check(N.INDEX, text, c.place).ok) || (!sel && open[0]) || null; };
+  const seenClash = new Map(); // clash id -> my army's id, to tell afterwards whether it won
   // enemy armies heading for my land or an ally's, soonest first
   const incomingAll = () => armiesList().filter((a) => hostile(a.owner) && guarded(a.to) && !a.back).sort((a, b) => a.arr - b.arr);
   const myAttack = () => war() && (pub.battles || []).find((b) => b.att === myId);
@@ -5085,6 +5244,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function warPrompt() {
     const rb = rallyBattle();
     if (rb) return rb.def === myId ? "<b>Battle:</b> name the flashing country to rally its defenders." : "<b>Ally in battle:</b> name the flashing country to rally its defenders.";
+    const oc = !sel && myClashes().find(canRallyClash);
+    if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
@@ -5308,6 +5469,23 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
     // alert
     watchTrouble();
+    const live = new Set();
+    for (const c of myClashes()) {
+      live.add(c.id);
+      if (seenClash.has(c.id)) continue;
+      const s = clashSide(c), foe = player(s === "a" ? c.def : c.att)?.name || "an enemy";
+      seenClash.set(c.id, { army: s === "a" ? c.aArmy : c.dArmy, foe });
+      snd("raid");
+      map.alarm(c.xy, "CLASH", 3000, { below: true });
+      feedback(`Your troops (${Math.round(s === "a" ? c.a : c.d)}) ran into ${foe}'s army (${Math.round(s === "a" ? c.d : c.a)}) on the way. Name ${clashPlace(c)} where they're fighting to rally your side.`, "bad");
+    }
+    for (const [id, v] of seenClash) {
+      if (live.has(id)) continue;
+      seenClash.delete(id);
+      const w = armiesList().find((a) => a.id === v.army && a.owner === myId);
+      if (w) { snd("held"); feedback(`Your troops beat ${v.foe}'s on the way. ${w.n} carry on.`, "ok"); }
+      else { snd("lost"); feedback(`${v.foe}'s army beat your troops on the way.`, "bad"); }
+    }
     for (const b of war() ? pub.battles || [] : []) {
       if (b.att !== myId || seenFights.has(b.country + b.start)) continue;
       seenFights.add(b.country + b.start);
@@ -5777,6 +5955,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   async function warSubmit(text) {
     const rb = rallyBattle();
     if (rb) return handle(await move("rally", { country: rb.country, answer: text }), rb.country);
+    const oc = clashFor(text);
+    if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
     if (sel && sel.fest) {
@@ -5945,7 +6125,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         "<b>Army fatigue</b> (the battery in the top bar): every country you take tires your soldiers. Tired soldiers must rest between takes and cost more; worn out, a take can fail; exhausted, they can't attack. Defending never tires them.<br>" +
         "<b>Guard your capital</b>: it needs troops stationed in it, more as you grow. A big empire with a weak capital gets rebellions, and once you hold 6 countries others can besiege it.<br>" +
         "<b>Entire world</b> on the menu plays every country on the map, not just the study list.<br>" +
-        "<b>World War</b> (a choice under the difficulty buttons, or switched on by the host) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, and battles can be watched up close. You still name a country to attack it.",
+        "<b>World War</b> (a choice under the difficulty buttons, or switched on by the host) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, enemy armies that meet on the way fight, and battles can be watched up close. You still name a country to attack it.",
       enter() { glow(null); },
       buttons: [["Next", () => go(step + 1)]],
       done: () => false,

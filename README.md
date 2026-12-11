@@ -70,6 +70,10 @@ It plays like a war simulation:
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the
   front line, the gunfire and the losses. Forts and good morale help.
 - Each side can rally once per battle by naming the country: that side fights 1.5 times as hard until it ends.
+- Enemy armies that meet on the way fight it out where they meet: tanks with tanks, ships with ships, planes with
+  planes. Neither side gets a defender's bonus. The winner carries on to where it was going with whoever is left. Rally
+  by naming the place it's fought over: the sea for ships, otherwise the nearest country either army is going to or
+  coming from. In solo only your armies get caught this way; rivals' armies pass each other.
 - Moving troops between your own countries needs no name: select one, press Move troops, click where they should go.
 - An enemy army heading for your land sounds the siren and puts an INCOMING marker on the target with a countdown, so
   you have time to move troops in. When it lands the marker becomes BATTLE and the map zooms in on it.

@@ -64,3 +64,8 @@
 #alert[data-kind="incoming"] .alert-bar i { background: #ffb347; }
 /* narrow screens: the WORLD WAR tag takes the SIM tag's place so the top bar stays on one line */
 @media (max-width: 1180px) { .brand:has(#war-tag:not([hidden])) .sim-tag:not(.war-tag) { display: none; } }
+
+/* a clash between two armies that met on the way: amber instead of red, and open water for ships */
+.battle.field .bmark .bring, .battle.field .bmark .bdisc, .battle.field .bdetail .panel { stroke: #ffb347; }
+.battle.field .bmark .bdisc { fill: #1a1000; }
+.battle.field .bdetail .btitle { fill: #ffc677; }

@@ -278,7 +278,7 @@
         now: () => now() / 1000,
       });
     }
-    warView.set(pub.armies || [], pub.battles || []);
+    warView.set(pub.armies || [], (pub.battles || []).concat(pub.clashes || []));
   }
   const tNow = () => now() / 1000; // the clock armies and battles use
   const xyOf = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
@@ -293,6 +293,14 @@
   const guardBattles = () => (war() ? (pub.battles || []).filter((b) => b.def && (b.def === myId || isAlly(b.def)))
     .sort((a, b) => (a.def === myId ? 0 : 1) - (b.def === myId ? 0 : 1) || a.start - b.start) : []);
   const rallyBattle = () => guardBattles().find((b) => canRally(b)); // typing goes here first
+  // clashes: my army and an enemy's met on the way (a battle in the open; rally by naming the place it's fought over)
+  const myClashes = () => (war() ? (pub.clashes || []).filter((c) => c.att === myId || c.def === myId) : []);
+  const clashSide = (c) => (c.att === myId ? "a" : "d");
+  const canRallyClash = (c) => { const s = clashSide(c); return !c[s + "Rally"] && (c[s + "Tries"] || 0) < 2; };
+  const clashPlace = (c) => (WATERS[c.place] ? "the water" : "the country");
+  // the clash a typed name is for: one whose place it names, or, with nothing selected, the first one waiting
+  const clashFor = (text) => { const open = myClashes().filter(canRallyClash); return open.find((c) => Answer.check(N.INDEX, text, c.place).ok) || (!sel && open[0]) || null; };
+  const seenClash = new Map(); // clash id -> my army's id, to tell afterwards whether it won
   // enemy armies heading for my land or an ally's, soonest first
   const incomingAll = () => armiesList().filter((a) => hostile(a.owner) && guarded(a.to) && !a.back).sort((a, b) => a.arr - b.arr);
   const myAttack = () => war() && (pub.battles || []).find((b) => b.att === myId);
@@ -423,6 +431,8 @@
   function warPrompt() {
     const rb = rallyBattle();
     if (rb) return rb.def === myId ? "<b>Battle:</b> name the flashing country to rally its defenders." : "<b>Ally in battle:</b> name the flashing country to rally its defenders.";
+    const oc = !sel && myClashes().find(canRallyClash);
+    if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
@@ -646,6 +656,23 @@
 
     // alert
     watchTrouble();
+    const live = new Set();
+    for (const c of myClashes()) {
+      live.add(c.id);
+      if (seenClash.has(c.id)) continue;
+      const s = clashSide(c), foe = player(s === "a" ? c.def : c.att)?.name || "an enemy";
+      seenClash.set(c.id, { army: s === "a" ? c.aArmy : c.dArmy, foe });
+      snd("raid");
+      map.alarm(c.xy, "CLASH", 3000, { below: true });
+      feedback(`Your troops (${Math.round(s === "a" ? c.a : c.d)}) ran into ${foe}'s army (${Math.round(s === "a" ? c.d : c.a)}) on the way. Name ${clashPlace(c)} where they're fighting to rally your side.`, "bad");
+    }
+    for (const [id, v] of seenClash) {
+      if (live.has(id)) continue;
+      seenClash.delete(id);
+      const w = armiesList().find((a) => a.id === v.army && a.owner === myId);
+      if (w) { snd("held"); feedback(`Your troops beat ${v.foe}'s on the way. ${w.n} carry on.`, "ok"); }
+      else { snd("lost"); feedback(`${v.foe}'s army beat your troops on the way.`, "bad"); }
+    }
     for (const b of war() ? pub.battles || [] : []) {
       if (b.att !== myId || seenFights.has(b.country + b.start)) continue;
       seenFights.add(b.country + b.start);
@@ -1115,6 +1142,8 @@
   async function warSubmit(text) {
     const rb = rallyBattle();
     if (rb) return handle(await move("rally", { country: rb.country, answer: text }), rb.country);
+    const oc = clashFor(text);
+    if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
     if (sel && sel.fest) {

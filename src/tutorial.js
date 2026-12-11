@@ -122,7 +122,7 @@
         "<b>Army fatigue</b> (the battery in the top bar): every country you take tires your soldiers. Tired soldiers must rest between takes and cost more; worn out, a take can fail; exhausted, they can't attack. Defending never tires them.<br>" +
         "<b>Guard your capital</b>: it needs troops stationed in it, more as you grow. A big empire with a weak capital gets rebellions, and once you hold 6 countries others can besiege it.<br>" +
         "<b>Entire world</b> on the menu plays every country on the map, not just the study list.<br>" +
-        "<b>World War</b> (a choice under the difficulty buttons, or switched on by the host) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, and battles can be watched up close. You still name a country to attack it.",
+        "<b>World War</b> (a choice under the difficulty buttons, or switched on by the host) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, enemy armies that meet on the way fight, and battles can be watched up close. You still name a country to attack it.",
       enter() { glow(null); },
       buttons: [["Next", () => go(step + 1)]],
       done: () => false,

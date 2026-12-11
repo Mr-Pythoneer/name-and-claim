@@ -101,7 +101,8 @@
     power(b) {
       const morale = (m) => 1 / E.costMult(m);          // 1.33 at 100 morale, 0.73 at 0
       const ap = morale(b.aMorale) * (b.aRally ? WAR.rally : 1);
-      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (WAR.defend + WAR.fortBonus * (b.fort || 0));
+      // a clash in the open (b.field) has no dug-in side
+      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (b.field ? 1 : WAR.defend + WAR.fortBonus * (b.fort || 0));
       return { ap, dp };
     },
     rally: 1.5,       // naming the country mid-battle: that side fights this much harder for the rest of it
@@ -119,6 +120,70 @@
       if (b.a < 0.5) { b.a = 0; return "def"; }
       return null;
     },
+    // ---- armies that meet on the way ----
+    // Two enemy armies on the same kind of route (tanks and tanks, ships and ships, planes and planes) that come this
+    // close stop where they are and fight a clash: a battle in the open, with no defenders' bonus. The winner goes on
+    // to where it was heading with whoever is left; the loser is gone. Either side can rally once by naming the place
+    // it's fought over (the sea for ships, otherwise the nearest country either army is going to or coming from).
+    meetDist: 9, // map units
+    moving(a, t) { return !a.wait && t >= a.dep + WAR.mobilize[a.via] && t < a.arr; },
+    // armies that have just met: [[armyA, armyB, [x, y]], ...]; foe(ownerA, ownerB) says whether they'd fight
+    meetings(armies, t, foe) {
+      const live = armies.filter((a) => WAR.moving(a, t)).map((a) => ({ a, p: WAR.posAt(a, t) }));
+      const out = [], used = new Set();
+      for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+        const A = live[i], B = live[j];
+        if (A.a.via !== B.a.via || A.a.owner === B.a.owner || used.has(A.a.id) || used.has(B.a.id)) continue;
+        if (Math.abs(A.p[0] - B.p[0]) > WAR.meetDist || dist(A.p, B.p) > WAR.meetDist || !foe(A.a.owner, B.a.owner)) continue;
+        used.add(A.a.id); used.add(B.a.id);
+        out.push([A.a, B.a, [(A.p[0] + B.p[0]) / 2, (A.p[1] + B.p[1]) / 2]]);
+      }
+      return out;
+    },
+    placeOf(A, B, xy) {
+      if (A.via === "sea") {
+        if (A.water || B.water) return A.water || B.water;
+        let best = null, bd = Infinity;
+        for (const [k, pts] of Object.entries(WXY())) for (const p of pts) if (dist(p, xy) < bd) { bd = dist(p, xy); best = k; }
+        if (best) return best;
+      }
+      let best = A.to, bd = Infinity;
+      for (const k of [A.from, A.to, B.from, B.to]) { const p = XY()[k]; if (p && dist(p, xy) < bd) { bd = dist(p, xy); best = k; } }
+      return best;
+    },
+    // where an army is now and the corners it still has to pass
+    restPath(army, t) {
+      const p = army.path, [x, y] = WAR.posAt(army, t), go = WAR.mobilize[army.via];
+      const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
+      const seg = [];
+      let L = 0;
+      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      const out = [[x, y]];
+      let walked = 0;
+      for (let i = 0; i < seg.length; i++) { walked += seg[i]; if (walked > f * L + 1e-6) out.push(p[i + 1]); }
+      if (out.length < 2) out.push(p[p.length - 1]);
+      return out;
+    },
+    newClash(id, A, B, xy, t, aMorale, dMorale) {
+      return { ...WAR.newBattle({ a: A.n, d: B.n, aMorale, dMorale }), id, field: true, xy: [xy[0], xy[1]], via: A.via,
+        place: WAR.placeOf(A, B, xy), att: A.owner, def: B.owner, start: t, aTries: 0, dTries: 0,
+        armyA: A, armyB: B, restA: WAR.restPath(A, t), restB: WAR.restPath(B, t) };
+    },
+    // the winner of a clash sets off again from where it fought, already loaded up
+    resume(c, side, t) {
+      const army = side === "a" ? c.armyA : c.armyB, rest = side === "a" ? c.restA : c.restB;
+      const path = [c.xy, ...rest.slice(1)];
+      let d = 0;
+      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      return { ...army, n: Math.max(1, Math.round(side === "a" ? c.a : c.d)), path, dep: t - WAR.mobilize[army.via], arr: t + Math.max(0.5, d / WAR.speed[army.via]) };
+    },
+    // what goes out to the page: the clash without the armies' insides
+    clashView(c) {
+      return { id: c.id, field: true, xy: c.xy, via: c.via, place: c.place, att: c.att, def: c.def, a: Math.round(c.a * 10) / 10, d: Math.round(c.d * 10) / 10,
+        aStart: c.aStart, dStart: c.dStart, aRally: c.aRally, dRally: c.dRally, aTries: c.aTries || 0, dTries: c.dTries || 0, start: c.start,
+        aTo: c.armyA.to, dTo: c.armyB.to, aArmy: c.armyA.id, dArmy: c.armyB.id };
+    },
+
     // a rough guess for the order screen: who wins, and roughly how long it takes
     forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest } = {}) {
       const b = WAR.newBattle({ a, d, fort, aMorale, dMorale });

@@ -186,7 +186,7 @@
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
     S.war = war;
-    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], nextArmy: 1 });
+    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1 });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -631,6 +631,7 @@
     if (fest) return festAnswer(text);
     if (pend) return buildAnswer(text);
     if (bonus) return lakeAnswer(text);
+    if (S.war && S.started) { const c = clashFor(text); if (c) return clashRally(c, text); }
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
     if (sel.type === "water") return chartAnswer(sel.key, text);
     if (S.war && S.started) return warAnswer(sel.key, text);
@@ -820,6 +821,7 @@
   $("#alert").addEventListener("click", () => {
     if (mode !== "campaign") return;
     if (event) { showTrouble(event); focusInput(); }
+    else if (S && S.war && warShown && warShown.kind === "clash") { sel = null; map.focusPoint(warShown.c.xy, 3.4); updatePanel(); focusInput(); }
     else if (S && S.war && warShown) { warFocus(warShown.key, warShown.kind === "battle"); select("country", warShown.key); }
   });
   function endEvent() {
@@ -976,7 +978,7 @@
   }
   // your garrisons, counting defenders fighting in a battle
   const totalGar = () => myLands().reduce((a, k) => a + (battleAt(k) ? battleAt(k).d : garOf(k)), 0);
-  const wiped = () => !myLands().length && !(S.war && (S.armies.some((a) => a.owner === "p") || S.battles.some((b) => b.att === "p")));
+  const wiped = () => !myLands().length && !(S.war && (S.armies.some((a) => a.owner === "p") || S.battles.some((b) => b.att === "p") || S.clashes.some((c) => c.att === "p" || c.def === "p")));
 
   // ---- garrisons grow ----
   function warGrowth(k) {
@@ -1079,7 +1081,7 @@
   // ---- armies ----
   // free: a test army that doesn't come out of a garrison
   function launchArmy(owner, from, to, route, n, free) {
-    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to };
+    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to, water: route.water || null };
     if (!free) S.gar[from] = Math.max(0, garOf(from) - n);
     S.armies.push(a);
     if (owner !== "p" && mine(to)) { snd("raid"); log(`The ${rivalName(owner)} has sent an army toward your land.`); }
@@ -1166,6 +1168,20 @@
   function warTick(dt) {
     growTick(dt);
     S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrive(a)));
+    // your armies that run into a rival's on the way stop and fight (rivals' armies leave each other alone)
+    for (const [A, B, xy] of WAR.meetings(S.armies, S.t, (x, y) => x === "p" || y === "p")) {
+      S.armies = S.armies.filter((a) => a !== A && a !== B);
+      const c = WAR.newClash("c" + S.nextArmy++, A, B, xy, S.t, A.owner === "p" ? S.morale : RIVAL_MORALE, B.owner === "p" ? S.morale : RIVAL_MORALE);
+      S.clashes.push(c);
+      clashStarted(c);
+    }
+    for (const c of S.clashes.slice()) {
+      if (c.att === "p") c.aMorale = S.morale;
+      if (c.def === "p") c.dMorale = S.morale;
+      const r = WAR.step(c, dt);
+      if (r) endClash(c, r);
+      if (S.over) return;
+    }
     for (const b of S.battles.slice()) {
       if (b.att === "p") b.aMorale = S.morale; // your morale counts as it changes
       if (b.def === "p") b.dMorale = S.morale;
@@ -1175,6 +1191,59 @@
     }
     warSync();
     warAlert();
+  }
+
+  // ---- clashes: armies that met on the way ----
+  const clashSide = (c) => (c.att === "p" ? "a" : c.def === "p" ? "d" : null);
+  const placeKind = (c) => (WATERS[c.place] ? "the water" : "the country");
+  const canRallyClash = (c) => { const s = clashSide(c); return s && !c[s + "Rally"] && (c[s + "Tries"] || 0) < 2 ? s : null; };
+  function clashStarted(c) {
+    const s = clashSide(c), mineA = s === "a" ? c.armyA : c.armyB, foe = s === "a" ? c.def : c.att;
+    const whose = mineA.to && mine(mineA.to) && mineA.from && mine(mineA.from) ? "troops on the move" : "army";
+    snd("raid");
+    map.alarm(c.xy, "CLASH", 3000, { below: true });
+    log(`Your ${whose} ran into the ${rivalName(foe)}'s army on the way.`);
+    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into the ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
+      `Name ${placeKind(c)} where they're fighting to rally your side. Click the alert to see it.`, "bad");
+    updatePanel();
+  }
+  function endClash(c, r) {
+    S.clashes = S.clashes.filter((x) => x !== c);
+    const won = r === "att" ? "a" : "d", w = WAR.resume(c, won, S.t);
+    S.armies.push(w);
+    const s = clashSide(c), foe = s === "a" ? c.def : c.att;
+    if (won === s) {
+      addMorale("defended"); snd("held");
+      feedback(`Your troops won the clash with the ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.`, "ok");
+    } else {
+      addMorale("lost"); snd("lost");
+      feedback(`The ${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.`, "bad");
+      if (wiped()) return lose();
+    }
+    hud(true); updatePanel(); save();
+  }
+  // the clash a typed name is for: one whose place it names, or, with nothing selected, the first one waiting
+  function clashFor(text) {
+    if (!S.war || !S.clashes) return null;
+    const open = S.clashes.filter((c) => canRallyClash(c));
+    return open.find((c) => Answer.check(INDEX, text, c.place).ok) || (!sel && open[0]) || null;
+  }
+  function clashRally(c, text) {
+    const side = canRallyClash(c), k = c.place;
+    if ((S.cooldown[k] || 0) > S.t) return feedback(`Wait ${Math.ceil(S.cooldown[k] - S.t)}s, then try again.`, "info");
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      c[side + "Tries"] = (c[side + "Tries"] || 0) + 1;
+      return miss(k, res, c[side + "Tries"] >= 2 ? "Wrong again: no rally in this clash. " : "Your troops didn't rally. One more try. ");
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    if (!S.misses[k] && !S.scouted[k]) addMorale("right");
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    c[side + "Rally"] = true;
+    snd("claim");
+    feedback(`${PLACES[k].name}: your troops rallied. They fight ${WAR.rally} times as hard until this clash ends.${res.typo ? " (Spelling: " + PLACES[k].name + ")" : ""}`, "ok");
+    hud(true); updatePanel(); save();
   }
 
   // ---- your orders ----
@@ -1251,6 +1320,8 @@
   function warPrompt() {
     if (moving) return "<b>Move troops:</b> click another of your countries, or pick one in the panel. Esc to cancel.";
     if (!sel) {
+      const oc = S.clashes.find((c) => canRallyClash(c));
+      if (oc) return `<b>Clash:</b> your troops met the ${rivalName(clashSide(oc) === "a" ? oc.def : oc.att)}'s on the way. Name ${placeKind(oc)} where they're fighting to rally them.`;
       const t = warThreat();
       return t && t.kind === "battle" ? "<b>Battle:</b> one of your countries is under attack. Click the alert to find it, then name it to rally the defenders."
         : "Click a country next to your land to plan an attack, or one of yours to move troops.";
@@ -1407,7 +1478,7 @@
     if (!(mode === "campaign" && S && S.war && !S.over)) return warOff();
     $("#war-tag").hidden = false;
     if (!warView) warView = WarView(map, { color: cssColor, name: (o) => (o === "p" ? "You" : rivalName(o)), me: "p", now: warNow });
-    warView.set(S.armies, S.battles);
+    warView.set(S.armies, S.battles.concat(S.clashes));
     const want = new Map();
     for (const a of S.armies) if (a.owner !== "p" && mine(a.to)) want.set(a.to, "INCOMING");
     for (const b of S.battles) if (b.def === "p" && mine(b.country)) want.set(b.country, "BATTLE");
@@ -1432,6 +1503,8 @@
   function warThreat() {
     const bs = S.battles.filter((b) => b.def === "p" && mine(b.country));
     if (bs.length) { const b = bs[bs.length - 1]; return { kind: "battle", key: b.country, b, more: bs.length - 1 }; }
+    const cs = S.clashes.filter((c) => clashSide(c));
+    if (cs.length) return { kind: "clash", key: null, c: cs[0], more: cs.length - 1 };
     const as = S.armies.filter((a) => a.owner !== "p" && mine(a.to)).sort((x, y) => x.arr - y.arr);
     return as.length ? { kind: "incoming", key: as[0].to, a: as[0], more: as.length - 1 } : null;
   }
@@ -1443,7 +1516,13 @@
     A.hidden = false;
     A.dataset.kind = t.kind;
     const more = t.more ? ` ${t.more} more after this.` : "";
-    if (t.kind === "battle") {
+    if (t.kind === "clash") {
+      const c = t.c, s = clashSide(c), me = s === "a" ? c.a : c.d, them = s === "a" ? c.d : c.a;
+      $("#alert-kind").textContent = `Clash: ${rivalName(s === "a" ? c.def : c.att)}`;
+      $("#alert-text").textContent = `Your ${Math.round(me)} against their ${Math.round(them)}, out in the open. ` +
+        (canRallyClash(c) ? `Name ${placeKind(c)} where they're fighting to rally your side.` : c[s + "Rally"] ? "Your side has rallied." : "No rally left.") + more + " Click here to see it.";
+      $("#alert-bar").style.width = (100 * me) / Math.max(1, me + them) + "%";
+    } else if (t.kind === "battle") {
       const b = t.b;
       $("#alert-kind").textContent = `Battle: ${rivalName(b.att)}`;
       $("#alert-text").textContent = (b.dRally ? `Your defenders are rallied: ${Math.round(b.d)} against ${Math.round(b.a)}. Move troops in to help.`
@@ -1555,7 +1634,7 @@
     for (const k in s.owner) if (s.owner[k] === "p" && s.happy[k] == null) s.happy[k] = ECON.happyStart;
     // saves from before World War are classic campaigns
     s.war = s.war === true;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.nextArmy = s.nextArmy || 1; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; }
     return s;
   }
 
@@ -1866,11 +1945,11 @@
     sources: (k) => attackSources(k),
     // send a rival army of n at country k (rival: "r0".."r3", default the first alive). It leaves from a rival country
     // with a route if there is one, else from the rival's capital straight overland; it doesn't come out of a garrison.
-    rivalAttack(k, n = 20, rival) {
+    rivalAttack(k, n = 20, rival, via) {
       if (!S || !S.war || !S.started) return null;
       const rv = S.rivals.find((r) => r.id === rival) || S.rivals.find((r) => r.alive) || S.rivals[0];
       if (!rv) return null;
-      for (const from of rivalLands(rv.id)) { const r = WAR.routes(from, k, rivalCtx)[0]; if (r) return launchArmy(rv.id, from, k, r, n, true); }
+      for (const from of rivalLands(rv.id)) { const r = WAR.routes(from, k, rivalCtx).find((x) => !via || x.via === via); if (r) return launchArmy(rv.id, from, k, r, n, true); }
       const from = rivalLands(rv.id)[0] || rv.start;
       return launchArmy(rv.id, from, k, WAR.route("land", [XY(from), XY(k)]), n, true);
     },
