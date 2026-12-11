@@ -1243,5 +1243,5 @@
   } else { toTitle(); window.Training && window.Training.offer(); }
 
   // test hook for automated checks (no effect on play)
-  window.__nc = { get S() { return S; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
+  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview() };
 })();

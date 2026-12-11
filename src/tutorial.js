@@ -22,6 +22,7 @@
     if (sel) document.querySelectorAll(sel).forEach((e) => e.classList.add("coach-hl"));
   };
   const owns = (k) => S() && S().owner[k] === "p";
+  const picked = (k) => !!(G() && G().sel && G().sel.key === k);
   const topUp = (gold, troops, supplies) => { // the training run never stalls on money
     const s = S(); if (!s) return;
     if (gold && s.gold < gold) s.gold = gold;
@@ -45,6 +46,15 @@
       done: () => owns("tanzania"),
     },
     {
+      title: "Every country is worth something different",
+      text: () => "Big countries have more people and land, so they give more <b>troops</b> and <b>supplies</b>. Countries on more seas, or with more neighbours, give more <b>gold</b> from trade.<br>" +
+        (picked("ethiopia") ? "The line under its title shows its size, seas and neighbours, and what it would pay you each second. Ethiopia is big, so lots of troops; it has no coast on the listed seas, so less gold. Press <b>Next</b>."
+          : "Click the marked country (don't type its name yet) and read the line under its title."),
+      enter() { glow(null); point("ethiopia", "Click, don't type"); },
+      buttons: [["Next", () => go(step + 1)]],
+      done: () => false,
+    },
+    {
       title: "Wrong answers cost you",
       text: "A wrong name loses troops and lowers <b>morale</b> (the flag in the top bar). Two misses and the game shows you the name.<br>Try it: click the country west of Kenya and type <b>Chad</b>.",
       enter() { snap.wrong = S().stats.wrong; snap.morale = S().morale; topUp(0, 30, 20); point("uganda", "This one"); glow("#s-morale"); },
@@ -52,7 +62,7 @@
     },
     {
       title: "Now the right name",
-      text: () => `Morale went from ${Math.round(snap.morale)} to ${Math.round(S().morale)}. High morale makes attacks cheaper and gives defenders less time; low morale does the opposite.<br>Now take it properly: it's <b>Uganda</b>.`,
+      text: () => `Morale went from ${Math.round(snap.morale)} to ${Math.round(S().morale)}. High morale makes attacks cheaper and gives defenders less time; low morale does the opposite.<br>Morale goes <b>up</b> when you get a name right first try, win a siege or hold off an attack, and slowly drifts back to 60. It goes <b>down</b> with wrong names and lost land.<br>Now take it properly: it's <b>Uganda</b>.`,
       enter() { topUp(0, 30, 20); point("uganda", "Uganda"); },
       done: () => owns("uganda"),
     },
@@ -62,6 +72,13 @@
       enter() { topUp(80); point("kenya", "Kenya"); glow("#s-supplies"); },
       every() { topUp(50); },
       done: () => !!(S().fac.kenya || {}).factory,
+    },
+    {
+      title: "Upgrade buildings",
+      text: "Buildings have levels. A level 2 Factory makes twice the supplies. Markets, Barracks, Factories and Plazas go up to level 10; each level costs more than the last.<br>Kenya's panel is open: click the <b>Factory</b> again to upgrade it to level 2.",
+      enter() { topUp(120); point("kenya", "Kenya"); },
+      every() { topUp(90); },
+      done: () => ((S().fac.kenya || {}).factory || 0) >= 2,
     },
     {
       title: "Happy people pay",
@@ -79,14 +96,39 @@
     },
     {
       title: "Defend your land",
-      text: "Rivals attack your borders. When a country flashes, type its name before the bar runs out, or you lose it.<br>Here comes one now.",
+      text: "Rivals attack your borders. You'll hear an <b>air-raid siren</b>, the map jumps to the country, and a red <b>INVASION</b> marker sits on it. Type its name before the bar runs out, or you lose it. If you move the map away, click the alert box to go back.<br>Here comes one now. (The speaker button under the zoom buttons turns sound off.)",
       enter() { sawEvent = false; setTimeout(() => G() && G().queueEvent({ kind: "invasion", type: "country", key: "uganda", rival: "r0" }), 1500); },
       every() { if (G().event) sawEvent = true; },
       done: () => sawEvent && !G().event,
     },
     {
+      title: "Revolts",
+      text: () => `${snap.held === undefined ? "" : snap.held ? "Held. " : "Lost that one, but that's how it goes. "}When a country's happiness falls below 15, it revolts. That sounds like a <b>police siren</b> and gets a red <b>REVOLT</b> marker. Same answer: type the country's name before the bar runs out.<br>Training just made one of your countries miserable, so one is starting now.`,
+      enter() {
+        snap.held = owns("uganda"); sawEvent = false;
+        const k = ["uganda", "tanzania", "kenya"].find(owns);
+        setTimeout(() => {
+          if (!G() || !S()) return;
+          S().happy[k] = 8;
+          G().queueEvent({ kind: "revolt", type: "country", key: k });
+        }, 1500);
+      },
+      every() { if (G().event) sawEvent = true; },
+      done: () => sawEvent && !G().event,
+    },
+    {
+      title: "Playing with your class",
+      text: "The shared world has the same rules, plus a few to keep it fair:<br>" +
+        "<b>Army fatigue</b> (the battery in the top bar): every country you take tires your soldiers. Tired soldiers must rest between takes and cost more; worn out, a take can fail; exhausted, they can't attack. Defending never tires them.<br>" +
+        "<b>Guard your capital</b>: it needs troops stationed in it, more as you grow. A big empire with a weak capital gets rebellions, and once you hold 6 countries others can besiege it.<br>" +
+        "<b>Entire world</b> on the menu plays every country on the map, not just the study list.",
+      enter() { glow(null); },
+      buttons: [["Next", () => go(step + 1)]],
+      done: () => false,
+    },
+    {
       title: "Know your limit",
-      text: () => `${owns("uganda") ? "Held. " : "Lost that one, but that's how it goes. "}The flag in the top bar shows how many countries you hold and your <b>limit</b>. Past the limit, every country gets less happy. Map Offices raise it.<br>That's the whole game: name it to claim it, keep your people happy, and keep supplies coming.`,
+      text: () => `The flag in the top bar shows how many countries you hold and your <b>limit</b>. Past the limit, every country gets less happy. Map Offices raise it.<br>That's the whole game: name it to claim it, keep your people happy, and keep supplies coming.`,
       enter() { glow("#stat-lands"); },
       buttons: [["Finish training", () => finish(true)]],
       done: () => false,
