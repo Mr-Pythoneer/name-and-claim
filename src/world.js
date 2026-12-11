@@ -13,7 +13,8 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window: you'll rejoin as new */ } },
   };
   const FAC = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: ECON.buildings.factory.name, plaza: ECON.buildings.plaza.name };
-  const facDesc = (t, l) => (t === "port" ? "Lets you chart the water here" : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
+  const facDesc = (t, l) => (t === "airfield" ? `${WAR.airfield.desc}. Up to ${WAR.airCap(l)} troops a flight` : t === "fort" && war() ? `Defenders here fight ${Math.round(WAR.fortBonus * l * 100)}% harder` :
+    t === "port" ? (war() ? "Lets you chart the water here and ship armies across it" : "Lets you chart the water here") : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
   let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
@@ -21,6 +22,14 @@
   let mySieges = {}; // country -> siege I was running, to report the outcome
   let shownSiege = null;
   let seenEnd = Number(store.get(SEEN_KEY)) || 0;
+  // World War (the host's "war on"; rules in src/data/war.js, drawing in src/warview.js)
+  const WAR = window.WAR;
+  const VIA = { land: "by land", sea: "by sea", air: "by air" }, VIA_SHORT = { land: "Land", sea: "Sea", air: "Air" };
+  let warView = null;      // armies and battles on the map, made the first time a war is on
+  let pendingFrom = null;  // "Move troops from here": the next country clicked is where they go
+  let myBattles = {};      // country -> battle I'm attacking, to report the outcome
+  let myArmies = {};       // id -> army of mine on the move, to report arrivals
+  let seenArmies = new Set(); // enemy armies already announced
 
   // ---------- server calls ----------
   const hasServer = () => location.protocol === "http:" || location.protocol === "https:";
@@ -80,6 +89,7 @@
     const ok = await probe();
     if (!ok) { $("#join-body").hidden = true; $("#join-offline").hidden = false; return; }
     if (ok.map && ok.map !== window.MAPSET && followMap(ok.map)) { $("#join-msg").textContent = "Loading the host's map..."; return; }
+    joinRules(!!ok.war);
     $("#join-name").value = store.get(NAME_KEY) || "";
     if (token) {
       const r = await api("/api/join", { token });
@@ -113,6 +123,7 @@
     $("#s-lands-t").textContent = "/" + Object.keys(N.COUNTRIES).length;
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
     sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3; troubles = {}; clearTrouble();
+    pendingFrom = null; myBattles = {}; myArmies = {}; seenArmies = new Set(); seenFights = new Set(); alertKey = null;
     N.buildJump();
     map.reset();
     feedback(`Welcome, ${r.name}.`, "info");
@@ -129,6 +140,7 @@
       if (d.pub.map && d.pub.map !== window.MAPSET && followMap(d.pub.map)) return;
       pub = d.pub; me = d.me;
       skew = Date.now() - pub.now;
+      syncWar();
       if (firstState) {
         firstState = false;
         if (pub.lastEnd && pub.lastEnd.at > seenEnd && Date.now() - skew - pub.lastEnd.at > 10 * 60e3) markSeen(pub.lastEnd.at);
@@ -151,6 +163,11 @@
     $("#doom").hidden = true;
     $("#nuke").hidden = true;
     document.body.classList.remove("doom");
+    if (warView) warView.clear();
+    warBadge.hidden = true;
+    warBadge.title = soloTitle;
+    document.body.classList.remove("war");
+    $("#s-troops").closest(".stat").title = TROOPS_TIP;
     ui.panel.hidden = true;
     ui.go.textContent = "Claim";
     sel = null;
@@ -203,6 +220,7 @@
   function reach(k) {
     if (!pub || mine(k) || isAlly(pub.owner[k])) return null; // can't take your own or an ally's land
     if (!myLands().length) return pub.owner[k] ? null : "start";
+    if (war()) return sourcesFor(k).length ? "army" : null;
     for (const n of LAND[k]) if (mine(n)) return "land";
     for (const n of LAND[k]) if (isAlly(pub.owner[n])) return "ally";
     for (const w of COAST[k]) if (charted().includes(w) && WATERS[w].coasts.some((c) => mine(c) && fac(c).port)) return "sea";
@@ -227,17 +245,253 @@
     .sort((a, b) => (a.defender === myId ? 0 : 1) - (b.defender === myId ? 0 : 1) || a.ends - b.ends)[0];
   const attacking = () => pub && pub.sieges.find((s) => s.attacker === myId);
 
+  // ---------- World War ----------
+  // Troops live in countries. Select a country to send an army there from one of yours (naming it if it isn't
+  // yours or an ally's); the army travels, then a battle decides it. Anyone in a battle can name it once to rally.
+  const war = () => !!(pub && pub.war);
+  const TROOPS_TIP = $("#s-troops").closest(".stat").title;
+  // the same small tag the solo game uses in the title (index.html), so the top bar doesn't wrap
+  const warBadge = $("#war-tag");
+  const soloTitle = warBadge.title, worldTitle = "The host has started a World War: armies travel by land, sea or air and fight battles. You still name a country to attack it.";
+  warBadge.hidden = true;
+  const howList = $("#scr-join .how"), classicHow = howList ? howList.innerHTML : "";
+  function joinRules(on) {
+    if (!howList) return;
+    howList.innerHTML = !on ? classicHow : [
+      "<b>World War is on.</b> Troops live in countries, and each country trains its own: bigger countries and a Barracks train more.",
+      "To attack, click a country, pick which of your countries the troops come from and how many, then type its name. Armies march to a neighbour by land, sail from a Port across a sea you've charted, or fly from an Airfield.",
+      "When an army arrives, a battle starts. Zoom in on it to watch. Anyone in the battle can type the country's name once to rally their side, and they fight harder.",
+      "Moving troops between your own countries (or to an ally) needs no name. A Fort makes defenders fight harder.",
+    ].map((t) => `<li>${t}</li>`).join("");
+  }
+  function syncWar() {
+    const on = war();
+    warBadge.hidden = !on;
+    warBadge.title = worldTitle;
+    document.body.classList.toggle("war", on);
+    $("#s-troops").closest(".stat").title = on ? "Troops: every garrison you hold added up. Each country trains its own; select one to see it" : TROOPS_TIP;
+    if (!on) { if (warView) warView.clear(); pendingFrom = null; return; }
+    if (!warView) {
+      warView = window.WarView(map, {
+        color: (o) => player(o)?.color, name: (o) => player(o)?.name,
+        get me() { return myId; },
+        now: () => now() / 1000,
+      });
+    }
+    warView.set(pub.armies || [], pub.battles || []);
+  }
+  const tNow = () => now() / 1000; // the clock armies and battles use
+  const xyOf = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
+  const armiesList = () => (war() && pub.armies) || [];
+  const battleAt = (k) => war() && (pub.battles || []).find((b) => b.country === k);
+  const guarded = (k) => !!pub && (mine(k) || isAlly(pub.owner[k])); // mine or an ally's
+  const hostile = (pid) => pid !== myId && !isAlly(pid);
+  // my side in a battle: "a" attacking, "d" defending (my land or an ally's), or null
+  const sideIn = (b) => (b.att === myId ? "a" : b.def && (b.def === myId || isAlly(b.def)) ? "d" : null);
+  const canRally = (b) => { const s = b && sideIn(b); return s && !b[s + "Rally"] && (b[s + "Tries"] || 0) < 2 ? s : null; };
+  // battles on my land or an ally's: mine first, then the oldest
+  const guardBattles = () => (war() ? (pub.battles || []).filter((b) => b.def && (b.def === myId || isAlly(b.def)))
+    .sort((a, b) => (a.def === myId ? 0 : 1) - (b.def === myId ? 0 : 1) || a.start - b.start) : []);
+  const rallyBattle = () => guardBattles().find((b) => canRally(b)); // typing goes here first
+  // enemy armies heading for my land or an ally's, soonest first
+  const incomingAll = () => armiesList().filter((a) => hostile(a.owner) && guarded(a.to) && !a.back).sort((a, b) => a.arr - b.arr);
+  const myAttack = () => war() && (pub.battles || []).find((b) => b.att === myId);
+  const etaOf = (a) => Math.max(0, Math.ceil(a.arr - tNow()));
+  const fmtS = (x) => (x >= 60 ? `${Math.floor(x / 60)}:${pad(Math.round(x % 60))}` : `${Math.round(x)} s`);
+  const ctxW = () => ({
+    land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted().includes(w),
+    port: (k) => ECON.levelOf(fac(k), "port"), airfield: (k) => ECON.levelOf(fac(k), "airfield"),
+  });
+  // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
+  let srcCache = { pub: null, map: new Map() };
+  function sourcesFor(k) {
+    if (srcCache.pub !== pub) srcCache = { pub, map: new Map() };
+    if (srcCache.map.has(k)) return srcCache.map.get(k);
+    const c = ctxW(), out = [];
+    for (const s of myLands()) {
+      const g = pub.garrison[s] || 0;
+      if (s === k || g < 2 || battleAt(s)) continue;
+      const routes = WAR.routes(s, k, c);
+      if (routes.length) out.push({ s, g, routes });
+    }
+    const best = (x) => (x.routes.find((r) => !r.cap) || x.routes[0]).secs; // airlifts are small, so they're never the default
+    out.sort((a, b) => best(a) - best(b));
+    srcCache.map.set(k, out);
+    return out;
+  }
+  const AMT = [["half", "Half"], ["most", "Most"], ["all", "All but 1"]];
+  const amountOf = (amt, g, cap) => Math.max(1, Math.min(g - 1, cap || Infinity, amt === "half" ? Math.floor(g / 2) : amt === "all" ? g - 1 : Math.floor(g * 0.75)));
+  // the army the panel would send to k right now: { from, g, via, route, n, sup } or null
+  function order(k) {
+    const list = sourcesFor(k);
+    if (!list.length) return null;
+    const o = list.find((x) => x.s === sel.src) || list[0];
+    const r = o.routes.find((x) => x.via === sel.via) || o.routes.find((x) => !x.cap) || o.routes[0];
+    const n = amountOf(sel.amt || "most", o.g, r.cap);
+    return { from: o.s, g: o.g, via: r.via, route: r, n, sup: WAR.sendSupplies(n, r.via) };
+  }
+  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? pub.garrison[k] || 0 : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); };
+  function orderHTML(k, friendly) {
+    const list = sourcesFor(k), o = order(k);
+    if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
+    let h = `<div class="wo"><div class="wo-h">${friendly ? "Send troops from" : "Attack from"}</div>`;
+    for (const x of list.slice(0, 6)) {
+      h += `<div class="wo-src${x.s === o.from ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
+        x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${x.s === o.from && r.via === o.via ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
+    }
+    if (list.length > 6) h += `<p class="sub">And ${list.length - 6} more further away.</p>`;
+    h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") + `</div>`;
+    const short = me && me.supplies < o.sup;
+    h += `<p class="sub${short ? " warn" : ""}">${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]}, ${fmtS(o.route.secs)} on the way. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
+    if (!friendly) {
+      const b = battleAt(k);
+      if (b && b.att === myId) h += `<p class="sub">They'll join your battle there.</p>`;
+      else {
+        const fc = WAR.forecast(o.n, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest });
+        h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
+      }
+      h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
+    } else h += `<button class="wide" data-go>Send ${o.n} ${o.n === 1 ? "troop" : "troops"}</button>`;
+    return h + `</div>`;
+  }
+  // armies heading for k (and mine leaving it)
+  function armiesHTML(k) {
+    const list = armiesList().filter((a) => a.to === k || (a.from === k && a.owner === myId && !a.back)).sort((a, b) => a.arr - b.arr);
+    if (!list.length) return "";
+    return `<div class="wa">` + list.slice(0, 6).map((a) => {
+      const when = etaOf(a) ? `arrives in ${fmtS(etaOf(a))}` : "waiting for the battle there to end";
+      if (a.owner === myId && a.to !== k) return `<div>${a.n} of yours leaving ${VIA[a.via]} for ${guarded(a.to) ? COUNTRIES[a.to].name : "an attack"}, ${when}</div>`;
+      if (a.owner === myId) return `<div>${a.n} of yours ${a.back ? "coming home" : "coming"} ${VIA[a.via]}${mine(a.from) ? ` from ${COUNTRIES[a.from].name}` : ""}, ${when}</div>`;
+      const p = player(a.owner);
+      return `<div class="${hostile(a.owner) ? "foe" : ""}"><i class="sw" style="background:${p?.color || "#888"}"></i>${esc(p?.name || "?")}: ${a.n} ${VIA[a.via]}, ${when}</div>`;
+    }).join("") + (list.length > 6 ? `<div>and ${list.length - 6} more</div>` : "") + `</div>`;
+  }
+  function battleHTML(k) {
+    const b = battleAt(k);
+    if (!b) return "";
+    const s = sideIn(b), an = esc(player(b.att)?.name || "?"), dn = b.def ? esc(player(b.def)?.name || "?") : "the defenders";
+    let h = `<p class="sub warn"><b>Battle:</b> ${an} ${Math.round(b.a)} against ${dn} ${Math.round(b.d)}.`;
+    if (s) h += canRally(b) ? ` <b>Type its name</b> to rally your side (${WAR.rally} times as strong, once).` : b[s + "Rally"] ? " Your side has rallied." : " No rally left for your side.";
+    return h + `</p>`;
+  }
+  function warPanelHTML(k) {
+    const o = pub.owner[k], g = pub.garrison[k] || 0, p = myPlayer();
+    if (!myLands().length) return `<h3>${o ? "Someone's land" : "Unclaimed land"}</h3>${worth(k)}<p class="sub">${o ? "Start in an unclaimed country." : `Start here: name it to found your empire with ${WAR.startGarrison} troops, a Barracks, and a Port if it's on the coast.`}</p>`;
+    if (o === myId) {
+      // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
+      const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
+      let h = `<h3>${hide ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
+      const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
+      h += `<p class="sub">Troops here: <b>${g}</b>${cap ? (grow ? `, training ${grow.toFixed(2)} a second up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
+      if (p && p.home === k && me) {
+        const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
+        h += `<p class="sub${weakCap ? " warn" : ""}">Capital needs ${need} troops.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}</p>`;
+      }
+      h += battleHTML(k) + armiesHTML(k);
+      h += moodHTML(k, p);
+      h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
+        : `<button class="wide" data-movefrom="${k}" ${g >= 2 && !battleAt(k) ? "" : "disabled"}>Move troops from here</button>`;
+      h += `<h4 class="wo-t">Bring troops here</h4>` + orderHTML(k, true) + `<div class="facs">`;
+      for (const t of [...Object.keys(FAC), "airfield"]) {
+        if (t === "port" && !COAST[k].length) continue;
+        const l = ECON.levelOf(fac(k), t), c = !me ? 0 : l ? ((me.upCost || {})[k] || {})[t] : me.facCost[t];
+        h += N.facCard(t, t === "airfield" ? WAR.airfield.name : FAC[t], l, facDesc, c > 0 ? c : Infinity, p ? p.gold : 0);
+      }
+      return h + "</div>";
+    }
+    if (o && isAlly(o)) {
+      const d = player(o);
+      return `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>` +
+        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
+    }
+    let h;
+    if (o) {
+      const d = player(o), al = allianceOfP(o), mineA = myAlliance();
+      h = `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")}${d && !d.online ? " (offline)" : ""}</h3>`;
+      if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
+      else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
+      h += worth(k);
+      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>`;
+      if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "If it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
+      if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
+    } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
+    h += battleHTML(k) + armiesHTML(k);
+    const why = o && whyNot(k);
+    return h + (why ? `<p class="sub">${why}</p>` : orderHTML(k, false));
+  }
+  function warPrompt() {
+    const rb = rallyBattle();
+    if (rb) return rb.def === myId ? "<b>Battle:</b> name the flashing country to rally its defenders." : "<b>Ally in battle:</b> name the flashing country to rally its defenders.";
+    if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
+    if (!myLands().length) {
+      const lead = hadLands ? "Your empire fell. " : "";
+      return sel && sel.type === "country" && !pub.owner[sel.key] ? `${lead}Type this country's name to start your empire here.` : `${lead}World War: pick a starting country. Click any unclaimed one.`;
+    }
+    const inc = incomingAll()[0];
+    if (inc && (!sel || sel.type === "alliance")) return `<b>Enemy army:</b> it reaches the flashing country in ${fmtS(etaOf(inc))}. Click it and bring troops in.`;
+    if (pendingFrom && mine(pendingFrom)) return `<b>Move troops:</b> click the country they go to from ${COUNTRIES[pendingFrom].name}.`;
+    if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
+      const p = myPlayer(), g = pub.garrison[p.home] || 0;
+      return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and bring troops in, or rebellions will spread.`;
+    }
+    if (!sel || sel.type === "alliance") return "World War: click a lit country to send an army there, or one of yours to move troops.";
+    const k = sel.key;
+    if (sel.type === "water") {
+      if (charted().includes(k)) return `${WATERS[k].name} is charted. Ships from your Ports can cross it.`;
+      if (canChart(k)) return `Name this water to chart it (${me ? me.chartCost : "?"} gold). Armies can then sail across it.`;
+      return "You need a Port on this water's coast to chart it.";
+    }
+    const b = battleAt(k);
+    if (b && b.att === myId && canRally(b)) return "<b>Your battle:</b> name it to rally your army (once).";
+    if (mine(k)) return "Your land. Pick where to bring troops from, then press Send.";
+    if (isAlly(pub.owner[k])) return "Your ally's land. Send troops to help hold it.";
+    const why = pub.owner[k] && whyNot(k);
+    if (why) return why;
+    const o = order(k);
+    if (!o) return "No army of yours can reach it yet.";
+    const cd = me && me.cooldown[k] ? Math.ceil((me.cooldown[k] - now()) / 1000) : 0;
+    if (cd > 0) return `Scouts regrouping. ${cd}s.`;
+    return `Type its name to send ${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]} from ${COUNTRIES[o.from].name} (${fmtS(o.route.secs)}).`;
+  }
+  // outcomes of my attacks, and my armies reaching my own land
+  function warNews() {
+    if (!war()) { myBattles = {}; myArmies = {}; return; }
+    for (const k in myBattles) {
+      const b = battleAt(k);
+      if (b && b.att === myId) continue;
+      delete myBattles[k];
+      if (mine(k)) { snd("held"); feedback(`Victory. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(N.placeXY(k), COUNTRIES[k].name, "claim", 2500); }
+      else { snd("lost"); feedback(`Your attack on ${COUNTRIES[k].name} failed. The defenders held.`, "bad"); }
+    }
+    for (const b of pub.battles || []) if (b.att === myId) myBattles[b.country] = b;
+    const ids = new Set(armiesList().map((a) => a.id));
+    for (const id in myArmies) {
+      if (ids.has(id)) continue;
+      const a = myArmies[id];
+      delete myArmies[id];
+      if (mine(a.to) && !myBattles[a.to]) feedback(`${a.n} ${a.n === 1 ? "troop" : "troops"} reached ${COUNTRIES[a.to].name}.`, "info");
+    }
+    for (const a of armiesList()) if (a.owner === myId) myArmies[a.id] = a;
+  }
+
   // ---------- trouble: sounds, and showing where it is ----------
   const snd = (n) => window.Sound && window.Sound.play(n);
   let troubles = {};        // country -> { kind, ally } for every siege on me or my allies, and every revolt in my land
   let alarmOff = null, alarmKey = null, lastTick = null, doomHeard = 0;
-  function showTrouble(k, label, ms) { // centre the map on it with some land around it, and mark it until it's over
-    map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+  let alertKey = null, seenFights = new Set(); // World War: my attack the alert box points at; my battles already zoomed to
+  function showTrouble(k, label, ms, close) { // centre the map on it with some land around it, and mark it until it's over
+    if (close) closeUp(k); // a World War battle: zoom in far enough for the battle close-up
+    else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
     map.raise(k);
     if (alarmOff) alarmOff();
-    alarmOff = map.alarm(N.placeXY(k), label, Math.max(2000, ms + 1500));
+    // a battle's label goes under its dot, so it doesn't cover the close-up drawn above the country
+    alarmOff = map.alarm(war() ? xyOf(k) : N.placeXY(k), label, Math.max(2000, ms + 1500), { below: label === "BATTLE" });
     alarmKey = k;
   }
+  const BATTLE_ZOOM = 3.2; // past WarView's 2.6, so the battle opens into its close-up
+  function closeUp(k) { const [x, y] = xyOf(k); map.focusPoint([x, y - 10 / BATTLE_ZOOM], Math.min(6, Math.max(map.zoom, BATTLE_ZOOM))); }
   function countdown(ends) { // a tick each of the last three seconds
     const left = Math.ceil((ends - now()) / 1000);
     if (left >= 1 && left <= 3 && lastTick !== ends + ":" + left) { lastTick = ends + ":" + left; snd("tick"); }
@@ -247,12 +501,25 @@
     const now_ = {};
     for (const s of pub.sieges) if ((s.defender === myId || isAlly(s.defender)) && s.ends > now() - 1500) now_[s.country] = { kind: "siege", ally: s.defender !== myId };
     for (const v of pub.revolts || []) if (v.owner === myId) now_[v.country] = { kind: "revolt" };
+    if (war()) {
+      for (const a of incomingAll()) now_[a.to] = { kind: "incoming", ally: !mine(a.to) };
+      for (const b of guardBattles()) now_[b.country] = { kind: "battle", ally: b.def !== myId };
+      // a new enemy army on its way: the siren, once per army
+      let fresh = false;
+      for (const a of incomingAll()) if (!seenArmies.has(a.id)) { seenArmies.add(a.id); fresh = true; }
+      if (fresh) snd("raid");
+    }
+    const ENDED = {
+      siege: ["Siege broken. The land is still yours.", "The siege worked. You lost that country."],
+      revolt: ["The revolt is over. The land is still yours.", "It broke away. You lost that country."],
+      battle: ["Battle won. The land is still yours.", "The battle is lost. You lost that country."],
+      incoming: ["The enemy army turned back.", "You lost that country before the army arrived."],
+    };
     for (const k in troubles) {
       if (now_[k]) continue;
       const t = troubles[k], ok = t.ally ? isAlly(pub.owner[k]) : mine(k);
       snd(ok ? "held" : "lost");
-      if (!t.ally) feedback(ok ? (t.kind === "siege" ? "Siege broken. The land is still yours." : "The revolt is over. The land is still yours.")
-        : (t.kind === "siege" ? "The siege worked. You lost that country." : "It broke away. You lost that country."), ok ? "ok" : "bad");
+      if (!t.ally) feedback(ENDED[t.kind][ok ? 0 : 1], ok ? "ok" : "bad");
       if (k === alarmKey) clearTrouble();
     }
     for (const k in now_) if (!troubles[k] && now_[k].kind === "revolt") snd("police");
@@ -271,6 +538,7 @@
     else if (!gaveUp && myLands().length) hadLands = true;
 
     // map
+    const wb = war() ? rallyBattle() || guardBattles()[0] : null, inc = war() ? incomingAll()[0] : null;
     for (const k of map.countryKeys) {
       const o = pub.owner[k];
       let st = o ? "owned" + (o === myId ? " me" : isAlly(o) ? " ally" : "") : "free";
@@ -280,8 +548,8 @@
         "data-state": st,
         style: o ? `--pc:${player(o)?.color || "#888"}` : null,
         "data-sel": sel && sel.type === "country" && sel.key === k,
-        "data-siege": s ? "1" : false,
-        "data-flash": def && def.country === k ? "siege" : rv && rv.country === k ? "unrest" : false,
+        "data-siege": s || battleAt(k) ? "1" : false,
+        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
         "data-mood": o !== myId ? false : rv && rv.country === k ? "revolt" : happy(k) < 30 ? "angry" : false,
       });
@@ -307,6 +575,7 @@
         const need = supCost(false);
         $("#s-supplies").textContent = me.supplies;
         const f = fatNow(), rest = restLeft();
+        $("#stat-army").hidden = war(); // no fatigue in World War
         $("#s-army").textContent = Math.round(f); // fatigue; the word and the rules are in the tooltip and the prompt
         $("#s-army").classList.toggle("low", f >= FT.failFrom);
         $("#s-army-r").textContent = f >= FT.exhausted ? `${Math.ceil((f - FT.exhausted + 1) / FT.regen)}s` : rest ? `${rest}s` : "";
@@ -355,6 +624,7 @@
     }
     const att = attacking();
     if (att) mySieges[att.country] = att;
+    warNews();
 
     // the end of the simulation
     document.body.classList.toggle("doom", !!pub.doom);
@@ -375,7 +645,16 @@
 
     // alert
     watchTrouble();
+    for (const b of war() ? pub.battles || [] : []) {
+      if (b.att !== myId || seenFights.has(b.country + b.start)) continue;
+      seenFights.add(b.country + b.start);
+      if (alarmKey) continue; // trouble at home comes first
+      closeUp(b.country);
+      if (!sel || sel.type !== "country" || sel.key === b.country) sel = { type: "country", key: b.country };
+    }
     const A = $("#alert");
+    const ab = myAttack();
+    alertKey = null;
     if (def) {
       if (shownSiege !== def.country + def.started) {
         shownSiege = def.country + def.started;
@@ -391,6 +670,19 @@
         : `Under siege: ${player(def.attacker)?.name || "someone"}`;
       $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege." : "Type the name of the flashing country to break the siege.";
       $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / (def.ends - def.started)) + "%";
+    } else if (wb) { // World War: a battle on my land or an ally's
+      if (shownSiege !== "b" + wb.country + wb.start) {
+        shownSiege = "b" + wb.country + wb.start;
+        showTrouble(wb.country, "BATTLE", 600e3, true);
+        if (!N.coarse) ui.input.focus();
+      }
+      A.hidden = false;
+      A.dataset.kind = "siege";
+      const an = player(wb.att)?.name || "Someone";
+      $("#alert-kind").textContent = wb.def !== myId ? `Ally in battle: ${an} is attacking ${player(wb.def)?.name || "your ally"}` : `Battle: ${an} is attacking your land`;
+      $("#alert-text").textContent = `Defenders ${Math.round(wb.d)} against ${Math.round(wb.a)}. ` + (canRally(wb) ? (wb.dTries ? "Wrong once. One more try to rally them." : "Name the flashing country to rally them.")
+        : wb.dRally ? "Your side has rallied. Send more troops in to help." : "No rally left. Send more troops in to help.");
+      $("#alert-bar").style.width = (100 * wb.d) / Math.max(1, wb.a + wb.d) + "%";
     } else if (rv) {
       if (shownSiege !== "rv" + rv.country + rv.started) {
         shownSiege = "rv" + rv.country + rv.started;
@@ -403,6 +695,28 @@
       $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
       $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : `${rv.cause || "Your people are angry."} Name the flashing country before it breaks away.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (rv.ends - now())) / (rv.ends - rv.started)) + "%";
+    } else if (inc) { // World War: an enemy army on its way to my land or an ally's
+      if (shownSiege !== "i" + inc.to) {
+        shownSiege = "i" + inc.to;
+        showTrouble(inc.to, "INCOMING", 600e3);
+      }
+      countdown(inc.arr * 1000);
+      A.hidden = false;
+      A.dataset.kind = "siege";
+      const an = player(inc.owner)?.name || "Someone", more = incomingAll().length - 1;
+      $("#alert-kind").textContent = `${mine(inc.to) ? "Incoming" : "Ally attacked"}: ${an} is sending ${inc.n} troops ${VIA[inc.via]}`;
+      $("#alert-text").textContent = (etaOf(inc) ? `They reach the flashing country in ${fmtS(etaOf(inc))}. Click here, then bring troops in to hold it.` : "They're at its border, waiting for another battle there to end.") +
+        (more > 0 ? ` ${more} more ${more === 1 ? "army is" : "armies are"} on the way.` : "");
+      $("#alert-bar").style.width = Math.max(0, (100 * (inc.arr - tNow())) / Math.max(0.1, inc.arr - inc.dep)) + "%";
+    } else if (ab) { // World War: my own attack
+      A.hidden = false;
+      A.dataset.kind = "attacking";
+      alertKey = ab.country;
+      const dn = ab.def ? `${player(ab.def)?.name || "their"} defenders` : "defenders";
+      $("#alert-kind").textContent = `Your attack: ${Math.round(ab.a)} against ${Math.round(ab.d)} ${dn}`;
+      $("#alert-text").textContent = canRally(ab) ? (sel && sel.key === ab.country ? "Name the country to rally your army." : "Click here, then name the country to rally your army.")
+        : ab.aRally ? "Your army has rallied." : "No rally left in this battle.";
+      $("#alert-bar").style.width = (100 * ab.a) / Math.max(1, ab.a + ab.d) + "%";
     } else if (att) {
       A.hidden = false;
       A.dataset.kind = "attacking";
@@ -422,6 +736,7 @@
 
   function prompt() {
     if (pub && pub.paused) return "<b>Paused:</b> the host has stopped the clock. Moves wait until they resume.";
+    if (war()) return warPrompt();
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
@@ -457,8 +772,14 @@
   }
 
   let panelSig = "";
+  // numbers in the panel change with every update; redrawing it between a mouse press and release would swallow
+  // the click, so redraws wait while a button is held down on it (the next update catches up)
+  let panelHeld = false;
+  ui.panel.addEventListener("pointerdown", () => { panelHeld = true; }, true);
+  for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => setTimeout(() => { panelHeld = false; }, 0), true);
   function panel() {
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
+    if (panelHeld && !ui.panel.hidden && panelSig) return;
     const html = panelHTML();
     if (html !== panelSig) {
       const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
@@ -476,6 +797,7 @@
       if (charted().includes(k)) return `<h3>${WATERS[k].name}</h3><p class="sub">Charted. Ships reach every country on its shores.</p>`;
       return `<h3>Uncharted water</h3><p class="sub">${canChart(k) ? `Name it to chart it. ${me.chartCost} gold.` : "Needs a Port on one of its shores."}</p>`;
     }
+    if (war()) return warPanelHTML(k);
     const o = pub.owner[k], g = pub.garrison[k] || 0, s = siegeOn(k);
     if (o === myId) {
       const d = defending(), rv = myRevolt();
@@ -566,6 +888,19 @@
       leaveArmed = 0;
       r = await move("allyLeave");
     }
+    else if (d.src) { sel.src = d.src; sel.via = d.via; return render(); } // World War order: where from, and how
+    else if (d.amt) { sel.amt = d.amt; return render(); }
+    else if (d.movefrom !== undefined) {
+      pendingFrom = d.movefrom || null;
+      if (pendingFrom) feedback(`Now click the country to move troops to from ${COUNTRIES[pendingFrom].name}.`, "info");
+      return render();
+    }
+    else if (d.go !== undefined) {
+      const o = order(sel.key);
+      if (!o) return;
+      r = await move("send", { from: o.from, to: sel.key, n: o.n, via: o.via });
+      if (r.ok) snd("launch");
+    }
     else if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
@@ -594,7 +929,7 @@
       const p = player(m);
       if (!p) continue;
       h += `<div class="mem"><i class="sw" style="background:${p.color}"></i><span class="mn">${esc(p.name)}${m === myId ? " (you)" : ""}${m === a.leader ? " <small>leader</small>" : ""}</span><span class="ml">${p.lands}</span>`;
-      if (m !== myId) h += `<span class="mb"><button data-send-to="${m}" data-what="troops" title="Send 20 troops">+20 T</button><button data-send-to="${m}" data-what="gold" title="Send 20 gold">+20 G</button>${lead ? `<button class="ghost" data-remove="${m}" title="Remove from the alliance">x</button>` : ""}</span>`;
+      if (m !== myId) h += `<span class="mb">${war() ? "" : `<button data-send-to="${m}" data-what="troops" title="Send 20 troops">+20 T</button>`}<button data-send-to="${m}" data-what="gold" title="Send 20 gold">+20 G</button>${lead ? `<button class="ghost" data-remove="${m}" title="Remove from the alliance">x</button>` : ""}</span>`;
       h += `</div>`;
     }
     h += `</div>`;
@@ -637,7 +972,7 @@
     }
     disarm();
     const r = await move("surrender");
-    if (r.ok) { sel = null; gaveUp = true; mySieges = {}; }
+    if (r.ok) { sel = null; gaveUp = true; mySieges = {}; myBattles = {}; myArmies = {}; pendingFrom = null; }
     feedback(r.msg, r.ok ? "info" : "bad");
     render();
   });
@@ -648,6 +983,7 @@
   function playEnd(e) {
     markSeen(e.at);
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
+    myBattles = {}; myArmies = {}; pendingFrom = null;
     const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
     box.hidden = false; go.hidden = true; out.textContent = "";
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
@@ -686,10 +1022,25 @@
   });
 
   // the alert box takes you back to the trouble if you've moved the map away
-  $("#alert").addEventListener("click", () => { if (active && alarmKey) { map.focusCountry(alarmKey, { pad: 4, minZoom: 1.5, maxZoom: 4 }); if (!N.coarse) ui.input.focus(); } });
+  // (World War: it also selects that country, so you can bring troops in or rally at once)
+  $("#alert").addEventListener("click", () => {
+    const k = alarmKey || alertKey;
+    if (!active || !k) return;
+    if (war()) { if (battleAt(k)) closeUp(k); else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 }); sel = { type: "country", key: k }; render(); }
+    else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    if (!N.coarse) ui.input.focus();
+  });
 
   // ---------- input ----------
-  function select(type, key) { sel = { type, key }; render(); if (!N.coarse) ui.input.focus(); }
+  function select(type, key) {
+    sel = { type, key };
+    if (pendingFrom && type === "country" && war()) { // "Move troops from here": this is where they go
+      if (key !== pendingFrom) sel.src = pendingFrom;
+      pendingFrom = null;
+    }
+    render();
+    if (!N.coarse) ui.input.focus();
+  }
   function onCountry(k) { if (active) select("country", k); }
   function onWater(k) { if (active) select("water", k); }
   function onWild() { if (!active) return; sel = null; render(); feedback("Not on the list. Nobody can claim it.", "info"); }
@@ -717,6 +1068,7 @@
 
   async function submit(text) {
     if (!pub) return;
+    if (war()) return warSubmit(text);
     const def = defending();
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
@@ -737,8 +1089,37 @@
     return handle(await move("claim", { country: k, answer: text }), k);
   }
 
+  // World War: rally a battle on my land first, then a revolt, a festival, a founding, a chart;
+  // then for the selected country: rally my battle there, or send the army the panel shows
+  async function warSubmit(text) {
+    const rb = rallyBattle();
+    if (rb) return handle(await move("rally", { country: rb.country, answer: text }), rb.country);
+    const rv = myRevolt();
+    if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (sel && sel.fest) {
+      const k = sel.key;
+      sel = { type: "country", key: k };
+      return handle(await move("festival", { country: k, answer: text }), k);
+    }
+    if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
+    const k = sel.key;
+    if (!myLands().length) {
+      if (sel.type !== "country") return feedback("Pick a country to start in.", "info");
+      return handle(await move("found", { country: k, answer: text }), k);
+    }
+    if (sel.type === "water") return handle(await move("chart", { water: k, answer: text }), k);
+    const b = battleAt(k);
+    if (b && b.att === myId && canRally(b)) return handle(await move("rally", { country: k, answer: text }), k);
+    if (guarded(k)) return feedback("No name needed for your own land or an ally's: pick where the troops come from and press Send.", "info");
+    const o = order(k);
+    if (!o) return feedback("No army of yours can reach it yet.", "info");
+    const r = await move("send", { from: o.from, to: k, n: o.n, via: o.via, answer: text });
+    if (r.ok) snd("launch"); // an army setting off has its own sound
+    return handle(r, k, true);
+  }
+
   async function hint() {
-    const def = defending();
+    const def = defending() || (war() && rallyBattle());
     const k = def ? def.country : sel && sel.type !== "alliance" && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
     if (!k) return feedback("Select something you're trying to name first.", "info");
     const r = await move("hint", { key: k });

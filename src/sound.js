@@ -1,5 +1,6 @@
 // Sound effects, made on the spot with Web Audio: no sound files, nothing downloaded.
-// Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep.
+// Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep,
+// launch (an army sets off).
 // The browser only allows sound after a click or key press, so the first one unlocks it.
 // Browsers also put audio to sleep (tab in the background, laptop asleep, headphones swapped), so a sound
 // that arrives while it's asleep waits for it to wake instead of being dropped.
@@ -110,6 +111,8 @@
     wrong(t) { const f = voice("square", t, 0.28, 0.08, { lp: 900 }); f.setValueAtTime(140, t); f.linearRampToValueAtTime(100, t + 0.28); return 0.3; },
     tick(t) { note(1200, t, 0.05, 0.12, "square"); return 0.06; },
     beep(t) { note(880, t, 0.12, 0.18); note(880, t + 0.18, 0.12, 0.18); return 0.35; },
+    // an army sets off: two short bugle-like notes, a fourth apart
+    launch(t) { note(392, t, 0.13, 0.16, "triangle"); note(523, t + 0.11, 0.24, 0.16, "triangle"); return 0.36; },
     // land lost: a low thud with a rumble
     lost(t) {
       const f = voice("sine", t, 0.9, 0.4); f.setValueAtTime(110, t); f.exponentialRampToValueAtTime(35, t + 0.9);

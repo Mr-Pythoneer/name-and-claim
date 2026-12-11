@@ -8,6 +8,8 @@
 <!--FAVICON-->
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="theme-sim.css">
+<link rel="stylesheet" href="war.css">
+<link rel="stylesheet" href="war-world.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -23,7 +25,7 @@
 
 <div id="app">
   <header id="hud">
-    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim<span class="sim-tag">SIM</span></div>
+    <div class="brand"><span class="brand-mark"></span>Name &amp; Claim<span class="sim-tag">SIM</span><span class="sim-tag war-tag" id="war-tag" hidden title="World War rules: troops live in countries and armies take time to arrive">World War</span></div>
     <div class="stats" id="stats">
       <div class="stat" title="Gold: pays for facilities and charting seas"><svg><use href="#i-gold"/></svg><b id="s-gold">0</b><small id="s-gold-r"></small></div>
       <div class="stat" title="Troops: spent to claim countries"><svg><use href="#i-troops"/></svg><b id="s-troops">0</b><small id="s-troops-r"></small></div>
@@ -152,6 +154,11 @@
           <button data-d="normal" class="on">Normal</button>
           <button data-d="hard">Hard</button>
         </div>
+        <div class="choice slim rules" id="pick-rules" role="group" aria-label="Rules">
+          <button data-w="classic" class="on">Classic</button>
+          <button data-w="war">World War</button>
+        </div>
+        <p class="sub rules-note" id="rules-note"></p>
         <button id="btn-new" class="primary">Start campaign</button>
       </div>
       <div class="title-side">
@@ -169,6 +176,7 @@
           <li>Your lands rebel and storms hit your sea routes. Name the flashing place quickly to keep it.</li>
           <li>Rival empires grow too. When they invade, name the country under attack to defend it.</li>
           <li><b>Factories</b> make the supplies every claim needs. Keep your people happy with <b>Plazas</b> and festivals, and don't grow past your limit, or your land revolts.</li>
+          <li>With <b>World War</b> rules, troops live in your countries. Name a country to send an army there by land, sea or air. It takes time to arrive, then fights a battle. Name a country during a battle to rally your side.</li>
           <li>In the shared world, naming another player's country starts a siege. If they type its name in time, they keep it. More troops means less time for them.</li>
         </ol>
       </div>
@@ -263,9 +271,11 @@ node server/server.js</pre>
 <script src="data/full.js"></script>
 <script src="data/geo.js"></script>
 <script src="data/economy.js"></script>
+<script src="data/war.js"></script>
 <script src="answer.js"></script>
 <script src="sound.js"></script>
 <script src="map.js"></script>
+<script src="warview.js"></script>
 <script src="sim.js"></script>
 <script src="game.js"></script>
 <script src="world.js"></script>

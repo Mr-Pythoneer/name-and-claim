@@ -56,6 +56,23 @@ name, because naming it is the point. If you've moved the map away, click the al
 under the zoom buttons turns sound off or on, and the choice is remembered. The sounds are made in the browser with Web
 Audio (`src/sound.js`), so there are no sound files and nothing is downloaded.
 
+## World War rules
+A second ruleset, for solo (pick **World War** under the difficulty buttons) and the shared world (the host turns it on).
+It plays like a war simulation:
+- Troops live in countries. Every country you hold trains its own soldiers (more with Barracks), up to a limit.
+- To attack, click a country. The panel shows which of your countries can reach it, each way to get there and how
+  long it takes, and lets you send half, most, or all but one. Type the country's name to send them.
+- Armies travel across the map and you can watch them: tanks over land, ships across a sea you've charted (needs a
+  Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
+- When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the
+  front line, the gunfire and the losses. Forts and good morale help.
+- Each side can rally once per battle by naming the country: that side fights 1.5 times as hard until it ends.
+- Moving troops between your own countries needs no name: select one, press Move troops, click where they should go.
+- An enemy army heading for your land sounds the siren and puts an INCOMING marker on the target with a countdown, so
+  you have time to move troops in. When it lands the marker becomes BATTLE and the map zooms in on it.
+
+The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
+
 ## The shared world (multiplayer)
 One map, everyone on it. One computer hosts it:
 
@@ -129,6 +146,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
+| `war on\|off` | World War rules (also `--war` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding |
 | `fatigue on\|off\|<multiplier>` | how fast armies tire from taking land, 0 to 5 (1 is normal, `off` turns it off) |
 | `rest <name>` | make one player's army fresh again |
 | `giveall <amount> <gold\|troops\|hints\|supplies\|morale>` | the same gift to every player |

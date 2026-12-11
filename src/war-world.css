@@ -1,0 +1,23 @@
+/* World War in the shared world (src/world.js) */
+
+/* the order: where the troops come from, how they travel, how many */
+#panel .wo-t { margin: 12px 0 2px; font: 700 13px var(--display); color: var(--ink-2); letter-spacing: .04em; text-transform: uppercase; }
+#panel .wo { margin-top: 8px; }
+#panel .wo-h { font-size: 12px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+#panel .wo-src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 5px 6px; border: 1px solid transparent; border-radius: 6px; font-size: 13.5px; }
+#panel .wo-src.on { border-color: var(--line); background: rgba(255, 255, 255, .03); }
+#panel .wo-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#panel .wo-g { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+#panel .wo-r { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+#panel .wo-r button, #panel .wo-amt button { padding: 3px 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#panel .wo-amt { display: flex; gap: 4px; margin: 8px 0 2px; }
+#panel .wo-amt button { flex: 1; }
+#panel .wo-amt button small { display: inline; font-size: 11.5px; }
+#panel .wo button.on { border-color: var(--focus); color: var(--focus); }
+#panel .sub.fc.win { color: #9be39b; }
+#panel .sub.fc.lose { color: #ffb38a; }
+
+/* armies on their way */
+#panel .wa { margin: 6px 0; font-size: 12.5px; color: var(--ink-2); display: grid; gap: 2px; }
+#panel .wa .foe { color: #ff9a7a; }
+#panel .wa .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }

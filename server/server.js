@@ -6,6 +6,7 @@
 //   node server/server.js --reset    wipe the shared world first
 //   node server/server.js --save test.json    use another save file (for testing)
 //   node server/server.js --end-at 0.05       end the simulation at 5% claimed (for testing)
+//   node server/server.js --war      turn World War on (same as typing "war on"; it stays on in the save)
 //
 // Every answer is checked here, not in the browser, so nobody can claim land from the console.
 "use strict";
@@ -28,10 +29,11 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
+const WAR = D.WAR; // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
 const COUNTRIES = {}, WATERS = {}, PLACES = {}, LAND = {}, COAST = {};
@@ -79,7 +81,7 @@ if (FAST) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; E.rebelCh
 const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
 const endAt = () => Math.ceil(TOTAL * R.endShare);
-const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost };
+const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost, airfield: WAR.airfield.cost }; // airfield: World War only
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
 const chartCost = (pid) => 15 + 5 * (W.charted[pid] || []).length;
@@ -107,7 +109,8 @@ function rates(pid) {
   }
   const factories = lands.reduce((a, k) => a + lvOf(k, "factory"), 0); // levels, not buildings
   const im = W.admin.income ?? 1;
-  return { gold: gold * im, troops: troops * im, supplies: E.baseSupplies + land + E.factorySupplies * factories - E.upkeep * lands.length };
+  // in World War each country trains its own troops (warGrowth already includes the income setting)
+  return { gold: gold * im, troops: warOn() ? warRate(lands) : troops * im, supplies: E.baseSupplies + land + E.factorySupplies * factories - E.upkeep * lands.length };
 }
 const adminCap = (pid) => E.adminCap(landsOf(pid).reduce((a, k) => a + E.officeAdmin(lvOf(k, "office")), 0));
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
@@ -146,6 +149,8 @@ function setMap(name) {
     dropOwner(k); freed++;
     for (const o of [W.garrison, W.fac, W.happy, W.revolts, W.festCool, W.revoltCool, W.sieges, W.changed]) delete o[k];
   }
+  for (const a of Object.values(W.armies || {})) if (!COUNTRIES[a.to] || !COUNTRIES[a.from]) { delete W.armies[a.id]; retreat(a.owner, a.n, a.from); }
+  for (const b of Object.values(W.battles || {})) if (!COUNTRIES[b.country]) { delete W.battles[b.country]; retreat(b.att, b.a, b.from); }
   for (const p of Object.values(W.players)) if (p.home && !COUNTRIES[p.home]) p.home = landsOf(p.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
   for (const v of Object.values(W.sieges)) if (!COUNTRIES[v.country]) delete W.sieges[v.country];
   landsCache = null;
@@ -156,7 +161,8 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 // ---------- world state ----------
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
-    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1 }, // host settings, kept in the save
+    armies: {}, battles: {}, // World War: armies on the move (id -> army) and battles (country -> battle)
+    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
 }
 let W = blankWorld();
@@ -202,7 +208,7 @@ function hsl(h, s, l) {
 // the attacker's morale scales it too (E.siegeMult)
 // ---------- army fatigue: every take tires your army; it wears off with time (rules in economy.js) ----------
 const FT = E.fatigue;
-const fatScale = () => W.admin.fatigue ?? 1; // host setting: 0 = off, 2 = tire twice as fast
+const fatScale = () => (W.admin.war ? 0 : W.admin.fatigue ?? 1); // host setting: 0 = off, 2 = tire twice as fast; always off in World War
 const fatigueOf = (p, now = Date.now()) => (p.fat ? Math.max(0, p.fat - FT.regen * (now - (p.fatAt || now)) / 1000) : 0);
 function tire(p, add, now) {
   p.fat = Math.min(FT.max, fatigueOf(p, now) + add);
@@ -253,6 +259,11 @@ const allianceLands = (al) => al.members.reduce((n, m) => n + landsOf(m).length,
 function freeLands(pid) {
   for (const k of landsOf(pid)) { dropOwner(k); delete W.garrison[k]; delete W.fac[k]; delete W.changed[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; }
   for (const k in W.sieges) if (W.sieges[k].attacker === pid || W.sieges[k].defender === pid) delete W.sieges[k];
+  for (const a of Object.values(W.armies)) if (a.owner === pid) delete W.armies[a.id];
+  for (const b of Object.values(W.battles)) { // their attacks stop; land they were defending fights on as free land
+    if (b.att === pid) delete W.battles[b.country];
+    else if (b.def === pid) b.def = null;
+  }
   delete W.charted[pid];
 }
 function freshStart(p) {
@@ -277,6 +288,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
+  W.armies = {}; W.battles = {};
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
@@ -316,6 +328,211 @@ function whyNotAttackable(pid, key) {
   return null;
 }
 
+// ---------- World War (rules in src/data/war.js) ----------
+// A host toggle (admin "war on|off", or --war at startup), kept in W.admin.war. While it's on, troops live in
+// countries (W.garrison) and each country trains its own. To attack you send an army (W.armies) from one of your
+// countries; it travels by land, sea or air, and when it lands a battle (W.battles) decides who holds the country.
+// Army and battle times are in seconds (Date.now() / 1000), the clock the page's WarView draws them with.
+const warOn = () => !!W.admin.war;
+const nowS = () => Date.now() / 1000;
+const ARMY_MAX = 12; // armies one player can have on the move at once
+const VIA = { land: "by land", sea: "by sea", air: "by air" };
+// a country trains troops up to this many: bigger countries and more Barracks hold more (armies can bring more)
+const warCap = (k) => Math.round(30 + 30 * E.sizeFactor(D.COUNTRY_AREA[k]) + 40 * lvOf(k, "barracks"));
+const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1);
+const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
+const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
+// a player's troops: their own pool in the classic game, every garrison they hold in World War
+const troopsOf = (p) => (warOn() ? landsOf(p.id).reduce((a, k) => a + Math.floor(W.garrison[k] || 0), 0) : p.troops);
+const neutralOf = (k) => WAR.neutralGarrison(D.COUNTRY_AREA[k]);
+const friendlyTo = (pid, k) => W.owner[k] === pid || allied(pid, W.owner[k]);
+function warCtx(pid) {
+  const charted = W.charted[pid] || [];
+  return {
+    land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
+    port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"),
+  };
+}
+// troops coming home: to the country they left if it's still theirs, else their capital, else any land they hold
+function retreat(pid, n, from) {
+  n = Math.floor(n);
+  const p = W.players[pid];
+  if (n <= 0 || !p) return;
+  const k = W.owner[from] === pid ? from : p.home && W.owner[p.home] === pid ? p.home : landsOf(pid)[0];
+  if (!k) return;
+  const b = W.battles[k];
+  if (b && b.def === pid) { b.d += n; b.dStart += n; } else W.garrison[k] = (W.garrison[k] || 0) + n;
+}
+function noRoute(pid, from, to, via) {
+  const name = COUNTRIES[from].name;
+  if (via === "land") return `${name} doesn't border it. Armies march only to a neighbour.`;
+  if (via === "sea") return !lvOf(from, "port") ? `Ships need a Port in ${name}.` : "No sea you've charted touches both coasts.";
+  if (via === "air") return !lvOf(from, "airfield") ? `Planes need an Airfield in ${name}.` : `Too far to fly from ${name}.`;
+  return `Nothing gets there from ${name}: it isn't a neighbour, and no Port on a charted sea or Airfield in range reaches it.`;
+}
+
+function warStart() {
+  W.admin.war = true;
+  W.armies = {}; W.battles = {};
+  const sieges = Object.keys(W.sieges).length;
+  W.sieges = {}; // called off: the defenders keep their land
+  for (const p of Object.values(W.players)) {
+    if (p.home && W.owner[p.home] === p.id && p.troops > 0) { W.garrison[p.home] = (W.garrison[p.home] || 0) + Math.floor(p.troops); p.troops = 0; }
+  }
+  log("World War has begun. Troops now live in countries. Armies travel by land, sea or air, and battles decide who holds the land.");
+  return sieges;
+}
+function warEnd() {
+  const na = Object.keys(W.armies).length, nb = Object.keys(W.battles).length;
+  for (const a of Object.values(W.armies)) retreat(a.owner, a.n, a.back ? a.to : a.from);
+  W.armies = {};
+  for (const b of Object.values(W.battles)) battleHeld(b);
+  W.battles = {};
+  W.admin.war = false;
+  // troops pool again: each country keeps a guard (its capital what it needs), the rest goes back to its owner
+  for (const p of Object.values(W.players)) {
+    let pool = p.troops || 0;
+    for (const k of landsOf(p.id)) {
+      const keep = k === p.home ? capitalNeed(p) : 5, g = W.garrison[k] || 0;
+      if (g > keep) { pool += g - keep; W.garrison[k] = keep; } else W.garrison[k] = Math.floor(g);
+    }
+    p.troops = Math.min(R.troopCap, Math.floor(pool));
+  }
+  log("World War is over. Troops are pooled again and land is taken by naming it.");
+  return [na, nb];
+}
+
+// an army reaches its target: true when it's done (joined a garrison or a battle, or turned back),
+// false when it has to wait at the border for someone else's battle there to end
+function arrive(a, t) {
+  const k = a.to, o = W.owner[k], b = W.battles[k];
+  if (b) {
+    if (a.owner === b.att) { b.a += a.n; b.aStart += a.n; return true; }
+    if (b.def && (a.owner === b.def || allied(a.owner, b.def))) { b.d += a.n; b.dStart += a.n; return true; }
+    return false;
+  }
+  if (o === a.owner || allied(a.owner, o)) { W.garrison[k] = (W.garrison[k] || 0) + a.n; return true; }
+  if (a.back) { retreat(a.owner, a.n, a.to); return true; } // home was lost while they were away
+  const d = W.players[o], att = W.players[a.owner];
+  // a peace, a truce or a new player's protection that started on the way: the army turns round
+  if (d && (Date.now() < (W.admin.peaceUntil || 0) || truceLeft(a.owner, o) || Date.now() < (d.shieldUntil || 0))) {
+    const id = crypto.randomBytes(4).toString("hex");
+    W.armies[id] = { ...a, id, path: a.path.slice().reverse(), from: a.to, to: a.from, dep: t, arr: t + (a.arr - a.dep), back: true };
+    return true;
+  }
+  W.battles[k] = WAR.newBattle({
+    country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) : neutralOf(k),
+    start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
+  });
+  if (d) log(`${att.name} attacked land held by ${d.name}.`);
+  return true;
+}
+// the battle ends with the defenders still holding: they keep whoever is left, the attackers' survivors go home
+function battleHeld(b) {
+  delete W.battles[b.country];
+  if (b.def && W.owner[b.country] === b.def) W.garrison[b.country] = Math.max(1, Math.round(b.d));
+  retreat(b.att, b.a, b.from);
+}
+// the attackers won: the same bookkeeping as a siege that worked (or a claim, for free land)
+function battleWon(b, now) {
+  const k = b.country, a = W.players[b.att], d = W.players[W.owner[k]];
+  delete W.battles[k];
+  if (!a) return;
+  setOwner(k, a.id);
+  W.garrison[k] = Math.max(1, Math.round(b.a));
+  W.happy[k] = d ? E.happyConquered : E.happyStart;
+  delete W.revolts[k]; delete W.sieges[k];
+  W.changed[k] = now;
+  if (!a.home) a.home = k;
+  if (!d) { a.stats.claimed++; bumpMorale(a, "right"); return; }
+  bumpMorale(a, "siegeWon"); bumpMorale(d, "lost");
+  if (W.fac[k]) delete W.fac[k].fort; // the walls don't change sides
+  a.stats.taken++;
+  if (d.home === k) capitalFell(d, k, now);
+  log(`${a.name} won a battle and took a country from ${d.name}.`);
+  if (!landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
+}
+function battleLost(b) {
+  const a = W.players[b.att], d = W.players[b.def];
+  battleHeld(b);
+  bumpMorale(a, "lost");
+  if (!d) return;
+  bumpMorale(d, "defended");
+  d.stats.defended++;
+  if (a) log(`${d.name} held off an attack by ${a.name}.`);
+}
+// arrivals and battles, four times a second; the 1 s clock below sends the numbers out
+let lastWar = Date.now();
+setInterval(() => {
+  const now = Date.now(), dt = Math.min(2, (now - lastWar) / 1000);
+  lastWar = now;
+  if (!warOn() || W.admin.paused) return;
+  const t = now / 1000;
+  let changed = false;
+  for (const a of Object.values(W.armies).sort((x, y) => x.arr - y.arr)) {
+    if (t < a.arr) continue;
+    if (!W.players[a.owner]) { delete W.armies[a.id]; continue; }
+    if (arrive(a, t)) { delete W.armies[a.id]; changed = true; }
+  }
+  for (const b of Object.values(W.battles)) {
+    const o = W.owner[b.country];
+    if (b.def !== (o || null)) { // the land changed hands some other way (a revolt, the host)
+      if (o && (o === b.att || allied(o, b.att))) { delete W.battles[b.country]; retreat(b.att, b.a, b.country); changed = true; continue; }
+      b.def = o || null;
+    }
+    if (!W.players[b.att]) { delete W.battles[b.country]; changed = true; continue; }
+    const r = WAR.step(b, dt);
+    if (b.def) W.garrison[b.country] = b.d;
+    if (r === "att") { battleWon(b, now); changed = true; }
+    else if (r === "def") { battleLost(b); changed = true; }
+  }
+  if (changed) { broadcastSoon(); save(); }
+}, 250);
+
+function warSend(p, { from, to, n, via, answer }) {
+  if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
+  if (!COUNTRIES[from] || W.owner[from] !== p.id) return { ok: false, msg: "Send troops from one of your own countries." };
+  if (!COUNTRIES[to] || to === from) return { ok: false, msg: "Pick where to send them." };
+  if (W.battles[from]) return { ok: false, msg: `${COUNTRIES[from].name} is fighting a battle. Its troops can't leave.` };
+  if (Object.values(W.armies).filter((a) => a.owner === p.id).length >= ARMY_MAX) return { ok: false, msg: `You have ${ARMY_MAX} armies on the move. Wait for one to arrive.` };
+  const have = Math.floor(W.garrison[from] || 0), want = Math.floor(Number(n) || 0);
+  if (want < WAR.minSend) return { ok: false, msg: "Send at least 1 troop." };
+  if (want > have - 1) return { ok: false, msg: `${COUNTRIES[from].name} has ${have} ${have === 1 ? "troop" : "troops"}, and 1 must stay behind.` };
+  const routes = WAR.routes(from, to, warCtx(p.id));
+  const r = via ? routes.find((x) => x.via === via) : routes[0];
+  if (!r) return { ok: false, msg: noRoute(p.id, from, to, via) };
+  if (r.via === "air" && want > r.cap) return { ok: false, msg: `One airlift carries ${r.cap} troops at most.` };
+  const sup = WAR.sendSupplies(want, r.via);
+  if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. This army needs ${sup}. Factories make more.` };
+  const friendly = friendlyTo(p.id, to);
+  let res = null;
+  if (!friendly) { // an attack: name the country, as with a claim
+    if (W.owner[to]) { const why = whyNotAttackable(p.id, to); if (why) return { ok: false, msg: why }; }
+    if (cooling(p, to)) return { ok: false, msg: `Scouts regrouping. ${Math.ceil(cooling(p, to) / 1000)}s.` };
+    res = Answer.check(INDEX, answer, to);
+    if (!res.ok) {
+      const lost = Math.min(have - 1, Math.max(1, Math.ceil(Math.min(want, 40) * R.missPenalty)));
+      W.garrison[from] -= lost;
+      bumpMorale(p, "wrong");
+      return miss(p, to, res, `Wrong name. ${lost} ${lost === 1 ? "troop" : "troops"} deserted from ${COUNTRIES[from].name}.`);
+    }
+    if (!misses[`${p.id}:${to}`]) bumpMorale(p, "right"); // first try
+    delete misses[`${p.id}:${to}`];
+  }
+  const t = nowS(), id = crypto.randomBytes(4).toString("hex");
+  W.armies[id] = { id, owner: p.id, n: want, via: r.via, path: r.path.map(([x, y]) => [x, y]), dep: t, arr: t + r.secs, from, to };
+  W.garrison[from] -= want;
+  p.supplies -= sup;
+  const d = W.players[W.owner[to]];
+  if (!friendly && d) log(`${p.name} sent an army toward land held by ${d.name}.`);
+  return {
+    ok: true, army: id, ...(res ? { grade: graded(to, res) } : {}),
+    msg: `${want} ${want === 1 ? "troop" : "troops"} set off ${VIA[r.via]}${friendly ? ` to ${COUNTRIES[to].name}` : ""}. They arrive in ${Math.round(r.secs)} s.`,
+  };
+}
+const WAR_CLAIM = "World War is on: to take a country, send an army. Select it, pick which of your countries the troops come from, then type its name.";
+const WAR_DEFEND = "World War is on: there are no sieges. When an enemy army reaches your land, name the country to rally your defenders.";
+
 // ---------- moves ----------
 function graded(key, res) { return { key, right: !!res.ok, typed: res.exactKey && res.exactKey !== key ? res.exactKey : null }; }
 
@@ -342,7 +559,7 @@ const moves = {
     const res = Answer.check(INDEX, answer, country);
     if (!res.ok) return miss(p, country, res, "Not quite.");
     setOwner(country, p.id);
-    W.garrison[country] = 5;
+    W.garrison[country] = warOn() ? WAR.startGarrison : 5;
     W.fac[country] = { barracks: 1, ...(COAST[country].length ? { port: 1 } : {}) };
     W.changed[country] = Date.now();
     W.happy[country] = E.happyStart;
@@ -355,6 +572,7 @@ const moves = {
   },
 
   claim(p, { country, answer }) {
+    if (warOn()) return { ok: false, msg: WAR_CLAIM };
     if (!landsOf(p.id).length) return { ok: false, msg: "Found your empire first." };
     if (!COUNTRIES[country]) return { ok: false, msg: "Pick a country." };
     if (W.owner[country] === p.id) return { ok: false, msg: "You already hold that one." };
@@ -408,6 +626,7 @@ const moves = {
   },
 
   defend(p, { country, answer }) {
+    if (warOn()) return { ok: false, msg: WAR_DEFEND };
     const s = W.sieges[country];
     if (!s || (s.defender !== p.id && !allied(p.id, s.defender))) return { ok: false, msg: "No siege there." };
     if (s.tries >= 2) return { ok: false, msg: "The defenders are out of chances." };
@@ -447,6 +666,7 @@ const moves = {
     const l = lvOf(country, type);
     if (l >= (E.maxLevel[type] || 1)) return { ok: false, msg: "Already at its top level." };
     if (type === "port" && !COAST[country].length) return { ok: false, msg: "Landlocked. No port." };
+    if (type === "airfield" && !warOn()) return { ok: false, msg: "Airfields are only used in World War." };
     const cost = facCost(p.id, type, country);
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
     p.gold -= cost;
@@ -455,6 +675,7 @@ const moves = {
   },
 
   reinforce(p, { country, amount }) {
+    if (warOn()) return { ok: false, msg: "World War is on: troops live in countries. Select the country and bring troops in from one of yours." };
     if (W.owner[country] !== p.id) return { ok: false, msg: "Not your land." };
     const n = Math.min(Math.floor(Number(amount) || 0), Math.floor(p.troops), 200 - (W.garrison[country] || 0));
     if (n <= 0) return { ok: false, msg: "No troops to move (garrisons max out at 200)." };
@@ -537,6 +758,7 @@ const moves = {
     al.members.push(p.id);
     delete W.invites[p.id];
     for (const k in W.sieges) if (allied(W.sieges[k].attacker, W.sieges[k].defender)) delete W.sieges[k]; // no fighting inside
+    for (const b of Object.values(W.battles)) if (allied(b.att, b.def)) battleHeld(b);
     log(`${p.name} joined ${al.name}.`);
     return { ok: true, msg: `You joined ${al.name}.` };
   },
@@ -557,10 +779,14 @@ const moves = {
     return { ok: true, msg: `Removed ${t.name}.` };
   },
 
-  send(p, { player, what, amount }) {
+  // { from, to, n, via, answer }: a World War army. { player, what, amount }: a gift to an ally.
+  send(p, b) {
+    if (b.from !== undefined || b.to !== undefined) return warSend(p, b);
+    const { player, what, amount } = b;
     const t = W.players[player];
     if (!t || !allied(p.id, t.id)) return { ok: false, msg: "You can only send to allies." };
     if (what !== "gold" && what !== "troops") return { ok: false, msg: "Send gold or troops." };
+    if (what === "troops" && warOn()) return { ok: false, msg: "World War is on: troops live in countries. Send an army to your ally's land instead." };
     const room = Math.floor((what === "gold" ? R.goldCap : R.troopCap) - t[what]);
     const n = Math.min(Math.floor(Number(amount) || 0), Math.floor(p[what]), room);
     if (n <= 0) return { ok: false, msg: room <= 0 ? `${t.name} can't hold any more ${what}.` : `You don't have ${what} to send.` };
@@ -568,6 +794,28 @@ const moves = {
     t[what] += n;
     log(`${p.name} sent ${n} ${what} to ${t.name}.`);
     return { ok: true, msg: `Sent ${n} ${what} to ${t.name}.` };
+  },
+
+  // World War: name a country where you're fighting to rally your side (once a battle, two tries)
+  rally(p, { country, answer }) {
+    if (!warOn()) return { ok: false, msg: "World War is off, so there are no battles." };
+    const b = W.battles[country];
+    if (!b) return { ok: false, msg: "No battle there." };
+    const side = p.id === b.att ? "a" : b.def && (p.id === b.def || allied(p.id, b.def)) ? "d" : null;
+    if (!side) return { ok: false, msg: "You're not in that battle." };
+    if (b[side + "Rally"]) return { ok: false, msg: "Your side has already rallied in this battle." };
+    if ((b[side + "Tries"] || 0) >= 2) return { ok: false, msg: "Out of chances to rally in this battle." };
+    const res = Answer.check(INDEX, answer, country);
+    if (!res.ok) {
+      b[side + "Tries"] = (b[side + "Tries"] || 0) + 1;
+      bumpMorale(p, "wrong");
+      return { ok: false, msg: b[side + "Tries"] >= 2 ? "Wrong again. No rally in this battle." : "Wrong. One more try.", grade: graded(country, res) };
+    }
+    b[side + "Rally"] = true;
+    bumpMorale(p, "right");
+    const d = W.players[b.def];
+    if (side === "d" && d && d.id !== p.id) log(`${p.name} rallied ${d.name}'s defenders.`);
+    return { ok: true, msg: `Rallied. Your side fights ${WAR.rally} times as hard for the rest of this battle.`, grade: graded(country, res) };
   },
 
   hint(p, { key }) {
@@ -589,7 +837,8 @@ setInterval(() => {
     if (!landsOf(p.id).length) continue;
     const r = rates(p.id), on = online(p.id), f = on ? 1 : R.offlineIncome;
     p.gold = Math.min(R.goldCap, p.gold + r.gold * dt * f);
-    p.troops = Math.min(R.troopCap, p.troops + r.troops * dt * f);
+    if (!warOn()) p.troops = Math.min(R.troopCap, p.troops + r.troops * dt * f);
+    else for (const k of landsOf(p.id)) if (warTraining(k)) W.garrison[k] = Math.min(warCap(k), (W.garrison[k] || 0) + warGrowth(k) * dt * f);
     p.supplies = Math.max(0, Math.min(E.supplyCap, p.supplies + r.supplies * dt * f));
     p.morale = E.clampMorale(p.morale + Math.sign(E.moraleRest - p.morale) * Math.min(Math.abs(E.moraleRest - p.morale), E.moraleDrift * dt));
     if (on) { // moods only move while you're here to see them
@@ -599,7 +848,7 @@ setInterval(() => {
         const t = E.target({ plaza: lvOf(k, "plaza"), hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
         const h = happyOf(k);
         W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
-        if (!revolting && !W.admin.noRebels && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && (W.revoltCool[k] || 0) < now) {
+        if (!revolting && !W.admin.noRebels && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && !W.battles[k] && (W.revoltCool[k] || 0) < now) {
           W.revolts[k] = { country: k, owner: p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: "Its people are too unhappy." };
           revolting = true;
         }
@@ -611,7 +860,7 @@ setInterval(() => {
         p.nextRebel = now + E.rebelCheckMs * (0.7 + 0.6 * Math.random());
         const unhappy = lands.filter((k) => happyOf(k) < 40).length / Math.max(1, lands.length);
         const chance = E.rebelChance({ lands: lands.length, over, unhappy, morale: p.morale, weak });
-        const pool = lands.filter((k) => k !== p.home && !W.sieges[k] && !W.revolts[k] && (W.revoltCool[k] || 0) < now);
+        const pool = lands.filter((k) => k !== p.home && !W.sieges[k] && !W.battles[k] && !W.revolts[k] && (W.revoltCool[k] || 0) < now);
         if (!revolting && !W.admin.noRebels && lands.length >= E.rebelMinLands && pool.length && Math.random() < chance) {
           // the unhappiest, furthest land is most likely to go
           const wts = pool.map((k) => (101 - happyOf(k)) * (1 + E.hopsOf(hops, k) / 3));
@@ -668,7 +917,7 @@ setInterval(() => {
 
 // ---------- live updates ----------
 const playerRow = (p) => ({
-  id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(p.troops), hints: p.hints,
+  id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(troopsOf(p)), hints: p.hints,
   lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
   wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
 });
@@ -695,10 +944,19 @@ function publicState() {
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
     allyMax: ALLY_MAX, paused: !!W.admin.paused, peaceUntil: W.admin.peaceUntil || 0,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL, map: MAP,
-    owner: W.owner, garrison: W.garrison, fac: W.fac, charted: W.charted,
+    owner: W.owner, garrison: Object.fromEntries(Object.entries(W.garrison).map(([k, g]) => [k, Math.floor(g)])), fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
+    // World War: times in seconds on the server's clock (now / 1000)
+    ...(warOn() ? {
+      war: true,
+      armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: a.n, via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}) })),
+      battles: Object.values(W.battles).map((b) => ({
+        country: b.country, att: b.att, def: b.def, a: Math.round(b.a * 10) / 10, d: Math.round(b.d * 10) / 10, aStart: b.aStart, dStart: b.dStart,
+        aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort,
+      })),
+    } : {}),
   };
 }
 function privateState(pid) {
@@ -718,6 +976,8 @@ function privateState(pid) {
     facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])), // new buildings
     upCost: Object.fromEntries(landsOf(pid).filter((k) => W.fac[k]).map((k) => [k, Object.fromEntries(Object.keys(W.fac[k]).filter((t) => FAC[t] && lvOf(k, t)).map((t) => [t, facCost(pid, t, k)]))])), // next levels
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
+    // World War: what each of my countries trains a second, and up to how many
+    ...(warOn() ? { war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }
 // each stream is gzipped when the browser allows it; the shared part is turned into text once per update
@@ -777,7 +1037,7 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(PAGE).pipe(res);
     }
     if (req.method === "GET" && url.pathname === "/api/hello") {
-      return json(res, 200, { ok: true, map: MAP, players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length });
+      return json(res, 200, { ok: true, map: MAP, war: warOn(), players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length });
     }
     if (req.method === "GET" && url.pathname === "/api/stream") {
       const p = byToken(url.searchParams.get("token"));
@@ -837,11 +1097,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 setMap(W.map);
+if (process.argv.includes("--war") && !warOn()) { warStart(); console.log("--war: World War is on."); }
 server.listen(PORT, "0.0.0.0", () => {
   const addrs = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a.address);
   console.log(`Name & Claim world is running.`);
   console.log(`  You:      http://localhost:${PORT}`);
   for (const a of addrs) console.log(`  Friends:  http://${a}:${PORT}   (same Wi-Fi)`);
+  if (warOn()) console.log(`  World War is on (type "war off" to end it).`);
   console.log(`  Map: ${MAP === "full" ? `the entire world, ${TOTAL} countries` : `the study list, ${TOTAL} countries`} (type "map full" or "map study" to switch).`);
   console.log(`  Simulation ${String(W.sim).padStart(2, "0")}, ${endAt()} of ${TOTAL} claimed ends it. Players saved: ${Object.keys(W.players).length}. Ctrl+C to stop; the world is kept in ${path.relative(process.cwd(), SAVE).startsWith("..") ? SAVE : path.relative(process.cwd(), SAVE)}.`);
 });
@@ -864,6 +1126,10 @@ const HELP = `
   income <multiplier>           scale everyone's gold and troop income, 0 to 5 (1 is normal)
   fatigue on|off|<multiplier>   how fast armies tire from taking land, 0 to 5 (1 is normal, off = never)
   rest <name>                   make one player's army fresh again
+  war on|off                    World War: troops live in countries, armies travel by land, sea or air and fight
+                                battles you can watch; you still name a country to attack it (fatigue is off while on).
+                                On: each player's troops move into their capital, sieges are called off.
+                                Off: armies go home, battles end with the defenders holding, troops pool again
   giveall <amount> <gold|troops|hints|supplies|morale>   the same gift to every player
   disband <alliance name>       break up an alliance
   nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
@@ -876,7 +1142,7 @@ const HELP = `
   take <name> <country>         hand a country to a player (it becomes their capital if they have none)
   free <country>                make a country unclaimed
   garrison <country> <troops>   set the troops stationed in a country
-  build <country> <building> [level]  add or upgrade a building: market barracks port fort office factory plaza
+  build <country> <building> [level]  add or upgrade a building: market barracks port fort office factory plaza airfield
                                 (level 0 removes it; "none" clears every building there)
   rebel <name>                  start a rebellion in one of a player's countries
   mood <name> <0-100>           set the happiness of all a player's land (under 15 starts revolts)
@@ -922,6 +1188,8 @@ function shiftTimers(since, d) {
   for (const s of Object.values(W.sieges)) { s.started += d; s.ends += d; }
   for (const v of Object.values(W.revolts)) { v.started += d; v.ends += d; }
   if (W.doom) { W.doom.started += d; W.doom.ends += d; }
+  for (const a of Object.values(W.armies)) { a.dep += d / 1000; a.arr += d / 1000; } // World War clocks are in seconds
+  for (const b of Object.values(W.battles)) b.start += d / 1000;
   for (const p of Object.values(W.players)) { p.shieldUntil = later(p.shieldUntil || 0); if (p.nextRebel) p.nextRebel += d; }
   for (const k in W.changed) if (W.changed[k] + R.recaptureMs > since) W.changed[k] += d;
   for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);
@@ -943,7 +1211,8 @@ const admin = {
     if (W.doomHold) out += `\n  The countdown is held (cancelled by you).`;
     const set = [W.admin.paused ? "PAUSED" : "", W.admin.peaceUntil > Date.now() ? `peace for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min` : "",
       W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : "",
-      fatScale() === 0 ? "fatigue off" : fatScale() !== 1 ? `fatigue x${fatScale()}` : ""].filter(Boolean);
+      fatScale() === 0 ? "fatigue off" : fatScale() !== 1 ? `fatigue x${fatScale()}` : "",
+      warOn() ? `WORLD WAR (${Object.keys(W.armies).length} armies moving, ${Object.keys(W.battles).length} battles)` : ""].filter(Boolean);
     if (set.length) out += `\n  Host settings: ${set.join(", ")}.`;
     if ((W.history || []).length) out += `\n  Past simulations: ` + W.history.map((h) => `${String(h.sim).padStart(2, "0")}: ${(h.winners || [h.winner]).filter(Boolean).join(" & ") || "nobody"}`).join(", ");
     return out;
@@ -953,7 +1222,7 @@ const admin = {
     if (!rows.length) return "  Nobody has joined yet.";
     return "  NAME              LAND   GOLD  TROOPS  WINS  \n" + rows.map((p) =>
       "  " + p.name.padEnd(16) + String(landsOf(p.id).length).padStart(6) + String(Math.floor(p.gold)).padStart(7) +
-      String(Math.floor(p.troops)).padStart(8) + String(p.wins || 0).padStart(6) + (online(p.id) ? "  online" : "")).join("\n");
+      String(Math.floor(troopsOf(p))).padStart(8) + String(p.wins || 0).padStart(6) + (online(p.id) ? "  online" : "")).join("\n");
   },
   alliances() {
     const list = Object.values(W.alliances);
@@ -969,20 +1238,25 @@ const admin = {
       `  ${p.name}${online(p.id) ? " (online)" : " (offline)"}, joined ${ago(p.joined || W.created)} ago, ${p.wins || 0} simulations won`,
       `  Capital: ${p.home ? `${COUNTRIES[p.home].name}, garrison ${W.garrison[p.home] || 0} of ${capitalNeed(p)} needed` : "none"}`,
       `  Land: ${lands.length} (limit ${adminCap(p.id)})${lands.length ? ": " + lands.map((k) => COUNTRIES[k].name).join(", ") : ""}`,
-      `  Gold ${Math.floor(p.gold)} (+${r.gold.toFixed(1)}/s), troops ${Math.floor(p.troops)} (+${r.troops.toFixed(1)}/s), supplies ${Math.floor(p.supplies)} (${r.supplies >= 0 ? "+" : ""}${r.supplies.toFixed(2)}/s), hints ${p.hints}`,
+      `  Gold ${Math.floor(p.gold)} (+${r.gold.toFixed(1)}/s), troops ${Math.floor(troopsOf(p))}${warOn() ? " in garrisons" : ""} (+${r.troops.toFixed(1)}/s), supplies ${Math.floor(p.supplies)} (${r.supplies >= 0 ? "+" : ""}${r.supplies.toFixed(2)}/s), hints ${p.hints}`,
       `  Morale ${Math.round(p.morale)}, average happiness ${avg}, seas charted ${(W.charted[p.id] || []).length}, army ${FT.word(fatigueOf(p)).toLowerCase()} (fatigue ${Math.round(fatigueOf(p))})`,
       `  Alliance: ${al ? al.name + (al.leader === p.id ? " (leader)" : "") : "none"}${Date.now() < (p.shieldUntil || 0) ? `   Protected for ${Math.ceil((p.shieldUntil - Date.now()) / 60e3)} more min` : ""}`,
     ];
     const rv = Object.values(W.revolts).filter((v) => v.owner === p.id);
+    if (warOn()) {
+      const ar = Object.values(W.armies).filter((a) => a.owner === p.id), bt = Object.values(W.battles).filter((b) => b.att === p.id || b.def === p.id);
+      lines.push(`  World War: ${ar.length} ${ar.length === 1 ? "army" : "armies"} moving (${ar.reduce((n, a) => n + a.n, 0)} troops), ${bt.length} ${bt.length === 1 ? "battle" : "battles"}`);
+    }
     if (rv.length) lines.push(`  ${rv[0].rebellion ? "Rebellion" : "Revolt"} going on in ${COUNTRIES[rv[0].country].name}`);
     return lines.join("\n");
   },
   land(...words) {
     const c = findCountry(words); if (c.err) return "  " + c.err;
     const k = c.k, o = W.players[W.owner[k]], f = W.fac[k] || {}, b = Object.keys(f).filter((x) => lvOf(k, x)).map((x) => (lvOf(k, x) > 1 ? `${x} ${lvOf(k, x)}` : x));
-    if (!o) return `  ${COUNTRIES[k].name} is unclaimed.`;
+    const bt = W.battles[k], fight = bt ? `\n  Battle: ${(W.players[bt.att] || {}).name || "?"} ${Math.round(bt.a)} against ${bt.def ? (W.players[bt.def] || {}).name : "the defenders"} ${Math.round(bt.d)}.` : "";
+    if (!o) return `  ${COUNTRIES[k].name} is unclaimed.${warOn() ? ` About ${neutralOf(k)} defenders would fight for it.` : ""}` + fight;
     const s = W.sieges[k], v = W.revolts[k];
-    return `  ${COUNTRIES[k].name}: held by ${o.name}${o.home === k ? " (their capital)" : ""}. Garrison ${W.garrison[k] || 0}, happiness ${Math.round(happyOf(k))}` +
+    return `  ${COUNTRIES[k].name}: held by ${o.name}${o.home === k ? " (their capital)" : ""}. Garrison ${Math.floor(W.garrison[k] || 0)}, happiness ${Math.round(happyOf(k))}` + fight +
       `, buildings: ${b.length ? b.join(", ") : "none"}.` + (s ? `\n  Under siege by ${(W.players[s.attacker] || {}).name}, ${Math.max(0, Math.ceil((s.ends - Date.now()) / 1000))} s left.` : "") +
       (v ? `\n  ${v.rebellion ? "Rebellion" : "Revolt"}, ${Math.max(0, Math.ceil((v.ends - Date.now()) / 1000))} s left.` : "");
   },
@@ -1025,6 +1299,7 @@ const admin = {
     if (x == null || !(v >= 0 && v <= 5)) return `  Usage: fatigue on|off|<multiplier>   0 to 5, 1 is normal (now ${fatScale() ? `x${fatScale()}` : "off"})`;
     W.admin.fatigue = v;
     if (!v) for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; }
+    if (warOn()) return `  Saved: army fatigue will be ${v ? `x${v}` : "off"} once World War ends. It stays off while the war is on.`;
     log(!v ? "The host turned army fatigue off. Armies never tire." : v === 1 ? "Army fatigue is back to normal." : `The host set army fatigue to x${v}.`);
     return !v ? "  Army fatigue is off: no rests, no failed takes." : `  Army fatigue is x${v}${v > 1 ? ": armies tire faster" : v < 1 ? ": armies tire slower" : " (normal)"}.`;
   },
@@ -1032,6 +1307,18 @@ const admin = {
     const f = findPlayer(words.join(" ")); if (f.err) return "  " + f.err;
     f.p.fat = 0; f.p.restUntil = 0;
     return `  ${f.p.name}'s army is fresh again.`;
+  },
+  war(arg) {
+    if (arg !== "on" && arg !== "off") return `  Usage: war on|off   (now ${warOn() ? `on: ${Object.keys(W.armies).length} armies moving, ${Object.keys(W.battles).length} battles` : "off"})`;
+    if (arg === "on") {
+      if (warOn()) return "  World War is already on.";
+      const n = warStart();
+      return `  World War is on. Each player's troops moved into their capital${n ? `, and ${n} ${n === 1 ? "siege was" : "sieges were"} called off` : ""}. Army fatigue is off while it lasts.`;
+    }
+    if (!warOn()) return "  World War is already off.";
+    const [na, nb] = warEnd();
+    return `  World War is off. ${na} ${na === 1 ? "army" : "armies"} went home and ${nb} ${nb === 1 ? "battle" : "battles"} ended with the defenders holding.` +
+      "\n  Each country kept a guard (capitals what they need); the rest of the troops went back to their owners.";
   },
   income(x) {
     const v = Number(x);
@@ -1045,7 +1332,10 @@ const admin = {
     if (!isFinite(n) || !["gold", "troops", "hints", "supplies", "morale"].includes(what)) return "  Usage: giveall <amount> <gold|troops|hints|supplies|morale>";
     const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99, supplies: E.supplyCap, morale: 100 }[what];
     const all = Object.values(W.players);
-    for (const p of all) p[what] = Math.max(0, Math.min(cap, p[what] + n));
+    for (const p of all) {
+      if (what === "troops" && warOn()) { if (p.home && W.owner[p.home] === p.id) W.garrison[p.home] = Math.max(0, (W.garrison[p.home] || 0) + n); continue; }
+      p[what] = Math.max(0, Math.min(cap, p[what] + n));
+    }
     log(`The host ${n >= 0 ? "gave everyone" : "took from everyone"} ${Math.abs(n)} ${what}.`);
     return `  Done for ${all.length} ${all.length === 1 ? "player" : "players"}.`;
   },
@@ -1056,6 +1346,7 @@ const admin = {
     if (prev === f.p) return `  ${f.p.name} already holds ${COUNTRIES[k].name}.`;
     if (prev && prev.home === k) prev.home = landsOf(prev.id).filter((x) => x !== k).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
     delete W.sieges[k]; delete W.revolts[k];
+    if (W.battles[k]) { const bt = W.battles[k]; delete W.battles[k]; retreat(bt.att, bt.a, bt.from); }
     setOwner(k, f.p.id);
     W.garrison[k] = Math.max(5, W.garrison[k] || 0);
     W.happy[k] = E.happyStart;
@@ -1069,6 +1360,7 @@ const admin = {
     const k = c.k, prev = W.players[W.owner[k]];
     if (!prev) return `  ${COUNTRIES[k].name} is already unclaimed.`;
     dropOwner(k); delete W.garrison[k]; delete W.fac[k]; delete W.happy[k]; delete W.revolts[k]; delete W.festCool[k]; delete W.sieges[k];
+    if (W.battles[k]) { const bt = W.battles[k]; delete W.battles[k]; retreat(bt.att, bt.a, bt.from); }
     W.changed[k] = Date.now();
     if (prev.home === k) prev.home = landsOf(prev.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
     log(`The host freed ${COUNTRIES[k].name}.`);
@@ -1080,6 +1372,7 @@ const admin = {
     const c = findCountry(words); if (c.err) return "  " + c.err;
     if (!W.owner[c.k]) return `  ${COUNTRIES[c.k].name} is unclaimed.`;
     W.garrison[c.k] = Math.floor(v);
+    if (W.battles[c.k] && W.battles[c.k].def) W.battles[c.k].d = Math.floor(v);
     return `  ${COUNTRIES[c.k].name} now has ${Math.floor(v)} troops.`;
   },
   build(...args) {
@@ -1149,12 +1442,18 @@ const admin = {
     const n = Number(amount);
     if (!isFinite(n) || !["gold", "troops", "hints", "supplies", "morale"].includes(what)) return "  Usage: give <name> <amount> <gold|troops|hints|supplies|morale>";
     const cap = { gold: R.goldCap, troops: R.troopCap, hints: 99, supplies: E.supplyCap, morale: 100 }[what];
+    if (what === "troops" && warOn()) { // World War: troops live in countries, so they go to the capital
+      const h = f.p.home;
+      if (!h || W.owner[h] !== f.p.id) return `  ${f.p.name} has no capital to send troops to.`;
+      W.garrison[h] = Math.max(0, (W.garrison[h] || 0) + n);
+      return `  ${COUNTRIES[h].name} (${f.p.name}'s capital) now has ${Math.floor(W.garrison[h])} troops.`;
+    }
     f.p[what] = Math.max(0, Math.min(cap, f.p[what] + n));
     return `  ${f.p.name} now has ${Math.floor(f.p[what])} ${what}.`;
   },
   rebel(name) {
     const f = findPlayer(name); if (f.err) return "  " + f.err;
-    const pool = landsOf(f.p.id).filter((k) => k !== f.p.home && !W.revolts[k] && !W.sieges[k]);
+    const pool = landsOf(f.p.id).filter((k) => k !== f.p.home && !W.revolts[k] && !W.sieges[k] && !W.battles[k]);
     if (!pool.length) return `  ${f.p.name} has no land that can rebel (capitals never do).`;
     const k = pool[Math.floor(Math.random() * pool.length)], now = Date.now();
     W.revolts[k] = { country: k, owner: f.p.id, started: now, ends: now + E.revoltMs, tries: 0, cause: "Rebels have risen up.", rebellion: true };

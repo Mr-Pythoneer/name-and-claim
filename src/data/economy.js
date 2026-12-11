@@ -109,7 +109,7 @@
     },
 
     // --- building levels: a building is stored as its level (old saves hold 1 or true) ---
-    maxLevel: { market: 10, barracks: 10, factory: 10, plaza: 10, office: 5, fort: 3, port: 1 },
+    maxLevel: { market: 10, barracks: 10, factory: 10, plaza: 10, office: 5, fort: 3, port: 1, airfield: 3 }, // airfield: World War only
     lv(v) { return v === true ? 1 : Math.max(0, Math.floor(Number(v) || 0)); },
     levelOf(f, type) { return E.lv((f || {})[type]); },
     // the next level costs half as much again as the one before; more of the same building elsewhere costs 15% more each

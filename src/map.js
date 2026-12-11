@@ -75,6 +75,7 @@
     const countryLayer = el("g", { class: "countries" }, root);
     const ringLayer = el("g", { class: "rings" }, root);
     const waterLayer = el("g", { class: "waters" }, root);
+    const unitLayer = el("g", { class: "units" }, root); // World War armies and battles (src/warview.js)
     const pingLayer = el("g", { class: "pings" }, root);
 
     const cPaths = {}, rings = {}, wMarks = {};
@@ -197,6 +198,8 @@
       starts.delete(e.pointerId);
       if (ptrs.size === 0) {
         if (!moved && downTarget && e.type === "pointerup") {
+          const pk = downTarget.closest && downTarget.closest("[data-pick]"); // anything with its own click action
+          if (pk && pk._pick) { pk._pick(); downTarget = null; pinchD = 0; return; }
           const w = downTarget.closest && downTarget.closest("[data-water]");
           const c = downTarget.closest && downTarget.closest("[data-key]");
           if (w && opts.onWater) opts.onWater(w.getAttribute("data-water"));
@@ -250,6 +253,7 @@
         return ll && isFinite(ll[0]) && isFinite(ll[1]) && d3.geoContains({ type: "Sphere" }, ll) ? ll : null;
       },
       get zoom() { return k; },
+      unitLayer,
       setCountry(key, attrs) {
         const nodes = [cPaths[key], rings[key]].filter(Boolean);
         for (const n of nodes) for (const a in attrs) {
@@ -286,7 +290,7 @@
       boundsOf(keys) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const key of keys) {
-          const [[a, b], [c, d]] = G.countries[key].bounds;
+          const [[a, b], [c, d]] = G.countries[key].bigBounds;
           // skip shapes that wrap around the map edge (Russia's far east, Fiji-like islands)
           if (c - a > W * 0.6) continue;
           x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, d);
@@ -309,13 +313,14 @@
         setTimeout(() => g.remove(), ms);
       },
       // a pulsing red marker on a country in trouble; it stays until the returned function is called (or ms runs out)
-      alarm(xy, text, ms = 20000) {
+      // o.below puts the label under the dot (World War battles draw their close-up above the country)
+      alarm(xy, text, ms = 20000, o = {}) {
         const g = el("g", { class: "ping alarm", transform: `translate(${xy[0]},${xy[1]})` }, pingLayer);
         const inner = el("g", { class: "pi", transform: `scale(${1 / Math.pow(k, 0.85)})` }, g);
         for (let i = 0; i < 2; i++) el("circle", { r: 16, class: "ring" + (i ? " r2" : "") }, inner);
         el("circle", { r: 5, class: "dot" }, inner);
         if (text) {
-          const t = el("text", { x: 0, y: -24, "text-anchor": "middle" }, inner);
+          const t = el("text", { x: 0, y: o.below ? 34 : -24, "text-anchor": "middle" }, inner);
           t.textContent = text;
           const bb = t.getBBox();
           inner.insertBefore(el("rect", { x: bb.x - 5, y: bb.y - 2, width: bb.width + 10, height: bb.height + 4, rx: 2 }, inner), t);

@@ -1,0 +1,66 @@
+/* World War mode: armies on the move and battles (src/warview.js) */
+.units { pointer-events: none; }
+.units .bmark { pointer-events: all; cursor: pointer; }
+
+.war-route { fill: none; stroke-width: 1.3; stroke-dasharray: 5 4; opacity: .55; vector-effect: non-scaling-stroke; }
+.war-route.mine { opacity: .9; }
+.war-route.via-air { stroke-dasharray: 2 4; }
+.war-dest { opacity: .9; }
+
+.army .hull { fill: var(--c); stroke: #06121c; stroke-width: .8; }
+.army .track { fill: #06121c; opacity: .8; }
+.army .turret { fill: var(--c); stroke: #06121c; stroke-width: .8; filter: brightness(1.25); }
+.army .gun { stroke: #06121c; stroke-width: 1.6; stroke-linecap: round; }
+.army.via-sea .gun { stroke-width: 1.2; }
+.army text.n { font: 700 7.5px/1 ui-monospace, "SF Mono", Menlo, monospace; fill: #e8f4ff; paint-order: stroke; stroke: #06121c; stroke-width: 2.2px; }
+.army.loading .rot { animation: war-load 0.9s ease-in-out infinite; }
+@keyframes war-load { 50% { opacity: .35; } }
+
+.battle .bdetail { display: none; }
+.battle.open .bdetail { display: inline; }
+.battle.open .bmark { display: none; }
+.bmark .bring { fill: none; stroke: #ff5a3c; stroke-width: 1.4; transform-origin: center; animation: war-ring 1.4s ease-out infinite; }
+.bmark .bdisc { fill: #1a0700; stroke: #ff5a3c; stroke-width: 1.4; }
+.bmark .swords { stroke: #ffd2c4; stroke-width: 1.6; stroke-linecap: round; fill: none; }
+.bmark .bar { stroke: #06121c; stroke-width: .5; }
+@keyframes war-ring { from { transform: scale(.7); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+
+.bdetail .panel { fill: rgba(4, 11, 18, .9); stroke: #ff5a3c; stroke-width: 1; }
+.bdetail .field { fill: #0c1d14; stroke: rgba(255, 255, 255, .08); }
+.bdetail text { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.bdetail .btitle { font-size: 8px; letter-spacing: .14em; fill: #ff8a6c; font-weight: 700; }
+.bdetail .bname { font-size: 8.5px; font-weight: 700; }
+.bdetail .bcount { font-size: 13px; font-weight: 700; }
+.bdetail .brally { font-size: 6.5px; letter-spacing: .1em; fill: #ffd27a; font-weight: 700; }
+.bdetail .ranks rect { stroke: rgba(0, 0, 0, .55); stroke-width: .5; }
+.bdetail .front { fill: none; stroke: #ffb347; stroke-width: 1.2; opacity: .85; }
+.bdetail .tracer { stroke-width: .8; stroke-linecap: round; }
+.bdetail .boom { fill: #ffd27a; stroke: #ff5a3c; stroke-width: .8; transform-box: fill-box; transform-origin: center; animation: war-boom .6s ease-out forwards; }
+@keyframes war-boom { from { transform: scale(.3); opacity: 1; } to { transform: scale(2.2); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .bmark .bring, .army.loading .rot, .bdetail .boom { animation: none; }
+}
+.bdetail .bpin { fill: #ff5a3c; }
+
+/* solo war */
+.war-tag { color: #ff8a6c; border-color: rgba(255, 90, 60, .5); margin-left: -2px; }
+.choice.slim.rules { grid-template-columns: repeat(2, 1fr); margin-top: 6px; }
+.screen .rules-note { margin: 6px 0 0; font-size: 13px; min-height: 2.6em; }
+#panel .war-battle { margin: 8px 0 4px; padding: 7px 9px; border: 1px solid rgba(255, 90, 60, .5); background: rgba(40, 8, 4, .55); }
+#panel .wb-h, #panel .wo-h { font: 700 11px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--sim); margin-bottom: 3px; }
+#panel .war-battle .wb-h { color: #ff8a6c; }
+#panel .wb-row { display: flex; justify-content: space-between; font: 13px var(--mono); color: #e4f6fa; }
+#panel .war-moves { margin: 6px 0; padding-left: 16px; font-size: 12.5px; color: var(--sim-2); }
+#panel .war-moves .bad { color: #ff9a7a; }
+#panel .war-order { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--sim-line); }
+#panel .war-pick { display: grid; gap: 4px; margin-top: 4px; }
+#panel .war-pick button { text-align: left; padding: 6px 9px; }
+#panel .war-pick button b { font: 700 12.5px var(--mono); text-transform: uppercase; letter-spacing: .5px; }
+#panel .war-pick small, #panel .war-amt small, #panel .war-via small { font-family: var(--mono); font-size: 11px; color: var(--sim-2); }
+#panel .war-via, #panel .war-amt { margin-top: 6px; }
+#panel .war-via button, #panel .war-amt button { padding: 5px 4px; font-size: 12px; text-align: center; }
+#panel .war-pick button.on, #panel .war-via button.on, #panel .war-amt button.on { border-color: var(--sim); box-shadow: inset 3px 0 0 var(--sim); background: rgba(92, 211, 234, .1); }
+#alert[data-kind="incoming"] .alert-bar i { background: #ffb347; }
+/* narrow screens: the WORLD WAR tag takes the SIM tag's place so the top bar stays on one line */
+@media (max-width: 1180px) { .brand:has(#war-tag:not([hidden])) .sim-tag:not(.war-tag) { display: none; } }

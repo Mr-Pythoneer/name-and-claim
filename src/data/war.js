@@ -1,0 +1,131 @@
+// World War rules, shared by the page (solo and the shared world) and the server.
+// Troops live in countries. To attack you send an army from one of your countries; it travels across the map by
+// land, by sea or by air, and when it arrives a battle runs for a while instead of the country flipping at once.
+// Distances are in map units (src/map.js draws the world 1000 wide); COUNTRY_XY / WATER_XY come from src/data/geo.js.
+(function () {
+  const E = window.ECON;
+  const XY = () => window.COUNTRY_XY || {};
+  const WXY = () => window.WATER_XY || {};
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  const WAR = {
+    // map units a second, and seconds to get going (loading ships, fuelling planes)
+    speed: { land: 3.2, sea: 6, air: 20 },
+    mobilize: { land: 2, sea: 4, air: 3 },
+    airRange: 260,                       // an Airfield reaches this far
+    airCap(level) { return 12 * Math.max(1, level); }, // troops one airlift can carry
+    minSend: 1,
+    airfield: { name: "Airfield", cost: 50, desc: "Lets armies fly from here: fast, but short range and small loads", war: true },
+
+    // what sending costs in supplies: food, fuel and ships
+    sendSupplies(n, via) { return Math.ceil(n * 0.15 + (via === "sea" ? 2 : via === "air" ? 4 : 0)); },
+
+    // troops guarding an unclaimed country: bigger countries have more people to fight back
+    neutralGarrison(area) { return Math.round(4 + 7 * E.sizeFactor(area || 150000)); },
+    // a freshly founded capital
+    startGarrison: 15,
+    // each country grows its own troops (its yield plus its Barracks); the shared world uses the same numbers
+    growth(yieldTroops, barracksLevel) { return yieldTroops + E.barracksTroops(barracksLevel) * 0.6; },
+
+    // ---- routes ----
+    // ways an army can get from `from` to `to`. ctx: { land(a) -> Set of neighbours, coasts(k) -> [water keys],
+    // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level }
+    routes(from, to, ctx) {
+      const out = [];
+      const a = XY()[from], b = XY()[to];
+      if (!a || !b || from === to) return out;
+      if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b]));
+      if (ctx.port(from)) {
+        const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
+        let best = null;
+        for (const w of shared) {
+          const pts = WXY()[w] || [];
+          if (!pts.length) continue;
+          // sail out to one marker and in from another (or the same one), whichever trip is shortest
+          let path = null, len = Infinity;
+          for (const p1 of pts) for (const p2 of pts) {
+            const l = dist(a, p1) + dist(p1, p2) + dist(p2, b);
+            if (l < len) { len = l; path = p1 === p2 ? [a, p1, b] : [a, p1, p2, b]; }
+          }
+          // a big ocean's markers sit mid-ocean; for two nearby coasts, bow out toward the sea instead of crossing it
+          const direct = dist(a, b);
+          if (len > direct * 1.6) {
+            const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            const m = pts.reduce((q, p) => (dist(p, mid) < dist(q, mid) ? p : q));
+            const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
+            path = [a, [mid[0] + (m[0] - mid[0]) * pull, mid[1] + (m[1] - mid[1]) * pull], b];
+          }
+          const r = WAR.route("sea", path, w);
+          if (!best || r.secs < best.secs) best = r;
+        }
+        if (best) out.push(best);
+      }
+      const af = ctx.airfield(from);
+      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b]), cap: WAR.airCap(af) });
+      return out.sort((x, y) => x.secs - y.secs);
+    },
+    route(via, path, water) {
+      let d = 0;
+      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      return { via, path, water: water || null, dist: d, secs: Math.round((WAR.mobilize[via] + d / WAR.speed[via]) * 10) / 10 };
+    },
+
+    // where an army is at time t (seconds on the same clock as dep/arr): [x, y, heading in degrees]
+    posAt(army, t) {
+      const p = army.path;
+      const go = WAR.mobilize[army.via];
+      const total = Math.max(0.001, army.arr - army.dep - go);
+      const f = Math.max(0, Math.min(1, (t - army.dep - go) / total));
+      let L = 0;
+      const seg = [];
+      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      let want = f * L;
+      for (let i = 0; i < seg.length; i++) {
+        if (want <= seg[i] || i === seg.length - 1) {
+          const u = seg[i] ? Math.min(1, want / seg[i]) : 1;
+          const [x0, y0] = p[i], [x1, y1] = p[i + 1];
+          return [x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, Math.atan2(y1 - y0, x1 - x0) * 180 / Math.PI];
+        }
+        want -= seg[i];
+      }
+      const e = p[p.length - 1];
+      return [e[0], e[1], 0];
+    },
+
+    // ---- battles ----
+    // b = { country, att, def (owner id or null for unclaimed), a, d (troops), aStart, dStart, start,
+    //       fort (level), aMorale, dMorale, aRally, dRally (true once that side named the country) }
+    newBattle(o) {
+      return { a: 0, d: 0, fort: 0, aMorale: E.moraleRest, dMorale: E.moraleRest, aRally: false, dRally: false, ...o, aStart: o.a, dStart: o.d };
+    },
+    power(b) {
+      const morale = (m) => 1 / E.costMult(m);          // 1.33 at 100 morale, 0.73 at 0
+      const ap = morale(b.aMorale) * (b.aRally ? WAR.rally : 1);
+      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (WAR.defend + WAR.fortBonus * (b.fort || 0));
+      return { ap, dp };
+    },
+    rally: 1.5,       // naming the country mid-battle: that side fights this much harder for the rest of it
+    defend: 1.25,     // dug-in defenders
+    fortBonus: 0.3,   // per Fort level
+    lossRate: 0.05,   // share of the enemy's strength lost each second
+    // advance a battle by dt seconds; returns "att", "def" or null while it goes on
+    step(b, dt) {
+      const { ap, dp } = WAR.power(b);
+      const hitA = Math.max(0.35, WAR.lossRate * b.d * dp) * dt; // what the attackers lose
+      const hitD = Math.max(0.35, WAR.lossRate * b.a * ap) * dt;
+      b.a = Math.max(0, b.a - hitA);
+      b.d = Math.max(0, b.d - hitD);
+      if (b.d < 0.5) { b.d = 0; return "att"; }
+      if (b.a < 0.5) { b.a = 0; return "def"; }
+      return null;
+    },
+    // a rough guess for the order screen: who wins, and roughly how long it takes
+    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest } = {}) {
+      const b = WAR.newBattle({ a, d, fort, aMorale, dMorale });
+      let t = 0, r = null;
+      while (!r && t < 600) { r = WAR.step(b, 0.5); t += 0.5; }
+      return { win: r === "att", secs: t, left: Math.round(r === "att" ? b.a : b.d) };
+    },
+  };
+  window.WAR = WAR;
+})();
