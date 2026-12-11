@@ -81,6 +81,12 @@ Rules (all the numbers live at the top of `server/server.js`):
 - **Capitals can fall.** Once you hold 6 countries, others can besiege your capital. If it falls, your morale drops
   by 20, all your land loses 25 happiness, and unhappy countries 3 or more steps from it break away. Your
   best-defended country becomes the new capital. Small players can bring down a big one this way.
+- **Armies get tired.** Every country you take adds army fatigue: 12 plus 0.8 per country you hold, and half as much
+  again for an attack. It wears off at 1 point a second and shows in the top bar. From 30 your soldiers must rest
+  between takes (up to about 20 s), claims cost more and sieges run slower. From 60 a take can fall back even with the
+  right name: the troops are spent and you get nothing (33% at 90). At 100 they can't attack at all until they recover.
+  Defending, calming revolts and moving troops never tire them. A player who knows every name now takes about 14
+  countries in 3 minutes instead of 30 a minute, and slows down further as the empire grows.
 - There's no player limit. The first 16 players get hand-picked colours, then new colours are generated.
   Load test on an M4 MacBook Air (`node tools/loadtest.js <players> <port>`, each fake player moving every 3-5 s):
   about 3 KB/s of upload per player at any size (updates are gzipped, at most 5 a second). 250 players used half a
@@ -109,6 +115,8 @@ Type these into the terminal where the server is running (`help` lists them):
 | `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
+| `fatigue on\|off\|<multiplier>` | how fast armies tire from taking land, 0 to 5 (1 is normal, `off` turns it off) |
+| `rest <name>` | make one player's army fresh again |
 | `giveall <amount> <gold\|troops\|hints\|supplies\|morale>` | the same gift to every player |
 | `disband <alliance name>` | break up an alliance |
 | `nuke [seconds]` | start the nuclear-war countdown now (default 60 s) |

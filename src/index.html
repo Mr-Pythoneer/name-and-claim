@@ -17,6 +17,7 @@
   <symbol id="i-land" viewBox="0 0 16 16"><path d="M3 13V2.5M3 3h8.5l-2 3 2 3H3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-supply" viewBox="0 0 16 16"><path d="M2 13.5V7l3.5 2.2V7L9 9.2V4h3.5v9.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
   <symbol id="i-morale" viewBox="0 0 16 16"><path d="M4 14.5V1.8M4 2.4h8l-1.8 2.6L12 7.6H4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M6.5 5h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-army" viewBox="0 0 16 16"><rect x="1.8" y="4.5" width="11" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M14.2 7v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 7v2M6.5 7v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-water" viewBox="0 0 16 16"><path d="M1.5 6c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8M1.5 10.5c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -30,6 +31,7 @@
       <div class="stat" title="Morale: rises when you answer right and win fights, falls when you miss or lose land. High morale makes attacks cheaper and faster"><svg><use href="#i-morale"/></svg><b id="s-morale">60</b><small id="s-morale-w"></small></div>
       <div class="stat" title="Hint tokens"><svg><use href="#i-hint"/></svg><b id="s-hints">0</b></div>
       <div class="stat" id="stat-lands" title="Countries you hold, and how many you can run before people get unhappy (raise it with Map Offices)"><svg><use href="#i-land"/></svg><b id="s-lands">0</b><small id="s-lands-t"></small><small id="s-admin"></small></div>
+      <div class="stat" id="stat-army" hidden title="Army: every country you take tires it, and it recovers with time. A tired army pays more and must rest between takes, a worn-out one can fall back, and an exhausted one can't attack. Defending never tires it"><svg><use href="#i-army"/></svg><b id="s-army">0</b><small id="s-army-r"></small></div>
       <div class="stat" title="Bodies of water you have charted"><svg><use href="#i-water"/></svg><b id="s-waters">0</b><small id="s-waters-t"></small></div>
     </div>
     <div class="hud-btns">

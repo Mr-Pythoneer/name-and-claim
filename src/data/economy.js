@@ -35,6 +35,24 @@
       return Math.max(0, Math.min(100, E.happyBase + E.plazaAt(E.lv(plaza)) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
     },
 
+    // --- shared world: army fatigue, so nobody can sweep the map in a few minutes ---
+    // Every take tires your army (more with a bigger empire, more for attacks). It wears off with time.
+    // Tired: dearer and slower, and you must rest between takes. Worn out: takes can fail. Exhausted: no takes at all.
+    // Defending (breaking sieges, calming revolts, moving troops) never tires you and is never blocked.
+    fatigue: {
+      perTake(lands, attack) { return (12 + 0.8 * lands) * (attack ? 1.5 : 1); }, // 10 lands: 20 a claim, 30 an attack
+      regen: 1,                 // points a second
+      max: 120,
+      tired: 30,                // from here: rest between takes, dearer, slower sieges
+      failFrom: 60,             // from here: a take can fail
+      exhausted: 100,           // at or past this: no takes until it drops below
+      costMult(f) { return 1 + Math.max(0, f - 30) / 100; },        // up to x1.7
+      siegeMult(f) { return 1 + Math.max(0, f - 30) / 70; },        // up to x2 the siege time
+      failChance(f) { return Math.max(0, Math.min(0.45, (f - 60) / 90)); }, // 0 at 60, 33% at 90
+      restSec(f) { return f <= 30 ? 0 : Math.round((f - 30) / 4); }, // rest after a take: 60 -> 8 s, 90 -> 15 s
+      word(f) { return f >= 100 ? "Exhausted" : f >= 60 ? "Worn out" : f >= 30 ? "Tired" : "Fresh"; },
+    },
+
     // --- shared world: big empires need a strong capital, and rebel more ---
     capitalNeed(lands) { return 5 + 2 * lands; }, // troops stationed in your capital
     capitalWeak: 12,          // happiness lost everywhere while the capital is under-garrisoned

@@ -109,6 +109,7 @@
     ui.skip.hidden = true;
     ui.hint.hidden = false;
     $("#players").hidden = false;
+    $("#stat-army").hidden = false;
     $("#s-lands-t").textContent = "/" + Object.keys(N.COUNTRIES).length;
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
     sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3;
@@ -143,6 +144,7 @@
     active = false;
     document.body.classList.remove("world");
     $("#players").hidden = true;
+    $("#stat-army").hidden = true;
     $("#alert").hidden = true;
     $("#btn-surrender").hidden = true;
     $("#btn-ally").hidden = true;
@@ -174,10 +176,22 @@
     const a = myPlayer(), d = player(defId), R = pub.rules;
     if (!a || !d || !R.siegeMin) return R.siegeMs;
     const m = me ? ECON.siegeMult(me.morale) : 1;
-    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)) * m)) / 100) * 100;
+    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)) * m)) * FT.siegeMult(fatNow()) / 100) * 100;
   }
   // what a claim costs me right now: troops scaled by morale, plus supplies
-  const troopCost = (base) => (me ? Math.ceil(base * me.costMult) : base);
+  // army fatigue (rules in economy.js): it wears off between server updates, so work it out here
+  const FT = ECON.fatigue;
+  const ARMY_TIP = "Every country you take tires your army, and it recovers with time. From 30 it must rest between takes and pays more; from 60 a take can fall back; at 100 it can't attack. Defending never tires it.";
+  const fatNow = () => (me && me.fatigueOn && me.fat ? Math.max(0, me.fat - FT.regen * (now() - me.fatAt) / 1000) : 0);
+  const restLeft = () => (me && me.fatigueOn ? Math.max(0, Math.ceil((me.restUntil - now()) / 1000)) : 0);
+  function armyBlock() { // why I can't take land right now, or ""
+    const f = fatNow();
+    if (f >= FT.exhausted) return `<b>Exhausted:</b> your soldiers can't take land for ${Math.ceil((f - FT.exhausted + 1) / FT.regen)} s. You can still defend.`;
+    if (restLeft()) return `<b>Resting:</b> your soldiers need ${restLeft()} s before the next take.`;
+    return "";
+  }
+  const armyRisk = () => { const c = FT.failChance(fatNow()); return c > 0 ? ` Your army is worn out: ${Math.round(c * 100)}% chance it falls back.` : ""; };
+  const troopCost = (base) => (me ? Math.ceil(base * me.costMult * FT.costMult(fatNow())) : base);
   const supCost = (attack) => (me ? me.claimSupplies[attack ? 1 : 0] : 0);
   const myRevolt = () => pub && (pub.revolts || []).filter((v) => v.owner === myId && v.ends > now() && v.tries < 2).sort((a, b) => a.ends - b.ends)[0];
   const happy = (k) => (pub.happy && pub.happy[k] !== undefined ? pub.happy[k] : ECON.happyStart);
@@ -260,6 +274,11 @@
       if (me) {
         const need = supCost(false);
         $("#s-supplies").textContent = me.supplies;
+        const f = fatNow(), rest = restLeft();
+        $("#s-army").textContent = Math.round(f); // fatigue; the word and the rules are in the tooltip and the prompt
+        $("#s-army").classList.toggle("low", f >= FT.failFrom);
+        $("#s-army-r").textContent = f >= FT.exhausted ? `${Math.ceil((f - FT.exhausted + 1) / FT.regen)}s` : rest ? `${rest}s` : "";
+        $("#stat-army").title = `Army fatigue ${Math.round(f)}: ${FT.word(f).toLowerCase()}. ` + ARMY_TIP;
         $("#s-supplies").classList.toggle("low", me.supplies < need);
         $("#s-supplies-r").textContent = (me.supplyRate >= 0 ? "+" : "") + me.supplyRate.toFixed(1) + "/s";
         $("#s-morale").textContent = me.morale;
@@ -396,9 +415,9 @@
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || `Name it to lay siege (${troopCost(pub.costs[k])} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.`;
+      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k])} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
     }
-    return `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).`;
+    return armyBlock() || `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).${armyRisk()}`;
   }
 
   let panelSig = "";
@@ -468,7 +487,7 @@
       return h;
     }
     if (!myLands().length) return `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">Start here: you get a Barracks, plus a Port if it's on the coast, and 5 minutes of protection.</p>`;
-    return `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${me.claimCost + (reach(k) === "sea" ? 3 : 0)} troops.` : "Out of reach."}</p>`;
+    return `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">${reach(k) ? `Reachable by ${reach(k)}. ${troopCost(me.claimCost + (reach(k) === "sea" ? 3 : 0))} troops.` : "Out of reach."}</p>`;
   }
 
   function moodHTML(k, p) {

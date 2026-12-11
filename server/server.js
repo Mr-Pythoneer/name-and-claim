@@ -156,7 +156,7 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 // ---------- world state ----------
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
-    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1 }, // host settings, kept in the save
+    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1 }, // host settings, kept in the save
     map: "study" };
 }
 let W = blankWorld();
@@ -200,6 +200,15 @@ function hsl(h, s, l) {
 // time the defender gets: 10 s at even troops, scaled by the square root of defender/attacker troops
 // (+10 on each side so small early armies don't swing it wildly). Same formula in src/world.js.
 // the attacker's morale scales it too (E.siegeMult)
+// ---------- army fatigue: every take tires your army; it wears off with time (rules in economy.js) ----------
+const FT = E.fatigue;
+const fatScale = () => W.admin.fatigue ?? 1; // host setting: 0 = off, 2 = tire twice as fast
+const fatigueOf = (p, now = Date.now()) => (p.fat ? Math.max(0, p.fat - FT.regen * (now - (p.fatAt || now)) / 1000) : 0);
+function tire(p, add, now) {
+  p.fat = Math.min(FT.max, fatigueOf(p, now) + add);
+  p.fatAt = now;
+  p.restUntil = now + FT.restSec(p.fat) * 1000;
+}
 const siegeTime = (att, def, morale = E.moraleRest) =>
   Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
 // lands by owner: built once and thrown away whenever an owner changes (reads far outnumber writes)
@@ -266,6 +275,7 @@ function endSimulation(now) {
   W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies };
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
+  for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
@@ -356,7 +366,13 @@ const moves = {
       const why = whyNotAttackable(p.id, country);
       if (why) return { ok: false, msg: why };
     }
-    const cost = Math.ceil((def ? attackCost(country) : claimCost(p.id) + (how === "sea" ? 3 : 0)) * E.costMult(p.morale)); // morale makes it cheaper or dearer
+    const now = Date.now(), fat = fatScale() ? fatigueOf(p, now) : 0;
+    if (fatScale()) {
+      if (fat >= FT.exhausted) return { ok: false, msg: `Your soldiers are exhausted. They can fight again in ${Math.ceil((fat - FT.exhausted + 1) / FT.regen)} s. You can still defend.` };
+      if ((p.restUntil || 0) > now) return { ok: false, msg: `Your soldiers are resting after the last battle. Ready in ${Math.ceil((p.restUntil - now) / 1000)} s.` };
+    }
+    // morale makes it cheaper or dearer; a tired army costs more
+    const cost = Math.ceil((def ? attackCost(country) : claimCost(p.id) + (how === "sea" ? 3 : 0)) * E.costMult(p.morale) * FT.costMult(fat));
     if (p.troops < cost) return { ok: false, msg: `Not enough troops. You need ${cost}.` };
     const sup = E.claimSupplies(landsOf(p.id).length, !!def);
     if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. You need ${sup}. Factories make more.` };
@@ -371,6 +387,12 @@ const moves = {
     delete misses[`${p.id}:${country}`];
     p.troops -= cost;
     p.supplies -= sup;
+    if (fatScale()) {
+      tire(p, FT.perTake(landsOf(p.id).length, !!def) * fatScale(), now);
+      if (Math.random() < FT.failChance(fat)) {
+        return { ok: false, tired: true, msg: `Right name, but your worn-out soldiers fell back from ${COUNTRIES[country].name}. The ${cost} troops are spent. Let them rest.`, grade: graded(country, res) };
+      }
+    }
     if (!def) {
       setOwner(country, p.id);
       W.garrison[country] = 3;
@@ -379,7 +401,7 @@ const moves = {
       p.stats.claimed++;
       return { ok: true, msg: `Took ${COUNTRIES[country].name}.${res.typo ? ` (Spelled ${COUNTRIES[country].name}.)` : ""}`, grade: graded(country, res) };
     }
-    const ms = siegeTime(p.troops + cost, W.players[def].troops, p.morale); // the attacker's army as it was before paying
+    const ms = Math.round(siegeTime(p.troops + cost, W.players[def].troops, p.morale) * FT.siegeMult(fat) / 100) * 100; // the army as it was before paying; tired armies are slower
     W.sieges[country] = { country, attacker: p.id, defender: def, cost, started: Date.now(), ends: Date.now() + ms, tries: 0 };
     log(`${p.name} laid siege to land held by ${W.players[def].name}.`);
     return { ok: true, msg: `Siege started. If ${W.players[def].name} can't name it in ${(ms / 1000).toFixed(ms % 1000 ? 1 : 0)}s, it's yours.`, grade: graded(country, res) };
@@ -684,6 +706,7 @@ function privateState(pid) {
   if (!p) return null;
   return {
     id: p.id, self: playerRow(p), claimCost: claimCost(pid), chartCost: chartCost(pid),
+    fat: fatScale() ? p.fat || 0 : 0, fatAt: p.fatAt || 0, restUntil: fatScale() ? p.restUntil || 0 : 0, fatigueOn: fatScale() > 0,
     rates: rates(pid), supplies: Math.floor(p.supplies), supplyRate: rates(pid).supplies, morale: Math.round(p.morale), costMult: E.costMult(p.morale),
     adminCap: adminCap(pid), capitalNeed: capitalNeed(p), capitalWeak: capitalWeak(p), claimSupplies: [E.claimSupplies(landsOf(pid).length, false), E.claimSupplies(landsOf(pid).length, true)],
     festCost: E.festivalCost(landsOf(pid).length),
@@ -839,6 +862,8 @@ const HELP = `
   peace <minutes>               nobody can attack anybody for a while; free land can still be claimed (0 ends it)
   rebels on|off                 turn revolts and rebellions on or off (off also calms the ones going now)
   income <multiplier>           scale everyone's gold and troop income, 0 to 5 (1 is normal)
+  fatigue on|off|<multiplier>   how fast armies tire from taking land, 0 to 5 (1 is normal, off = never)
+  rest <name>                   make one player's army fresh again
   giveall <amount> <gold|troops|hints|supplies|morale>   the same gift to every player
   disband <alliance name>       break up an alliance
   nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
@@ -917,7 +942,8 @@ const admin = {
     if (W.doom) out += `\n  Nuclear war in ${Math.max(0, Math.ceil((W.doom.ends - Date.now()) / 1000))} s.`;
     if (W.doomHold) out += `\n  The countdown is held (cancelled by you).`;
     const set = [W.admin.paused ? "PAUSED" : "", W.admin.peaceUntil > Date.now() ? `peace for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min` : "",
-      W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : ""].filter(Boolean);
+      W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : "",
+      fatScale() === 0 ? "fatigue off" : fatScale() !== 1 ? `fatigue x${fatScale()}` : ""].filter(Boolean);
     if (set.length) out += `\n  Host settings: ${set.join(", ")}.`;
     if ((W.history || []).length) out += `\n  Past simulations: ` + W.history.map((h) => `${String(h.sim).padStart(2, "0")}: ${(h.winners || [h.winner]).filter(Boolean).join(" & ") || "nobody"}`).join(", ");
     return out;
@@ -944,7 +970,7 @@ const admin = {
       `  Capital: ${p.home ? `${COUNTRIES[p.home].name}, garrison ${W.garrison[p.home] || 0} of ${capitalNeed(p)} needed` : "none"}`,
       `  Land: ${lands.length} (limit ${adminCap(p.id)})${lands.length ? ": " + lands.map((k) => COUNTRIES[k].name).join(", ") : ""}`,
       `  Gold ${Math.floor(p.gold)} (+${r.gold.toFixed(1)}/s), troops ${Math.floor(p.troops)} (+${r.troops.toFixed(1)}/s), supplies ${Math.floor(p.supplies)} (${r.supplies >= 0 ? "+" : ""}${r.supplies.toFixed(2)}/s), hints ${p.hints}`,
-      `  Morale ${Math.round(p.morale)}, average happiness ${avg}, seas charted ${(W.charted[p.id] || []).length}`,
+      `  Morale ${Math.round(p.morale)}, average happiness ${avg}, seas charted ${(W.charted[p.id] || []).length}, army ${FT.word(fatigueOf(p)).toLowerCase()} (fatigue ${Math.round(fatigueOf(p))})`,
       `  Alliance: ${al ? al.name + (al.leader === p.id ? " (leader)" : "") : "none"}${Date.now() < (p.shieldUntil || 0) ? `   Protected for ${Math.ceil((p.shieldUntil - Date.now()) / 60e3)} more min` : ""}`,
     ];
     const rv = Object.values(W.revolts).filter((v) => v.owner === p.id);
@@ -993,6 +1019,19 @@ const admin = {
     if (W.admin.noRebels) { const n = Object.keys(W.revolts).length; W.revolts = {}; log("The host has calmed every revolt. There won't be more for now."); return `  Revolts and rebellions are off.${n ? ` ${n} going on ${n === 1 ? "was" : "were"} calmed.` : ""}`; }
     log("Revolts and rebellions can happen again.");
     return "  Revolts and rebellions are on.";
+  },
+  fatigue(x) {
+    const v = x === "off" ? 0 : x === "on" ? 1 : Number(x);
+    if (x == null || !(v >= 0 && v <= 5)) return `  Usage: fatigue on|off|<multiplier>   0 to 5, 1 is normal (now ${fatScale() ? `x${fatScale()}` : "off"})`;
+    W.admin.fatigue = v;
+    if (!v) for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; }
+    log(!v ? "The host turned army fatigue off. Armies never tire." : v === 1 ? "Army fatigue is back to normal." : `The host set army fatigue to x${v}.`);
+    return !v ? "  Army fatigue is off: no rests, no failed takes." : `  Army fatigue is x${v}${v > 1 ? ": armies tire faster" : v < 1 ? ": armies tire slower" : " (normal)"}.`;
+  },
+  rest(...words) {
+    const f = findPlayer(words.join(" ")); if (f.err) return "  " + f.err;
+    f.p.fat = 0; f.p.restUntil = 0;
+    return `  ${f.p.name}'s army is fresh again.`;
   },
   income(x) {
     const v = Number(x);
