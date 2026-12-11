@@ -1,6 +1,8 @@
 // Sound effects, made on the spot with Web Audio: no sound files, nothing downloaded.
 // Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep.
 // The browser only allows sound after a click or key press, so the first one unlocks it.
+// Browsers also put audio to sleep (tab in the background, laptop asleep, headphones swapped), so a sound
+// that arrives while it's asleep waits for it to wake instead of being dropped.
 (function () {
   const KEY = "nameclaim.sound";
   let on = true;
@@ -18,10 +20,33 @@
       const comp = ac.createDynamicsCompressor(); // keeps sirens on top of each other from clipping
       master.connect(comp); comp.connect(ac.destination);
     }
-    if (ac.state === "suspended") ac.resume();
+    wake();
     return ac;
   }
-  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { if (on) ctx(); }, { passive: true });
+  // "interrupted" is Safari's word for asleep
+  let waking = null;
+  function wake() {
+    if (!ac || ac.state === "running" || ac.state === "closed") return Promise.resolve();
+    if (!waking) {
+      waking = Promise.resolve().then(() => ac.resume()).catch(() => {}).finally(() => { waking = null; });
+    }
+    return waking;
+  }
+  // Safari only really unlocks audio once something has played inside a click, so play one silent sample
+  let unlocked = false;
+  function unlock() {
+    if (!on || !ctx()) return;
+    if (unlocked) return;
+    try {
+      const src = ac.createBufferSource();
+      src.buffer = ac.createBuffer(1, 1, ac.sampleRate);
+      src.connect(ac.destination); src.start(0);
+      unlocked = true;
+    } catch { /* try again on the next click */ }
+  }
+  // capture phase, so a handler that stops the event can't swallow the unlock
+  for (const ev of ["pointerdown", "keydown", "touchend", "click"]) addEventListener(ev, unlock, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && on && ac) wake(); });
 
   // one oscillator through an optional low-pass filter, with an attack/release envelope
   function voice(type, t0, dur, peak, { lp, out } = {}) {
@@ -96,11 +121,24 @@
     },
   };
 
-  function play(name) {
-    if (!on || !SOUNDS[name] || !ctx() || ac.state !== "running") return;
-    const t = ac.currentTime + 0.02;
+  const LEAD = 0.06; // schedule a little ahead so a busy frame can't clip the start
+  const waiting = {}; // sounds held while the audio wakes up
+  function now(name) {
+    const t = ac.currentTime + LEAD;
     if ((busy[name] || 0) > t) return;
     try { busy[name] = t + SOUNDS[name](t); } catch (e) { console.warn("sound", name, e); } // an old browser missing a node type: stay quiet
+  }
+  function play(name) {
+    if (!on || !SOUNDS[name] || !ctx()) return;
+    if (ac.state === "running") return now(name);
+    // asleep: wake it and play then, unless waking takes so long the sound is no longer news
+    if (waiting[name]) return;
+    const asked = Date.now();
+    waiting[name] = true;
+    wake().then(() => {
+      delete waiting[name];
+      if (on && ac.state === "running" && Date.now() - asked < 2500) now(name);
+    });
   }
   function set(v) {
     on = !!v;
@@ -108,5 +146,5 @@
     if (on) ctx();
     document.dispatchEvent(new CustomEvent("soundchange"));
   }
-  window.Sound = { play, set, toggle: () => set(!on), get on() { return on; }, get state() { return ac ? ac.state : "not started"; }, names: Object.keys(SOUNDS) };
+  window.Sound = { play, set, toggle: () => set(!on), get on() { return on; }, get state() { return ac ? ac.state : "not started"; }, get unlocked() { return unlocked; }, names: Object.keys(SOUNDS) };
 })();
