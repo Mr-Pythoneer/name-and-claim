@@ -406,6 +406,9 @@ body:not(.world) #btn-ally { display: none; }
 /* on narrower screens the message log would sit under the alert box: move it below while an alert is up */
 @media (max-width: 1180px) { #stage:has(> #alert:not([hidden])) #side { top: 124px; } }
 
+/* solo: the AIs in the players list */
+.pl .pai { margin-left: 6px; padding: 0 3px; font: 700 9.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; color: var(--ink-2); border: 1px solid currentColor; border-radius: 2px; vertical-align: 1px; }
+
 </style>
 <style>
 /* Two looks on top of style.css:
@@ -1915,6 +1918,74 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
 </script>
 <script>
+// Solo opponents. Each campaign draws a few of these at random (by weight, so rare ones are rare) and gives each one
+// a colour slot (r0..r3). They play the same naming game you do: an AI can only claim a country it knows, and even
+// then it gets the name right only `acc` of the time (a miss wastes its turn). Countries it doesn't know it can only
+// guess at, with `guess` accuracy (0 = it never tries).
+//
+// know:    "all", { regions: [...], plus: [...] }, { share: 0.4 } (a random share of the map), "coasts" (every country
+//          on a sea), or "yours" (the countries you've learned in the Atlas)
+// speed:   multiplies the time between its claims (0.5 = twice as fast)
+// attack:  multiplies the time between its attacks on you (0 = it never attacks)
+// minLands: how many countries you need before it attacks you
+// grow:    World War: multiplies how fast its garrisons train; margin: World War: share of its army it wants left
+//          after a win before it attacks (lower = more reckless)
+// start:   countries it starts in when it can; prefer(k): how much it wants country k (1 = normal)
+// sea:     false = it never crosses water; wake: seconds before it does anything; grudge: ignores you until you take
+//          one of its countries, then attacks at `grudgeAttack`
+// accOf(k): its accuracy for one country, when that differs
+(function () {
+  const AIS = [
+    { key: "ethen", name: "Ethen", weight: 1,
+      blurb: "Knows every country. Hardly ever shows up. When he does, the map is his in a few minutes.",
+      know: "all", acc: 1, speed: 0.12, attack: 0.2, minLands: 1, grow: 2.4, margin: 0, joinNote: "Ethen is in this game. Good luck." },
+    { key: "trump", name: "Trump", weight: 4,
+      blurb: "Starts in the USA if he can. Wants Greenland first, then Canada, then the Panama Canal.",
+      know: { regions: ["americas"], plus: ["denmark", "uk"] }, acc: 0.85, speed: 0.8, attack: 1, start: ["usa"],
+      prefer: (k) => ({ greenland: 60, canada: 20, panama: 20, mexico: 6 })[k] || 1 },
+    { key: "napoleon", name: "Napoleon", weight: 5,
+      blurb: "Starts in France if he can. Knows Europe cold and nothing else. Always tries Russia. It never works.",
+      know: { regions: ["europe"], plus: ["egypt", "russia"] }, acc: 0.95, speed: 0.6, attack: 0.6, minLands: 3, start: ["france"],
+      prefer: (k) => (k === "russia" ? 4 : 1), accOf: (k) => (k === "russia" ? 0 : null) },
+    { key: "genghis", name: "Genghis", weight: 5,
+      blurb: "Starts in Mongolia if he can. Very fast over land, and never sets foot on a boat.",
+      know: { regions: ["asia", "europe"] }, acc: 0.8, speed: 0.5, attack: 0.7, minLands: 3, start: ["mongolia", "china", "kazakhstan"], sea: false, grow: 1.3 },
+    { key: "pip", name: "Pip", weight: 10,
+      blurb: "Only knows Africa. Very, very good at Africa.",
+      know: { regions: ["africa"] }, acc: 0.97, speed: 0.75, attack: 1 },
+    { key: "intern", name: "The Intern", weight: 10,
+      blurb: "Knows about a fifth of the map and guesses at the rest. Mostly wrong. Slow.",
+      know: { share: 0.2 }, acc: 0.7, guess: 0.15, speed: 1.4, attack: 2, minLands: 6 },
+    { key: "turtle", name: "Turtle", weight: 10,
+      blurb: "Grows slowly and never attacks you. In World War its garrisons are huge.",
+      know: { share: 0.6 }, acc: 0.9, speed: 1.6, attack: 0, grow: 1.4 },
+    { key: "blitz", name: "Blitz", weight: 10,
+      blurb: "Fast and reckless. Attacks early and misspells a lot.",
+      know: { share: 0.75 }, acc: 0.6, speed: 0.5, attack: 0.5, minLands: 2, margin: 0 },
+    { key: "mira", name: "Captain Mira", weight: 8,
+      blurb: "Knows every coast and sails everywhere. Islands first. Barely bothers with landlocked countries.",
+      know: "coasts", acc: 0.9, speed: 0.9, attack: 1, prefer: (k, c) => (c.island(k) ? 6 : 1) },
+    { key: "copycat", name: "Copycat", weight: 8,
+      blurb: "Knows exactly the countries you've learned in the Atlas. No more, no less.",
+      know: "yours", acc: 0.95, speed: 0.9, attack: 1 },
+    { key: "sleepy", name: "Sleepy", weight: 8,
+      blurb: "Does nothing for three minutes. Then wakes up.",
+      know: { share: 0.85 }, acc: 0.95, wake: 180, speed: 0.45, attack: 0.6, minLands: 2 },
+    { key: "grudge", name: "Grudge", weight: 8,
+      blurb: "Leaves you alone until you take one of its countries. Then it never stops coming.",
+      know: { share: 0.7 }, acc: 0.9, speed: 1, attack: 0, grudge: true, grudgeAttack: 0.3, minLands: 1 },
+    { key: "bookworm", name: "Bookworm", weight: 8,
+      blurb: "Knows every country but never hurries, and never attacks anyone.",
+      know: "all", acc: 1, speed: 1.5, attack: 0 },
+  ];
+  // the guided training run uses this one
+  const DRILL = { key: "drill", name: "Sim Rival", weight: 0, blurb: "The training rival. It waits for you.", know: "all", acc: 1, speed: 1, attack: 1 };
+  window.AIS = AIS;
+  window.AI_DRILL = DRILL;
+})();
+
+</script>
+<script>
 // Forgiving name matching: ignores case, accents, punctuation and a leading "the",
 // allows small typos scaled to name length, but never accepts another listed place.
 (function () {
@@ -2925,7 +2996,12 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     { id: "r2", name: "Slate Empire" },
     { id: "r3", name: "Rust Empire" },
   ];
-  const rivalName = (id) => (RIVALS.find((r) => r.id === id) || {}).name || "A rival";
+  // each rival is one of the AIs in src/data/ais.js; old saves (and anything unknown) fall back to the plain empires
+  const AI_BY = Object.fromEntries([...window.AIS, window.AI_DRILL].map((a) => [a.key, a]));
+  const AI_PLAIN = { acc: 1, speed: 1, attack: 1, minLands: 4, grow: 1 };
+  const rivalOf = (id) => (S && S.rivals ? S.rivals.find((r) => r.id === id) : null);
+  const aiOf = (rv) => ({ ...AI_PLAIN, ...((rv && AI_BY[rv.ai]) || {}) });
+  const rivalName = (id) => { const r = rivalOf(id); return (r && r.name) || (RIVALS.find((x) => x.id === id) || {}).name || "A rival"; };
 
   // ---------- storage ----------
   const store = {
@@ -3169,6 +3245,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   // ---------- painting ----------
   function paint() {
+    renderPlayers();
     if (mode === "campaign") {
       moodShown = {};
       for (const k of map.countryKeys) {
@@ -3341,7 +3418,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     }
     const owner = S.owner[k];
     const how = reach(k);
-    let h = `<h3>${owner ? `Held by the ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
+    let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
     if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "");
@@ -3558,10 +3635,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (S.war) S.gar[k] = WAR.startGarrison;
       spawnRivals();
       S.nextReview = S.training ? 1e9 : S.t + 45; // training has no surprise reviews: the coach runs the events
-      feedback(`${COUNTRIES[k].name} is your homeland. Now take its neighbours.`, "ok");
+      const note = S.rivals.map((r) => (AI_BY[r.ai] || {}).joinNote).find(Boolean); // a rare AI says hello
+      feedback(`${COUNTRIES[k].name} is your homeland. ${note || "Now take its neighbours."}`, note ? "bad" : "ok");
     } else {
-      feedback(`Claimed ${theName(k)}${prev ? ` from the ${rivalName(prev)}` : ""}.${res.typo ? " (Check the spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
-      if (prev) checkRivalAlive(prev);
+      feedback(`Claimed ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}.${res.typo ? " (Check the spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
+      if (prev) { angered(prev); checkRivalAlive(prev); }
     }
     sel = null;
     paint(); hud(true); updatePanel();
@@ -3717,7 +3795,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     } else {
       delete S.fac[k];
       delete S.happy[k];
-      if (ev.kind === "invasion") { S.owner[k] = ev.rival; addMorale("lost"); feedback(`${prefix}It was ${name}. The ${rivalName(ev.rival)} took it.`, "bad"); }
+      if (ev.kind === "invasion") { S.owner[k] = ev.rival; addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
       else { delete S.owner[k]; if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
       S.stats.lost++;
       if (S.homeland === k) S.homeland = null;
@@ -3741,62 +3819,153 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   // ---------- rivals ----------
   function rivalLands(id) { return Object.keys(S.owner).filter((k) => S.owner[k] === id); }
   function rivalNeighbours(id, filter) {
-    const lands = rivalLands(id), out = new Set();
+    const lands = rivalLands(id), out = new Set(), sea = aiOf(rivalOf(id)).sea !== false;
     for (const k of lands) {
       for (const n of LAND[k]) if (camp.countries.has(n) && filter(n)) out.add(n);
-      for (const w of campCoasts(k)) for (const c of WATERS[w].coasts) if (camp.countries.has(c) && filter(c)) out.add(c);
+      if (sea) for (const w of campCoasts(k)) for (const c of WATERS[w].coasts) if (camp.countries.has(c) && filter(c)) out.add(c);
     }
     return [...out];
+  }
+  // what an AI knows, worked out once at the start of a campaign (null = everything)
+  function knowList(ai) {
+    const all = [...camp.countries];
+    if (ai.know === "all") return null;
+    if (ai.know === "coasts") return all.filter((k) => COAST[k].length);
+    if (ai.know === "yours") return all.filter((k) => Mastery.level(k) >= 1);
+    if (ai.know.share) { // a random share of the campaign, but never fewer than six countries
+      const mixed = all.map((k) => [Math.random(), k]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+      return mixed.slice(0, Math.max(Math.round(all.length * ai.know.share), Math.min(all.length, 6)));
+    }
+    return all.filter((k) => (ai.know.regions || []).includes(COUNTRIES[k].region) || (ai.know.plus || []).includes(k));
+  }
+  // draw n AIs by weight, leaving out ones that would know almost nothing here (window.__ncForceAI picks them for tests)
+  function drawAIs(n) {
+    const out = [], forced = (window.__ncForceAI || []).map((k) => AI_BY[k]).filter(Boolean);
+    const pool = window.AIS.map((ai) => ({ ai, know: knowList(ai) })).filter((x) => !x.know || x.know.length >= 5);
+    for (const f of forced) if (out.length < n) out.push({ ai: f, know: knowList(f) });
+    while (out.length < n) {
+      const left = pool.filter((x) => !out.some((o) => o.ai === x.ai));
+      if (!left.length) break;
+      let r = Math.random() * left.reduce((t, x) => t + x.ai.weight, 0);
+      out.push(left.find((x) => (r -= x.ai.weight) < 0) || left[0]);
+    }
+    return out;
   }
   function spawnRivals() {
     if (S.training) { // one rival sitting to the north that never moves on its own
       S.owner.sudan = "r0"; S.owner.egypt = "r0";
-      S.rivals = [{ id: "r0", start: "sudan", alive: true, nextMove: 1e9, nextAttack: 1e9 }];
+      S.rivals = [{ id: "r0", ai: "drill", name: window.AI_DRILL.name, know: null, start: "sudan", alive: true, nextMove: 1e9, nextAttack: 1e9 }];
       return;
     }
     const n = CAMPAIGNS[S.campaign].rivals;
     const home = map.centroid(S.homeland);
     const taken = new Set([S.homeland, ...LAND[S.homeland]]);
     S.rivals = [];
-    for (let i = 0; i < n; i++) {
-      const cands = [...camp.countries].filter((k) => !taken.has(k) && !S.owner[k] && LAND[k].size > 0)
-        .map((k) => {
-          const c = map.centroid(k);
-          let d = Math.hypot(c[0] - home[0], c[1] - home[1]);
-          for (const r of S.rivals) { const rc = map.centroid(r.start); d = Math.min(d, Math.hypot(c[0] - rc[0], c[1] - rc[1]) * 1.2); }
-          return [k, d];
-        })
-        .sort((a, b) => b[1] - a[1]);
-      if (!cands.length) break;
-      const k = pick(cands.slice(0, Math.max(1, Math.ceil(cands.length * 0.3))))[0];
-      const R = RIVALS[i];
-      S.owner[k] = R.id;
+    const picks = drawAIs(n);
+    for (let i = 0; i < picks.length; i++) {
+      const { ai, know } = picks[i];
+      const free = (k) => camp.countries.has(k) && !taken.has(k) && !S.owner[k];
+      let k = (ai.start || []).find(free);
+      if (!k) {
+        const cands = [...camp.countries].filter((x) => free(x) && LAND[x].size > 0 && (!know || know.includes(x)))
+          .map((x) => {
+            const c = map.centroid(x);
+            let d = Math.hypot(c[0] - home[0], c[1] - home[1]);
+            for (const r of S.rivals) { const rc = map.centroid(r.start); d = Math.min(d, Math.hypot(c[0] - rc[0], c[1] - rc[1]) * 1.2); }
+            return [x, d];
+          })
+          .sort((a, b) => b[1] - a[1]);
+        if (!cands.length) continue;
+        k = pick(cands.slice(0, Math.max(1, Math.ceil(cands.length * 0.3))))[0];
+      }
+      const id = RIVALS[S.rivals.length].id;
+      S.owner[k] = id;
       taken.add(k); LAND[k].forEach((x) => taken.add(x));
-      const first = pick([...LAND[k]].filter((x) => camp.countries.has(x) && !S.owner[x]));
-      if (first) S.owner[first] = R.id;
+      const first = pick([...LAND[k]].filter((x) => camp.countries.has(x) && !S.owner[x] && (!know || know.includes(x))));
+      if (first) S.owner[first] = id;
       if (S.war) { S.gar[k] = WAR.startGarrison; if (first) S.gar[first] = 6; }
-      const D = DIFF[S.diff];
-      S.rivals.push({ id: R.id, start: k, alive: true, nextMove: S.t + D.rivalMove * rand(0.7, 1.3), nextAttack: S.t + 150 + D.rivalAttack * rand(0.6, 1.2) });
+      const D = DIFF[S.diff], P = aiOf({ ai: ai.key });
+      const wake = S.t + (P.wake || 0);
+      S.rivals.push({ id, ai: ai.key, name: ai.name, know, start: k, alive: true, grudge: false, wake,
+        nextMove: wake + D.rivalMove * P.speed * rand(0.7, 1.3), nextAttack: wake + 150 * Math.min(1, P.attack || 1) + D.rivalAttack * rand(0.6, 1.2) });
+      log(`${ai.name} (AI) joined. ${ai.blurb}`);
+      if (ai.joinNote) snd("raid");
     }
+    renderPlayers();
+  }
+  // ---- how each AI plays (src/data/ais.js) ----
+  const knowSets = new Map();
+  function knows(rv, k) {
+    if (!rv.know) return true;
+    if (!knowSets.has(rv)) knowSets.set(rv, new Set(rv.know));
+    return knowSets.get(rv).has(k);
+  }
+  function accFor(rv, k) {
+    const P = aiOf(rv), o = P.accOf ? P.accOf(k) : null;
+    return o != null ? o : knows(rv, k) ? P.acc : P.guess || 0;
+  }
+  const canTry = (rv, k) => accFor(rv, k) > 0 || (aiOf(rv).accOf && knows(rv, k));
+  const awake = (rv) => S.t >= (rv.wake || 0);
+  const preferOf = (rv, k) => { const P = aiOf(rv); return P.prefer ? P.prefer(k, { island: (x) => !LAND[x].size }) : 1; };
+  function pickWeighted(rv, list) {
+    let r = Math.random() * list.reduce((t, k) => t + preferOf(rv, k), 0);
+    return list.find((k) => (r -= preferOf(rv, k)) < 0) || list[0];
+  }
+  // the AI types a name: right `acc` of the time. A wrong guess now and then shows up in your log.
+  function aiNames(rv, k) {
+    if (Math.random() < accFor(rv, k)) return true;
+    if (Math.random() < 0.3) {
+      const near = Object.values(COUNTRIES).filter((c) => c.region === COUNTRIES[k].region && c.key !== k);
+      if (near.length) log(`${rv.name} typed "${pick(near).name}" for a country and got it wrong.`);
+    }
+    return false;
+  }
+  function attackGap(rv) { // seconds between attacks on you, Infinity when it leaves you alone
+    const P = aiOf(rv), m = rv.grudge ? P.grudgeAttack || P.attack : P.attack;
+    return m > 0 ? DIFF[S.diff].rivalAttack * m : Infinity;
+  }
+  function angered(id) {
+    const rv = rivalOf(id);
+    if (!rv || !aiOf(rv).grudge || rv.grudge) return;
+    rv.grudge = true;
+    rv.nextAttack = S.t + 20;
+    log(`${rv.name} will remember that.`, "bad");
+  }
+  // the players list on the left, like the shared world's, with the AIs marked
+  function renderPlayers() {
+    const box = $("#players");
+    if (mode !== "campaign" || !S || !S.started) { if (mode === "campaign") box.hidden = true; return; }
+    const rows = [{ name: "You", color: "var(--me)", lands: myLands().length, me: true },
+      ...S.rivals.map((r) => ({ name: r.name, color: `var(--${r.id})`, lands: rivalLands(r.id).length, ai: true, out: !r.alive, tip: (AI_BY[r.ai] || {}).blurb || "",
+        asleep: !awake(r) }))];
+    rows.sort((a, b) => b.lands - a.lands);
+    box.innerHTML = `<div class="pl-h">Players: you and ${S.rivals.length} AI</div>` + rows.map((r) =>
+      `<div class="pl${r.me ? " me" : ""}${r.out ? " off" : ""}"${r.tip ? ` title="${r.tip.replace(/"/g, "&quot;")}"` : ""}><i style="background:${r.color}"></i>` +
+      `<span class="pn">${r.name}${r.ai ? '<small class="pai">AI</small>' : ""}${r.asleep ? '<small class="pa">asleep</small>' : ""}${r.out ? '<small class="pa">out</small>' : ""}</span><span class="pc">${r.lands}</span></div>`).join("");
+    box.hidden = false;
   }
   function rivalMove(r) {
-    const cands = rivalNeighbours(r.id, (k) => !S.owner[k]);
+    if (!awake(r)) return;
+    const cands = rivalNeighbours(r.id, (k) => !S.owner[k] && canTry(r, k));
     if (!cands.length) return;
-    const k = pick(cands);
+    const k = pickWeighted(r, cands);
+    if (!aiNames(r, k)) return;
     S.owner[k] = r.id;
     if (sel && sel.key === k) sel = null;
     map.ping(map.centroid(k), "", "rival-" + r.id, 1600);
     paint(); updatePanel();
   }
   function rivalAttack(r) {
-    if (myLands().length < 4) return;
-    const targets = rivalNeighbours(r.id, (k) => mine(k) && k !== S.homeland);
+    if (!awake(r) || attackGap(r) === Infinity || myLands().length < (aiOf(r).minLands ?? 4)) return;
+    const targets = rivalNeighbours(r.id, (k) => mine(k) && k !== S.homeland && canTry(r, k));
     if (!targets.length) return;
-    queueEvent({ kind: "invasion", type: "country", key: pick(targets), rival: r.id });
+    const k = pickWeighted(r, targets);
+    if (!aiNames(r, k)) return;
+    queueEvent({ kind: "invasion", type: "country", key: k, rival: r.id });
   }
   function checkRivalAlive(id) {
     const r = S.rivals.find((x) => x.id === id);
-    if (r && r.alive && !rivalLands(id).length) { r.alive = false; log(`The ${rivalName(id)} has fallen.`, "ok"); }
+    if (r && r.alive && !rivalLands(id).length) { r.alive = false; log(`${rivalName(id)} has fallen.`, "ok"); }
   }
 
   // ---------- world war ----------
@@ -3818,7 +3987,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   const canRally = (b) => (b.att === "p" && !b.aRally) || (b.def === "p" && !b.dRally);
   const threatened = (k) => mine(k) && (!!battleAt(k) || S.armies.some((a) => a.to === k && a.owner !== "p"));
   const myName = (k) => (threatened(k) ? "Land under attack" : COUNTRIES[k].name); // never give away an answer
-  const placeWord = (k) => (mine(k) ? myName(k) : S.owner[k] ? `${rivalName(S.owner[k])} land` : "unclaimed land");
+  const placeWord = (k) => (mine(k) ? myName(k) : S.owner[k] ? `${rivalName(S.owner[k])}'s land` : "unclaimed land");
   let order = null;  // the attack being planned: { key, from, via, amt }
   let moving = null; // troops being moved: { from, to, via, amt }
 
@@ -3838,7 +4007,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function rivalHome(k) { const r = S.rivals.find((x) => x.start === k); return r && S.owner[k] === r.id ? r : null; }
   function rivalGrowth(k) {
     const D = DIFF[S.diff], home = !!rivalHome(k);
-    return D.warGrow * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
+    return D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
   }
   const capOf = (k) => garCap(mine(k) ? lvOf(k, "barracks") : rivalHome(k) ? DIFF[S.diff].rivalBarracks : 0);
   function growTick(dt) {
@@ -3935,7 +4104,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to, water: route.water || null };
     if (!free) S.gar[from] = Math.max(0, garOf(from) - n);
     S.armies.push(a);
-    if (owner !== "p" && mine(to)) { snd("raid"); log(`The ${rivalName(owner)} has sent an army toward your land.`); }
+    if (owner !== "p" && mine(to)) { snd("raid"); log(`${rivalName(owner)} has sent an army toward your land.`); }
     warSync();
     return a;
   }
@@ -3974,7 +4143,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (event) return; // the alert is busy: the BATTLE marker stays, and the alert takes over once it's free
     warFocus(k, true);
     if (!fest && !pend && !bonus && !moving && !ui.input.value.trim()) select("country", k);
-    feedback(`The ${rivalName(b.att)} attacked. Name the country under attack to rally its defenders.`, "bad");
+    feedback(`${rivalName(b.att)} attacked. Name the country under attack to rally its defenders.`, "bad");
   }
   function endBattle(b, r) {
     S.battles = S.battles.filter((x) => x !== b);
@@ -3983,7 +4152,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     S.gar[k] = b.d;
     if (prev === "p") {
       S.stats.defended++; addMorale("defended"); snd("held");
-      feedback(`Held ${theName(k)} against the ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.`, "ok");
+      feedback(`Held ${theName(k)} against ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.`, "ok");
     } else if (b.att === "p") {
       snd("lost");
       feedback(`Your attack on ${theName(k)} failed. Its defenders held.`, "bad");
@@ -3996,17 +4165,17 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (who === "p") {
       S.stats.claimed++;
       S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
-      if (prev) { addMorale("siegeWon"); checkRivalAlive(prev); }
+      if (prev) { addMorale("siegeWon"); angered(prev); checkRivalAlive(prev); }
       snd("held");
       map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
-      feedback(`Took ${theName(k)}${prev ? ` from the ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.`, "ok");
+      feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.`, "ok");
     } else if (prev === "p") {
       delete S.fac[k]; delete S.happy[k];
       S.stats.lost++; addMorale("lost"); snd("lost");
       if (S.homeland === k) S.homeland = null;
       if (moving && moving.from === k) moving = null;
       map.ping(placeXY(k), COUNTRIES[k].name, "reveal", 4500);
-      feedback(`The ${rivalName(who)} took ${theName(k)}.`, "bad");
+      feedback(`${rivalName(who)} took ${theName(k)}.`, "bad");
       if (event && event.key === k) endEvent();
     } else {
       map.ping(map.centroid(k), "", "rival-" + who, 1600);
@@ -4053,8 +4222,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const whose = mineA.to && mine(mineA.to) && mineA.from && mine(mineA.from) ? "troops on the move" : "army";
     snd("raid");
     map.alarm(c.xy, "CLASH", 3000, { below: true });
-    log(`Your ${whose} ran into the ${rivalName(foe)}'s army on the way.`);
-    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into the ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
+    log(`Your ${whose} ran into ${rivalName(foe)}'s army on the way.`);
+    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
       `Name ${placeKind(c)} where they're fighting to rally your side. Click the alert to see it.`, "bad");
     updatePanel();
   }
@@ -4065,10 +4234,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const s = clashSide(c), foe = s === "a" ? c.def : c.att;
     if (won === s) {
       addMorale("defended"); snd("held");
-      feedback(`Your troops won the clash with the ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.`, "ok");
+      feedback(`Your troops won the clash with ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.`, "ok");
     } else {
       addMorale("lost"); snd("lost");
-      feedback(`The ${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.`, "bad");
+      feedback(`${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.`, "bad");
       if (wiped()) return lose();
     }
     hud(true); updatePanel(); save();
@@ -4172,7 +4341,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (moving) return "<b>Move troops:</b> click another of your countries, or pick one in the panel. Esc to cancel.";
     if (!sel) {
       const oc = S.clashes.find((c) => canRallyClash(c));
-      if (oc) return `<b>Clash:</b> your troops met the ${rivalName(clashSide(oc) === "a" ? oc.def : oc.att)}'s on the way. Name ${placeKind(oc)} where they're fighting to rally them.`;
+      if (oc) return `<b>Clash:</b> your troops met ${rivalName(clashSide(oc) === "a" ? oc.def : oc.att)}'s on the way. Name ${placeKind(oc)} where they're fighting to rally them.`;
       const t = warThreat();
       return t && t.kind === "battle" ? "<b>Battle:</b> one of your countries is under attack. Click the alert to find it, then name it to rally the defenders."
         : "Click a country next to your land to plan an attack, or one of yours to move troops.";
@@ -4260,34 +4429,38 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   // ---- rivals at war ----
   // instead of instant claims and invasion alerts, rivals build up garrisons and march on weaker neighbours
-  function rivalTargets(k) {
-    const out = new Set();
+  function rivalTargets(k, rv) {
+    const out = new Set(), sea = !rv || aiOf(rv).sea !== false;
     for (const n of LAND[k]) if (camp.countries.has(n)) out.add(n);
-    for (const w of campCoasts(k)) for (const c of WATERS[w].coasts) if (camp.countries.has(c)) out.add(c);
+    if (sea) for (const w of campCoasts(k)) for (const c of WATERS[w].coasts) if (camp.countries.has(c)) out.add(c);
     out.delete(k);
     return out;
   }
   // send 55-75% of a strong country at a weaker neighbour: unclaimed land, or (hostile) yours
   function rivalSend(rv, hostile) {
-    const D = DIFF[S.diff];
-    if (hostile && myLands().length < 3) return false;
+    const D = DIFF[S.diff], P = aiOf(rv);
+    if (!awake(rv)) return false;
+    if (hostile && (attackGap(rv) === Infinity || myLands().length < Math.min(3, P.minLands ?? 3))) return false;
+    const margin = P.margin ?? D.warMargin;
     let best = null;
     for (const k of rivalLands(rv.id)) {
       if (battleAt(k) || garOf(k) < 6) continue;
       const n = Math.floor(garOf(k) * rand(0.55, 0.75));
-      for (const to of rivalTargets(k)) {
+      for (const to of rivalTargets(k, rv)) {
         if (hostile ? !mine(to) || (to === S.homeland && S.diff === "easy") : !!S.owner[to]) continue;
+        if (!canTry(rv, to)) continue;
         if (battleAt(to) || S.armies.some((a) => a.owner === rv.id && a.to === to)) continue;
         const d = garOf(to);
         if (n < d) continue; // dug-in defenders: it can't win with fewer
-        const route = WAR.routes(k, to, rivalCtx)[0];
+        const route = WAR.routes(k, to, rivalCtx).find((r) => r.via === "land" || P.sea !== false);
         if (!route) continue;
         const fc = WAR.forecast(n, d, { fort: mine(to) ? lvOf(to, "fort") : 0, aMorale: RIVAL_MORALE, dMorale: mine(to) ? S.morale : RIVAL_MORALE });
-        if (!fc.win || fc.left < n * D.warMargin) continue;
-        const score = fc.left / n - route.secs / 120;
+        if (!fc.win || fc.left < n * margin) continue;
+        const score = fc.left / n - route.secs / 120 + Math.log(preferOf(rv, to));
         if (!best || score > best.score) best = { k, to, route, n, score };
       }
     }
+    if (best && !aiNames(rv, best.to)) return true; // it got the name wrong: the orders never went out
     if (best) launchArmy(rv.id, best.k, best.to, best.route, best.n);
     return !!best;
   }
@@ -4297,7 +4470,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!lands.length) return false;
     const src = lands.reduce((m, k) => (garOf(k) > garOf(m) ? k : m));
     if (garOf(src) < 12) return false;
-    const faces = (k) => [...rivalTargets(k)].some((n) => (hostile ? mine(n) : S.owner[n] !== rv.id));
+    const faces = (k) => [...rivalTargets(k, rv)].some((n) => (hostile ? mine(n) : S.owner[n] !== rv.id));
     const tree = landTree(src, rv.id);
     const dst = lands.filter((k) => k !== src && tree.dist[k] != null && faces(k) && garOf(k) < garOf(src) / 2).sort((a, b) => garOf(a) - garOf(b))[0];
     if (!dst) return false;
@@ -4305,13 +4478,15 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     return true;
   }
   function rivalWarTick(rv, D) {
+    if (!awake(rv)) return;
     if (S.t >= rv.nextMove) {
       if (!rivalSend(rv, false)) rivalShift(rv, false);
-      rv.nextMove = S.t + D.rivalMove * rand(0.8, 1.25);
+      rv.nextMove = S.t + D.rivalMove * aiOf(rv).speed * rand(0.8, 1.25);
     }
     if (S.t >= rv.nextAttack) { // nothing to attack yet: look again sooner
-      const went = rivalSend(rv, true) || rivalShift(rv, true);
-      rv.nextAttack = S.t + D.rivalAttack * (went ? rand(0.8, 1.25) : rand(0.3, 0.45));
+      const gap = Math.min(600, attackGap(rv));
+      const went = gap < 600 && (rivalSend(rv, true) || rivalShift(rv, true));
+      rv.nextAttack = S.t + gap * (went ? rand(0.8, 1.25) : rand(0.3, 0.45));
     }
   }
 
@@ -4452,8 +4627,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     for (const rv of S.rivals) {
       if (!rv.alive) continue;
       if (S.war) { rivalWarTick(rv, D); continue; }
-      if (S.t >= rv.nextMove) { rivalMove(rv); rv.nextMove = S.t + D.rivalMove * rand(0.8, 1.25); }
-      if (S.t >= rv.nextAttack) { rivalAttack(rv); rv.nextAttack = S.t + D.rivalAttack * rand(0.8, 1.25); }
+      if (S.t >= rv.nextMove) { rivalMove(rv); rv.nextMove = S.t + D.rivalMove * aiOf(rv).speed * rand(0.8, 1.25); }
+      if (S.t >= rv.nextAttack) { rivalAttack(rv); rv.nextAttack = S.t + Math.min(600, attackGap(rv)) * rand(0.8, 1.25); }
     }
     hud();
     if (Math.floor(S.t) % 10 === 0 && Math.floor(S.t - dt) % 10 !== 0) save();
@@ -4561,6 +4736,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function startPractice(keys) {
     if (mode === "campaign") save();
     mode = "practice";
+    $("#players").hidden = true;
     event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); warOff();
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;

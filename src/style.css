@@ -396,3 +396,6 @@ body:not(.world) #btn-ally { display: none; }
 #panel .sub.warn { color: #ff9a7a; }
 /* on narrower screens the message log would sit under the alert box: move it below while an alert is up */
 @media (max-width: 1180px) { #stage:has(> #alert:not([hidden])) #side { top: 124px; } }
+
+/* solo: the AIs in the players list */
+.pl .pai { margin-left: 6px; padding: 0 3px; font: 700 9.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; color: var(--ink-2); border: 1px solid currentColor; border-radius: 2px; vertical-align: 1px; }

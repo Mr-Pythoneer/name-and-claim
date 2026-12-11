@@ -59,6 +59,29 @@ name, because naming it is the point. If you've moved the map away, click the al
 under the zoom buttons turns sound off or on, and the choice is remembered. The sounds are made in the browser with Web
 Audio (`src/sound.js`), so there are no sound files and nothing is downloaded.
 
+## Solo opponents
+Each solo campaign draws its rivals at random from a pool of AIs (`src/data/ais.js`). They're listed on the left like
+players in the shared world, marked AI; hover one to see how it plays. They play the naming game too: an AI only claims
+countries it knows, and even then it gets the name wrong some of the time (some of its misses show up in your log).
+
+| AI | How rare | Plays like |
+| --- | --- | --- |
+| Ethen | very rare | knows every country, takes the map in a few minutes |
+| Trump | rare | starts in the USA if free, goes for Greenland, then Canada and the Panama Canal |
+| Napoleon | rare | starts in France, knows only Europe, keeps trying Russia and never gets it |
+| Genghis | rare | starts in Mongolia, fast over land, never crosses water |
+| Pip | common | knows only Africa, almost never wrong |
+| The Intern | common | knows a fifth of the map, guesses the rest, slow |
+| Turtle | common | slow, never attacks you, big garrisons in World War |
+| Blitz | common | fast, attacks early, misspells a lot |
+| Captain Mira | common | knows every coast, islands first |
+| Copycat | common | knows exactly the countries you've learned in the Atlas |
+| Sleepy | common | does nothing for three minutes, then wakes up fast |
+| Grudge | common | leaves you alone until you take one of its countries |
+| Bookworm | common | knows everything, slow, never attacks |
+
+An AI that would know fewer than five countries in a campaign isn't drawn for it (no Trump in an Africa campaign).
+
 ## World War rules
 A second ruleset, for solo (pick **World War** under the difficulty buttons) and the shared world (the host turns it on).
 It plays like a war simulation:
