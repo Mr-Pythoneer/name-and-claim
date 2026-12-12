@@ -65,6 +65,7 @@
     factory: { ...ECON.buildings.factory },
     plaza: { ...ECON.buildings.plaza },
     airfield: { ...WAR.airfield }, // World War campaigns only (war: true)
+    depot: { ...WAR.depot },
   };
   const snd = (n) => window.Sound && window.Sound.play(n);
   const REVOLT_GAP = 60; // game seconds before the same country can revolt again
@@ -265,6 +266,7 @@
   function facDesc(type, l) {
     if (type === "port") return S.war ? "Lets you chart the seas on this coast and send armies by sea" : FAC.port.desc;
     if (type === "airfield") return `Armies fly from here to countries nearby, up to ${WAR.airCap(l)} troops a flight`;
+    if (type === "depot") return `Armies setting off from here travel ${Math.round(WAR.depotBoost * l * 100)}% faster`;
     if (S.war && type === "barracks") return `+${(WAR.growth(0, l)).toFixed(1)} troops a second here, room for ${garCap(l)}`;
     if (S.war && type === "fort") return `Defenders here fight ${Math.round(100 * WAR.fortBonus * l / WAR.defend)}% harder. Also saves it from ${l === 1 ? "one rebellion" : l + " rebellions"}`;
     if (type === "office") {
@@ -336,7 +338,7 @@
         map.setCountry(k, {
           "data-state": st,
           "data-sel": sel && sel.type === "country" && sel.key === k,
-          "data-src": !!(S.war && order && sel && sel.key === order.key && (order.from === k || order.extra.includes(k))),
+          "data-src": !!(S.war && order && sel && sel.key === order.key && (order.from === k || order.extra.includes(k) || order.stops.includes(k))),
           "data-flash": event && event.key === k ? event.kind : false,
           "data-fort": mine(k) && facOf(k).fort ? "1" : false,
           "data-mood": (moodShown[k] = moodOf(k)),
@@ -406,6 +408,11 @@
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
     if (!camp.countries.has(k)) return onWildClick(true);
+    if (S.war && order && order.planning && sel && sel.key === order.key) { // planning a route
+      if (k === order.key) { order.planning = false; feedback("Route set. Type the country's name to send them.", "info"); paint(); updatePanel(); return focusInput(); }
+      if (mine(k)) return addStop(k);
+      return feedback("Route stops have to be your own countries. Click Done to finish.", "info");
+    }
     if (S.war && moving && mine(k) && k !== moving.from) return pickMoveTo(k); // choosing where to move troops
     if (S.war && e && e.shiftKey && mine(k)) return toggleSource(k); // shift-click: attack from this country too
     select("country", k);
@@ -430,6 +437,7 @@
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => setTimeout(() => { panelHeld = false; }, 0), true);
   function updatePanel(soft) {
     if (mode !== "campaign") { ui.panel.hidden = true; return; }
+    syncPlan();
     const promptText = currentPrompt();
     ui.prompt.innerHTML = promptText;
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
@@ -1084,7 +1092,7 @@
   const roughly = (n) => Math.max(5, Math.round(n / 5) * 5); // what your scouts can tell about a rival's army
   const XY = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
   const gap = (a, b) => { const p = XY(a), q = XY(b); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
-  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield") };
+  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot") };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
   const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0 };
   const battleAt = (k) => S.battles.find((b) => b.country === k) || null;
@@ -1092,7 +1100,8 @@
   const threatened = (k) => mine(k) && (!!battleAt(k) || S.armies.some((a) => a.to === k && a.owner !== "p"));
   const myName = (k) => (threatened(k) ? "Land under attack" : COUNTRIES[k].name); // never give away an answer
   const placeWord = (k) => (mine(k) ? myName(k) : S.owner[k] ? `${rivalName(S.owner[k])}'s land` : "unclaimed land");
-  let order = null;  // the attack being planned: { key, from, via, amt, extra: [more countries sending troops] }
+  let order = null;  // the attack being planned: { key, from, via, amt, extra: [more countries sending troops],
+                     //   stops: [your countries the main army passes through on the way], planning: true while picking them }
   let moving = null; // troops being moved: { from, to, via, amt }
 
   // unclaimed land gets its defenders the first time anyone needs to know
@@ -1163,7 +1172,7 @@
   function moveRoutes(from, to, tree) {
     const out = WAR.routes(from, to, myCtx).filter((r) => r.via !== "land");
     const t = tree || landTree(from, "p");
-    if (t.dist[to] != null) out.push(WAR.route("land", pathOf(t, from, to).map(XY)));
+    if (t.dist[to] != null) out.push(WAR.route("land", pathOf(t, from, to).map(XY), null, WAR.depotMult(lvOf(from, "depot"))));
     return out.sort((a, b) => a.secs - b.secs);
   }
   function moveDests(from) {
@@ -1182,11 +1191,17 @@
   // defaults: the source with the most troops, its fastest route, and "most"
   function planAttack(k) {
     const srcs = attackSources(k).filter((s) => !s.busy);
-    if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most", extra: [] };
+    if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most", extra: [], stops: [], planning: false };
     if (!srcs.length) return { srcs, legs: [] };
     const s = srcs.find((x) => x.k === order.from) || srcs[0];
-    const route = s.routes.find((r) => r.via === order.via) || s.routes[0];
+    if (s.k !== order.from) order.stops = []; // a route is planned from one country
+    order.stops = order.stops.filter((x) => mine(x));
+    let route = s.routes.find((r) => r.via === order.via) || s.routes[0], broken = false;
     order.from = s.k; order.via = route.via;
+    if (order.stops.length) { // the planned route: through each stop in turn, then on to the target
+      const c = WAR.chain([s.k, ...order.stops, k], myCtx);
+      if (c) route = c; else broken = true;
+    }
     const n = amountOf(s.g, order.amt, route.cap), legs = [{ k: s.k, route, n }];
     // shift-clicked extra armies: each takes its fastest route and the same share of its troops
     order.extra = order.extra.filter((x) => x !== s.k && srcs.some((y) => y.k === x));
@@ -1196,7 +1211,42 @@
     }
     const total = legs.reduce((t, l) => t + l.n, 0), secs = Math.max(...legs.map((l) => l.route.secs));
     const sup = legs.reduce((t, l) => t + WAR.sendSupplies(l.n, l.route.via), 0);
-    return { srcs, s, route, n, legs, total, secs, sup };
+    return { srcs, s, route, n, legs, total, secs, sup, broken };
+  }
+  // planning a route: click your countries in the order the army should pass through them
+  function addStop(k) {
+    const t = order.key;
+    if (k === order.from) return feedback(`The army starts in ${myName(k)}. Click the countries it should pass through.`, "info");
+    const i = order.stops.indexOf(k);
+    if (i >= 0) { order.stops = order.stops.slice(0, i); feedback(`Route cut back to before ${myName(k)}.`, "info"); }
+    else {
+      if (order.stops.length >= WAR.maxStops) return feedback(`${WAR.maxStops} stops at most.`, "info");
+      const last = order.stops.length ? order.stops[order.stops.length - 1] : order.from;
+      if (!WAR.routes(last, k, myCtx).length) return feedback(`No way from ${myName(last)} to ${myName(k)}. A stop has to be next to the one before, across a sea you can sail, or in reach of an Airfield.`, "bad");
+      order.stops.push(k);
+      feedback(WAR.routes(k, t, myCtx).length ? `${myName(k)} added. Click ${theName(t)} or Done when the route is ready.` : `${myName(k)} added. It can't reach ${theName(t)} itself, so add another stop.`, "info");
+    }
+    paint(); updatePanel(); focusInput();
+  }
+  // the route line on the map while it's planned
+  function syncPlan() {
+    if (!warView) return;
+    const on = S && S.war && order && sel && sel.type === "country" && sel.key === order.key && order.from && (order.planning || order.stops.length);
+    if (!on) return warView.plan(null);
+    const p = planAttack(order.key);
+    warView.plan(p.s && !p.broken ? p.route.path : [order.from, ...order.stops, order.key].map(XY));
+  }
+  function routeHTML(p, k) {
+    const names = [p.s.k, ...order.stops].map(myName).concat(theName(k)).join(" → ");
+    const direct = (p.s.routes.find((r) => !r.cap) || p.s.routes[0]).secs;
+    let h = `<div class="war-plan-box">`;
+    if (order.planning) h += `<p class="sub"><b>Planning a route.</b> Click your countries in the order the army should pass through them. Click a stop again to cut the route back to it.</p>`;
+    if (order.stops.length) h += `<p class="sub${p.broken ? " warn" : ""}">Route: ${names}. ${p.broken ? `It can't reach ${theName(k)} from ${myName(order.stops[order.stops.length - 1])}: add another stop, or click that one to remove it.` : `${secsWord(p.route.secs)} instead of ${secsWord(direct)} the direct way.`}</p>`;
+    h += `<div class="row">`;
+    if (order.planning) h += `<button data-act="plan-undo" ${order.stops.length ? "" : "disabled"}>Undo last stop</button><button data-act="plan-done">Done</button>`;
+    else h += `<button data-act="plan">${order.stops.length ? "Change route" : "Plan a route"}</button>`;
+    if (order.stops.length) h += `<button data-act="plan-clear">Direct route</button>`;
+    return h + `</div></div>`;
   }
   // shift-click one of your countries while an enemy or empty country is selected: it sends an army as well
   function toggleSource(k) {
@@ -1404,6 +1454,7 @@
     const p = planAttack(k);
     if (!p.s) return feedback("Every country of yours that can reach it is fighting. Wait for those battles to end.", "bad");
     if (p.n < WAR.minSend) return feedback(`Not enough troops in ${myName(p.s.k)}. Wait for it to grow, or move troops there.`, "bad");
+    if (p.broken) return feedback(`Your planned route can't reach ${theName(k)}. Add another stop, or pick Direct route.`, "bad");
     const sup = p.sup, many = p.legs.length > 1;
     if (S.supplies < sup) return feedback(`Not enough supplies. Sending ${many ? "these armies" : "this army"} needs ${sup}. Build a Factory, or wait.`, "bad");
     const res = Answer.check(INDEX, text, k);
@@ -1472,7 +1523,14 @@
     const moveUI = moving && sel.key === moving.from;
     if (d.from && order) {
       if (shiftHeld) return toggleSource(d.from); // shift-click a source button: add it alongside
+      if (order.from !== d.from) { order.stops = []; order.planning = false; }
       order.from = d.from; order.via = null; order.extra = order.extra.filter((x) => x !== d.from);
+    }
+    if (order && !moveUI) {
+      if (d.act === "plan") { order.planning = true; feedback(`Click the countries the army from ${myName(order.from)} should pass through, in order.`, "info"); }
+      if (d.act === "plan-done") order.planning = false;
+      if (d.act === "plan-undo") order.stops.pop();
+      if (d.act === "plan-clear") { order.stops = []; order.planning = false; }
     }
     if (d.via) { if (moveUI) moving.via = d.via; else if (order) order.via = d.via; }
     if (d.amt) { if (moveUI) moving.amt = d.amt; else if (order) order.amt = d.amt; }
@@ -1503,7 +1561,8 @@
     const p = planAttack(k);
     if (!p.s || p.n < 1) return "Not enough troops nearby. Wait for your garrisons to grow, or move troops closer.";
     if (p.legs.length > 1) return `Name this country to send ${p.total} troops from ${p.legs.length} countries (all there in ${secsWord(p.secs)}, ${p.sup} supplies).`;
-    return `Name this country to send ${p.n} troops ${VIA[p.route.via]} (${secsWord(p.route.secs)}, ${WAR.sendSupplies(p.n, p.route.via)} supplies).`;
+    if (p.broken) return `Your planned route can't reach it yet: add another stop, or pick Direct route.`;
+    return `Name this country to send ${p.n} troops ${order.stops.length ? "along your route" : VIA[p.route.via]} (${secsWord(p.route.secs)}, ${WAR.sendSupplies(p.n, p.route.via)} supplies).`;
   }
   const routesWord = (routes) => routes.map((r) => `${VIA[r.via]} ${secsWord(r.secs)}`).join(" / ");
   function viaRow(routes, chosen) {
@@ -1566,10 +1625,11 @@
     const shown = p.srcs.slice(0, 6);
     for (const x of order.extra) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
     for (const s of shown) h += `<button data-from="${s.k}" class="${picked(s.k) ? "on" : ""}" title="Shift-click to add or remove"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
-    h += `</div>` + viaRow(p.s.routes, p.route) + amtRow(p.s.g, order.amt, p.route.cap);
+    h += `</div>` + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
+    if (p.broken) return h + `</div>`;
     if (p.legs.length > 1) h += `<p class="sub">Send ${p.total} from ${p.legs.length} countries (${p.legs.map((l) => `${myName(l.k)} ${l.n}`).join(", ")}). They all arrive together in ${secsWord(p.secs)}, costing ${p.sup} supplies.</p>`;
-    else h += `<p class="sub">Send ${p.n} ${VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
+    else h += `<p class="sub">Send ${p.n} ${order.stops.length ? "along your route" : VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
     if (p.srcs.length > 1 && p.legs.length < 2) h += `<p class="sub">Shift-click more of your countries (on the map or here) to attack from several at once.</p>`;
     if (b && b.att === "p") h += `<p class="sub">They join your attack when they arrive.</p>`;
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
@@ -1829,6 +1889,7 @@
         else if (pend) { pend = null; updatePanel(); feedback("Building called off.", "info"); }
         else if (bonus) { bonus = false; updatePanel(); }
         else if (moving) { moving = null; updatePanel(); feedback("Move called off.", "info"); }
+        else if (S.war && order && order.planning) { order.planning = false; updatePanel(); feedback("Route planning done.", "info"); }
         else deselect();
       }
     }

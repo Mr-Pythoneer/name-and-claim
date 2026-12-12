@@ -95,6 +95,13 @@ It plays like a war simulation:
   target is selected. Each sends the same share by its fastest route, and they leave at different times so they all
   arrive together. Shift-click one again to take it out. Up to six countries per order; this also works for moving
   troops to your own or an ally's land in the shared world.
+- Plan a route: with a target selected, press **Plan a route** and click your own countries in the order the army
+  should pass through them, then click the target (or Done). Each hop is a normal march, sail or flight from the
+  country before, so a route can take the long way on purpose, for example to land at the same time as an army from
+  somewhere else. The panel shows the route's time next to the direct one, and a dotted line shows it on the map.
+  Click a stop again to cut the route back to it; Direct route drops it.
+- A **Depot** (World War only, up to level 3) makes every army setting off from its country 25% faster a level,
+  including each hop of a planned route that leaves from it.
 - Armies travel across the map and you can watch them: tanks over land, ships across a sea you've charted (needs a
   Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the

@@ -81,7 +81,7 @@ if (FAST) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; E.rebelCh
 const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
 const endAt = () => Math.ceil(TOTAL * R.endShare);
-const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost, airfield: WAR.airfield.cost }; // airfield: World War only
+const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost, airfield: WAR.airfield.cost, depot: WAR.depot.cost }; // airfield, depot: World War only
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
 const chartCost = (pid) => 15 + 5 * (W.charted[pid] || []).length;
@@ -352,7 +352,7 @@ function warCtx(pid) {
   const charted = W.charted[pid] || [];
   return {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
-    port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"),
+    port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
   };
 }
 // troops coming home: to the country they left if it's still theirs, else their capital, else any land they hold
@@ -543,28 +543,37 @@ function rallyClash(p, c, answer) {
 }
 
 // one leg of an order: an army from `from` to `to`. Returns { from, want, r, sup } or { err }
-function warLeg(p, from, to, n, via) {
+// stops: a planned route, the player's own countries to pass through on the way (main army only)
+function warLeg(p, from, to, n, via, stops) {
   if (!COUNTRIES[from] || W.owner[from] !== p.id) return { err: "Send troops from one of your own countries." };
   if (W.battles[from]) return { err: `${COUNTRIES[from].name} is fighting a battle. Its troops can't leave.` };
   const have = Math.floor(W.garrison[from] || 0), want = Math.floor(Number(n) || 0);
   if (want < WAR.minSend) return { err: "Send at least 1 troop." };
   if (want > have - 1) return { err: `${COUNTRIES[from].name} has ${have} ${have === 1 ? "troop" : "troops"}, and 1 must stay behind.` };
-  const routes = WAR.routes(from, to, warCtx(p.id));
-  const r = via ? routes.find((x) => x.via === via) : routes[0];
-  if (!r) return { err: noRoute(p.id, from, to, via) };
+  let r;
+  if (Array.isArray(stops) && stops.length) {
+    if (stops.length > WAR.maxStops) return { err: `${WAR.maxStops} stops at most on a route.` };
+    if (stops.some((s) => !COUNTRIES[s] || W.owner[s] !== p.id || s === from || s === to)) return { err: "Route stops have to be your own countries." };
+    r = WAR.chain([from, ...stops, to], warCtx(p.id));
+    if (!r) return { err: "Your planned route can't get there. Each stop has to be reachable from the one before." };
+  } else {
+    const routes = WAR.routes(from, to, warCtx(p.id));
+    r = via ? routes.find((x) => x.via === via) : routes[0];
+    if (!r) return { err: noRoute(p.id, from, to, via) };
+  }
   if (r.via === "air" && want > r.cap) return { err: `One airlift carries ${r.cap} troops at most.` };
   return { from, have, want, r, sup: WAR.sendSupplies(want, r.via) };
 }
 // send an army, or several at once (`also`: more { from, n, via } from other countries of yours, shift-clicked on
 // the page). A group times its departures so every army arrives together.
-function warSend(p, { from, to, n, via, answer, also }) {
+function warSend(p, { from, to, n, via, answer, also, stops }) {
   if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
   if (!COUNTRIES[to] || to === from) return { ok: false, msg: "Pick where to send them." };
-  const asked = [{ from, n, via }, ...(Array.isArray(also) ? also.slice(0, 5) : [])];
+  const asked = [{ from, n, via, stops }, ...(Array.isArray(also) ? also.slice(0, 5).map((x) => ({ ...x, stops: null })) : [])];
   const legs = [];
   for (const x of asked) {
     if (!x || x.from === to || legs.some((l) => l.from === x.from)) continue;
-    const l = warLeg(p, x.from, to, x.n, x.via);
+    const l = warLeg(p, x.from, to, x.n, x.via, x.stops);
     if (l.err) return { ok: false, msg: l.err };
     legs.push(l);
   }
@@ -602,7 +611,7 @@ function warSend(p, { from, to, n, via, answer, also }) {
   const many = legs.length > 1;
   return {
     ok: true, army: first, ...(res ? { grade: graded(to, res) } : {}),
-    msg: `${total} ${total === 1 ? "troop" : "troops"} set off${many ? ` from ${legs.length} countries` : ` ${VIA[legs[0].r.via]}`}${friendly ? ` to ${COUNTRIES[to].name}` : ""}. ${many ? "They all arrive together" : "They arrive"} in ${Math.round(arr - t)} s.`,
+    msg: `${total} ${total === 1 ? "troop" : "troops"} set off${many ? ` from ${legs.length} countries` : legs[0].r.stops ? " along your route" : ` ${VIA[legs[0].r.via]}`}${friendly ? ` to ${COUNTRIES[to].name}` : ""}. ${many ? "They all arrive together" : "They arrive"} in ${Math.round(arr - t)} s.`,
   };
 }
 const WAR_CLAIM = "World War is on: to take a country, send an army. Select it, pick which of your countries the troops come from, then type its name.";
@@ -744,6 +753,7 @@ const moves = {
     if (l >= (E.maxLevel[type] || 1)) return { ok: false, msg: "Already at its top level." };
     if (type === "port" && !COAST[country].length) return { ok: false, msg: "Landlocked. No port." };
     if (type === "airfield" && !warOn()) return { ok: false, msg: "Airfields are only used in World War." };
+    if (type === "depot" && !warOn()) return { ok: false, msg: "Depots are only used in World War." };
     const cost = facCost(p.id, type, country);
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
     let res = null;
@@ -760,7 +770,7 @@ const moves = {
     }
     p.gold -= cost;
     W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
-    const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name }[type] || type;
+    const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name, depot: WAR.depot.name }[type] || type;
     return { ok: true, msg: l ? `Upgraded the ${name} in ${COUNTRIES[country].name} to level ${l + 1}.` : `Built a ${name} in ${COUNTRIES[country].name}.`, ...(res ? { grade: graded(country, res) } : {}) };
   },
 

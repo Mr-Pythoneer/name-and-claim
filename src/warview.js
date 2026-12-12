@@ -47,7 +47,14 @@
       sync();
       if (!raf && (armies.length || battles.length)) raf = requestAnimationFrame(frame);
     }
-    function clear() { set([], []); }
+    function clear() { set([], []); plan(null); }
+    // a route being planned: a dotted line through its stops (null hides it)
+    let planLine = null;
+    function plan(path) {
+      if (!path || path.length < 2) { if (planLine) planLine.remove(); planLine = null; return; }
+      if (!planLine) planLine = el("polyline", { class: "war-plan" }, routes);
+      planLine.setAttribute("points", path.map((p) => p.join(",")).join(" "));
+    }
 
     // ---- create / remove nodes to match the data ----
     function sync() {
@@ -237,7 +244,7 @@
       if (armies.length || battles.length) raf = requestAnimationFrame(frame);
     }
 
-    return { set, clear, get battleZoom() { return BATTLE_ZOOM; }, open(country) { const n = bNodes.get(country); if (n) n.mark._pick(); } };
+    return { set, clear, plan, get battleZoom() { return BATTLE_ZOOM; }, open(country) { const n = bNodes.get(country); if (n) n.mark._pick(); } };
   }
 
   WarView.VIA_WORD = VIA_WORD;

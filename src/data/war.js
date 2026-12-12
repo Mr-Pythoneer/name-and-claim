@@ -16,6 +16,12 @@
     airCap(level) { return 12 * Math.max(1, level); }, // troops one airlift can carry
     minSend: 1,
     airfield: { name: "Airfield", cost: 50, desc: "Lets armies fly from here: fast, but short range and small loads", war: true },
+    // a Depot (trucks, rail, fuel) speeds up every army setting off from its country, and every hop of a planned route
+    // that leaves from it
+    depot: { name: "Depot", cost: 40, desc: "Armies setting off from here travel faster", war: true },
+    depotBoost: 0.25,                        // +25% speed a level
+    depotMult(level) { return 1 + WAR.depotBoost * (level || 0); },
+    maxStops: 6,                             // countries a planned route can pass through
 
     // what sending costs in supplies: food, fuel and ships
     sendSupplies(n, via) { return Math.ceil(n * 0.15 + (via === "sea" ? 2 : via === "air" ? 4 : 0)); },
@@ -29,12 +35,13 @@
 
     // ---- routes ----
     // ways an army can get from `from` to `to`. ctx: { land(a) -> Set of neighbours, coasts(k) -> [water keys],
-    // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level }
+    // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level, depot(k) -> level (optional) }
     routes(from, to, ctx) {
       const out = [];
       const a = XY()[from], b = XY()[to];
       if (!a || !b || from === to) return out;
-      if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b]));
+      const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0);
+      if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m));
       if (ctx.port(from)) {
         const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
         let best = null;
@@ -55,19 +62,42 @@
             const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
             path = [a, [mid[0] + (m[0] - mid[0]) * pull, mid[1] + (m[1] - mid[1]) * pull], b];
           }
-          const r = WAR.route("sea", path, w);
+          const r = WAR.route("sea", path, w, m);
           if (!best || r.secs < best.secs) best = r;
         }
         if (best) out.push(best);
       }
       const af = ctx.airfield(from);
-      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b]), cap: WAR.airCap(af) });
+      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b], null, m), cap: WAR.airCap(af) });
       return out.sort((x, y) => x.secs - y.secs);
     },
-    route(via, path, water) {
+    // mult: speed multiplier (a Depot where it sets off)
+    route(via, path, water, mult) {
       let d = 0;
       for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
-      return { via, path, water: water || null, dist: d, secs: Math.round((WAR.mobilize[via] + d / WAR.speed[via]) * 10) / 10 };
+      return { via, path, water: water || null, dist: d, secs: Math.round((WAR.mobilize[via] + d / (WAR.speed[via] * (mult || 1))) * 10) / 10 };
+    },
+    // a planned route: stops = [from, stop, stop, ..., to], each hop one ordinary route (the fastest that isn't an
+    // airlift, unless flying is the only way). Takes the long way on purpose, e.g. so it lands with another army.
+    // Its kind (for clashes and the supply cost) is the boldest hop's: air, else sea, else land. null if a hop is impossible.
+    chain(stops, ctx) {
+      if (!stops || stops.length < 2 || new Set(stops).size !== stops.length) return null;
+      const hops = [];
+      for (let i = 1; i < stops.length; i++) {
+        const rs = WAR.routes(stops[i - 1], stops[i], ctx);
+        if (!rs.length) return null;
+        hops.push(rs.find((r) => !r.cap) || rs[0]);
+      }
+      if (hops.length === 1) return hops[0];
+      const path = [];
+      for (const h of hops) for (const p of h.path) { const q = path[path.length - 1]; if (!q || q[0] !== p[0] || q[1] !== p[1]) path.push(p); }
+      const via = hops.some((h) => h.via === "air") ? "air" : hops.some((h) => h.via === "sea") ? "sea" : "land";
+      const caps = hops.filter((h) => h.cap).map((h) => h.cap);
+      return {
+        via, path, water: (hops.find((h) => h.water) || {}).water || null, dist: hops.reduce((t, h) => t + h.dist, 0),
+        secs: Math.round(hops.reduce((t, h) => t + h.secs, 0) * 10) / 10, ...(caps.length ? { cap: Math.min(...caps) } : {}),
+        hops: hops.map((h) => h.via), stops: stops.slice(),
+      };
     },
 
     // where an army is at time t (seconds on the same clock as dep/arr): [x, y, heading in degrees]
