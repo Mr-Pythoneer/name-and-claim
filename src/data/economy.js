@@ -4,7 +4,7 @@
   const E = {
     // --- supplies: made by Factories, spent on every claim, eaten by upkeep ---
     startSupplies: 20,
-    supplyCap: 400,
+    supplyCap: Infinity,      // no ceiling on stored supplies
     baseSupplies: 0.3,        // per second, from your capital's workshops
     factorySupplies: 0.6,     // per second, per Factory
     upkeep: 0.04,             // per second, per country you hold: past ~7 countries you need Factories

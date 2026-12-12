@@ -1,0 +1,51 @@
+// World War research: a tech tree that lives in your capital. Shared by the page (solo and the shared world) and
+// the server. Research costs troops from the capital's garrison (manpower), gold and supplies, and takes time; one
+// project at a time. Its top is the Nuclear Program.
+//   lv = { key: level } of what's done.
+(function () {
+  const T = {
+    list: [
+      { key: "logistics", name: "Logistics", max: 3, needs: {}, cost: { troops: 40, gold: 120, supplies: 30, secs: 30 },
+        desc: (l) => `Every army of yours travels ${15 * l}% faster` },
+      { key: "conscription", name: "Conscription", max: 3, needs: {}, cost: { troops: 30, gold: 140, supplies: 25, secs: 30 },
+        desc: (l) => `Every country of yours trains troops ${15 * l}% faster` },
+      { key: "drill", name: "Drill", max: 3, needs: { conscription: 1 }, cost: { troops: 60, gold: 180, supplies: 40, secs: 40 },
+        desc: (l) => `Your attacking armies fight ${10 * l}% harder` },
+      { key: "entrench", name: "Entrenchment", max: 2, needs: { conscription: 1 }, cost: { troops: 60, gold: 160, supplies: 40, secs: 40 },
+        desc: (l) => `Your defenders fight ${12 * l}% harder` },
+      { key: "airstrike", name: "Air Strikes", max: 1, needs: { logistics: 1 }, cost: { troops: 80, gold: 250, supplies: 60, secs: 45 },
+        desc: () => `Bomb a country before you attack it: name it to kill ${Math.round(T.strikeKill({}) * 100)}% of its defenders` },
+      { key: "bombers", name: "Heavy Bombers", max: 2, needs: { airstrike: 1 }, cost: { troops: 100, gold: 320, supplies: 80, secs: 50 },
+        desc: (l) => `Air strikes kill ${Math.round(T.strikeKill({ bombers: l }) * 100)}% and reload in ${T.strikeCooldown({ bombers: l })} s` },
+      { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, secs: 120 },
+        desc: () => `Wipe a country off the map for good. Only one you know to silver in the Atlas, and you have to type its name ${T.nuke.names} times in ${T.nuke.window} s` },
+    ],
+    get(key) { return T.list.find((t) => t.key === key); },
+    // what the next level costs: each level half as much again as the one before
+    costOf(key, level) {
+      const c = T.get(key).cost, m = Math.pow(1.5, level || 0);
+      return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), secs: Math.round(c.secs * (1 + 0.25 * (level || 0))) };
+    },
+    // why it can't be researched yet (null when it can): prerequisites and top level only; costs are checked apart
+    blocked(lv, key) {
+      const t = T.get(key), l = (lv || {})[key] || 0;
+      if (!t) return "Unknown research.";
+      if (l >= t.max) return "Done.";
+      const miss = Object.entries(t.needs).filter(([k, n]) => ((lv || {})[k] || 0) < n);
+      const words = miss.map(([k, n]) => `${T.get(k).name}${T.get(k).max > 1 ? " " + n : ""}`);
+      return words.length ? `Needs ${words.length > 1 ? words.slice(0, -1).join(", ") + " and " + words[words.length - 1] : words[0]}.` : null;
+    },
+    // effects
+    speedMult: (lv) => 1 + 0.15 * ((lv || {}).logistics || 0),
+    growMult: (lv) => 1 + 0.15 * ((lv || {}).conscription || 0),
+    attackMult: (lv) => 1 + 0.1 * ((lv || {}).drill || 0),
+    defendMult: (lv) => 1 + 0.12 * ((lv || {}).entrench || 0),
+    // air strikes: name a country within range of your capital or one of your Airfields
+    strike: { gold: 40, supplies: 15, range: 320, minKill: 3 },
+    strikeKill: (lv) => 0.3 + 0.12 * ((lv || {}).bombers || 0),
+    strikeCooldown: (lv) => 45 - 10 * ((lv || {}).bombers || 0),
+    // the bomb: name the country `names` times within `window` seconds of starting
+    nuke: { gold: 400, supplies: 120, names: 15, window: 60, cooldown: 300, silver: 2 },
+  };
+  window.TECH = T;
+})();

@@ -99,9 +99,26 @@ It plays like a war simulation:
   should pass through them, then click the target (or Done). Each hop is a normal march, sail or flight from the
   country before, so a route can take the long way on purpose, for example to land at the same time as an army from
   somewhere else. The panel shows the route's time next to the direct one, and a dotted line shows it on the map.
-  Click a stop again to cut the route back to it; Direct route drops it.
+  Click a stop again to cut the route back to it; Direct route drops it. Moving troops between your own countries
+  works the same way: pick where they go, then **Plan a route**.
 - A **Depot** (World War only, up to level 3) makes every army setting off from its country 25% faster a level,
   including each hop of a planned route that leaves from it.
+- **Research** (World War, in your capital's panel): one project at a time, paid for with troops from the capital,
+  gold and supplies, and each level costs half as much again as the one before.
+  - Logistics (3 levels): every army travels 15% faster a level.
+  - Conscription (3): every country trains troops 15% faster a level.
+  - Drill (3, needs Conscription): attacking armies fight 10% harder a level.
+  - Entrenchment (2, needs Conscription): defenders fight 12% harder a level.
+  - Air Strikes (needs Logistics): select a country near your capital or one of your Airfields, press Air strike
+    and name it. The bombers kill 30% of its defenders (40 gold, 15 supplies; a wrong name wastes the fuel). They
+    reload in 45 s.
+  - Heavy Bombers (2, needs Air Strikes): strikes kill 12% more and reload 10 s sooner a level.
+  - Nuclear Program (needs Heavy Bombers, Drill and Logistics 2): wipes a country off the map until the next
+    simulation. You can only nuke a country you know to silver in your Atlas, and you have to type its name 15
+    times within 60 seconds. Capitals can't be nuked. 400 gold and 120 supplies a warhead, and the next one takes
+    5 minutes. Wasteland can't be claimed, crossed or attacked, and it no longer counts toward winning.
+- No ceilings: countries keep training troops, and gold and supplies keep piling up. Airlifts still carry a few
+  troops at a time.
 - Armies travel across the map and you can watch them: tanks over land, ships across a sea you've charted (needs a
   Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the

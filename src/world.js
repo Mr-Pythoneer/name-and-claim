@@ -314,6 +314,7 @@
   // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
   let srcCache = { pub: null, map: new Map() };
   function sourcesFor(k) {
+    if (nukedW(k)) return [];
     if (srcCache.pub !== pub) srcCache = { pub, map: new Map() };
     if (srcCache.map.has(k)) return srcCache.map.get(k);
     const c = ctxW(), out = [];
@@ -324,7 +325,10 @@
       if (routes.length) out.push({ s, g, routes });
     }
     const best = (x) => (x.routes.find((r) => !r.cap) || x.routes[0]).secs; // airlifts are small, so they're never the default
-    out.sort((a, b) => best(a) - best(b));
+    const full = (x) => (x.routes.some((r) => !r.cap) ? 0 : 1);
+    // countries that can send a whole army (march or sail) come before ones that can only airlift a few,
+    // so a neighbour is never pushed off the list by far-off Airfields
+    out.sort((a, b) => full(a) - full(b) || best(a) - best(b));
     srcCache.map.set(k, out);
     return out;
   }
@@ -403,7 +407,7 @@
     render();
     if (!N.coarse) ui.input.focus();
   }
-  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? pub.garrison[k] || 0 : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); };
+  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? pub.garrison[k] || 0 : pub.garrison[k] ?? WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); };
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
@@ -429,7 +433,7 @@
       const b = battleAt(k);
       if (b && b.att === myId) h += `<p class="sub">They'll join your battle there.</p>`;
       else {
-        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest });
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) });
         h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
@@ -458,6 +462,7 @@
   }
   function warPanelHTML(k) {
     const o = pub.owner[k], g = pub.garrison[k] || 0, p = myPlayer();
+    if (nukedW(k)) return `<h3>Wasteland</h3><p class="sub">A nuclear strike wiped this country off the map. Nobody can live here or cross it until the next simulation.</p>`;
     if (!myLands().length) return `<h3>${o ? "Someone's land" : "Unclaimed land"}</h3>${worth(k)}<p class="sub">${o ? "Start in an unclaimed country." : `Start here: name it to found your empire with ${WAR.startGarrison} troops, a Barracks, and a Port if it's on the coast.`}</p>`;
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
@@ -465,7 +470,7 @@
       let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
-      h += `<p class="sub">Troops here: <b>${g}</b>${cap ? (grow ? `, training ${grow.toFixed(2)} a second up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
+      h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
       if (p && p.home === k && me) {
         const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital needs ${need} troops.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}</p>`;
@@ -474,6 +479,7 @@
       h += moodHTML(k, p);
       h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
         : `<button class="wide" data-movefrom="${k}" ${g >= 2 && !battleAt(k) ? "" : "disabled"}>Move troops from here</button>`;
+      if (p && p.home === k) h += techHTMLW(k);
       h += `<h4 class="wo-t">Bring troops here</h4>` + orderHTML(k, true) + `<div class="facs">`;
       for (const t of [...Object.keys(FAC), "airfield", "depot"]) {
         if (t === "port" && !COAST[k].length) continue;
@@ -498,11 +504,62 @@
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "If it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
-    h += battleHTML(k) + armiesHTML(k);
+    h += weaponsHTMLW(k) + battleHTML(k) + armiesHTML(k);
     const why = o && whyNot(k);
     return h + (why ? `<p class="sub">${why}</p>` : orderHTML(k, false));
   }
+  // ---- research in the capital, air strikes and the bomb (rules in src/data/tech.js, checked by the server) ----
+  let nukeCount = 0;
+  const nukedW = (k) => !!(pub && pub.nuked && pub.nuked.includes(k));
+  const techLvW = () => (me && me.tech && me.tech.lv) || {};
+  function handleGrade(g) {
+    if (g.right) { Mastery.record(g.key, true, assisted.has(g.key)); missedOnce.delete(g.key); assisted.delete(g.key); }
+    else if (!missedOnce.has(g.key)) { Mastery.record(g.key, false); missedOnce.add(g.key); }
+  }
+  function techHTMLW(home) {
+    if (!me || !me.tech) return "";
+    const T = me.tech, lv = T.lv, g = pub.garrison[home] || 0, p = myPlayer();
+    let h = `<div class="tech"><div class="wo-h">Research</div>`;
+    if (T.busy) {
+      const left = Math.max(0, (T.busy.until - now()) / 1000);
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${Math.ceil(left)} s left</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
+    } else h += `<p class="sub">Costs troops from your capital, gold and supplies. One project at a time.</p>`;
+    h += `<div class="tech-list">`;
+    for (const t of TECH.list) {
+      const l = lv[t.key] || 0, blocked = TECH.blocked(lv, t.key), c = TECH.costOf(t.key, l);
+      const tag = t.max > 1 ? ` <em>${l}/${t.max}</em>` : l ? " <em>Done</em>" : "";
+      if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
+      const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
+      h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${c.secs} s`}</span></button>`;
+    }
+    h += `</div>`;
+    if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;
+    if (lv.nuke) h += `<p class="sub">Warhead: ${T.nukeAt > now() ? `building, ${Math.ceil((T.nukeAt - now()) / 1000)} s` : "ready"}.</p>`;
+    return h + `</div>`;
+  }
+  function inRangeW(k) {
+    const XY = window.COUNTRY_XY || {}, b = XY[k], p = myPlayer();
+    return !!b && myLands().filter((c) => (p && c === p.home) || ECON.levelOf(fac(c), "airfield")).some((c) => XY[c] && Math.hypot(XY[c][0] - b[0], XY[c][1] - b[1]) <= TECH.strike.range);
+  }
+  function weaponsHTMLW(k) {
+    const T = me && me.tech;
+    if (!T || !T.lv.airstrike) return "";
+    if (T.run && T.run.k === k) return `<div class="weapons"><p class="sub warn"><b>Launch codes:</b> ${nukeCount} of ${TECH.nuke.names} typed.</p><button class="wide" data-weapon="stop">Call off the launch</button></div>`;
+    const p = myPlayer(), gold = p ? p.gold : 0, sup = me.supplies, ready = T.strikeAt <= now(), range = inRangeW(k);
+    let h = `<div class="weapons"><button class="wide" data-weapon="strike" ${ready && range ? "" : "disabled"}>Air strike<small>${!range ? "Out of range: it needs to be near your capital or an Airfield" : !ready ? `Reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : `Kills ${Math.round(TECH.strikeKill(T.lv) * 100)}% of its defenders. ${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies`}</small></button>`;
+    if (T.lv.nuke) {
+      const N2 = TECH.nuke, cap = (pub.players || []).some((q) => q.home === k && pub.owner[k] === q.id);
+      const why = cap ? "Capitals can't be nuked" : Mastery.level(k) < N2.silver ? "You have to know this country to silver in the Atlas first" : T.nukeAt > now() ? `Building the next warhead, ${Math.ceil((T.nukeAt - now()) / 1000)} s` : gold < N2.gold || sup < N2.supplies ? `Needs ${N2.gold} gold and ${N2.supplies} supplies` : "";
+      h += `<button class="wide danger" data-weapon="nuke" ${why ? "disabled" : ""}>Nuke<small>${why || `Wipes it off the map for good. Type its name ${N2.names} times in ${N2.window} s. ${N2.gold} gold, ${N2.supplies} supplies`}</small></button>`;
+    }
+    return h + `</div>`;
+  }
   function warPrompt() {
+    const run = me && me.tech && me.tech.run;
+    if (run) return `<b>Launch codes:</b> type ${COUNTRIES[run.k] ? "the target's" : "its"} name ${TECH.nuke.names} times. ${nukeCount} of ${TECH.nuke.names}, ${Math.max(0, Math.ceil((run.until - now()) / 1000))} s left.`;
+    if (sel && sel.type === "country" && nukedW(sel.key)) return "Wasteland: nothing can live there. Click another country.";
+    if (sel && sel.strike) return `<b>Air strike:</b> name this country to send the bombers (${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies). Click it again to cancel.`;
     const rb = rallyBattle();
     if (rb) return rb.def === myId ? "<b>Battle:</b> name the flashing country to rally its defenders." : "<b>Ally in battle:</b> name the flashing country to rally its defenders.";
     const oc = !sel && myClashes().find(canRallyClash);
@@ -629,7 +686,8 @@
     for (const k of map.countryKeys) {
       const o = pub.owner[k];
       let st = o ? "owned" + (o === myId ? " me" : isAlly(o) ? " ally" : "") : "free";
-      if (reach(k)) st += " reach";
+      if (nukedW(k)) st = "nuked";
+      else if (reach(k)) st += " reach";
       const s = siegeOn(k);
       map.setCountry(k, {
         "data-state": st,
@@ -1000,6 +1058,10 @@
       leaveArmed = 0;
       r = await move("allyLeave");
     }
+    else if (d.tech) r = await move("research", { tech: d.tech });
+    else if (d.weapon === "strike") { sel = { type: "country", key: sel.key, strike: true }; feedback("Name the country to send the bombers.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
+    else if (d.weapon === "nuke") { nukeCount = 0; r = await move("nukeStart", { country: sel.key, silver: Mastery.level(sel.key) >= TECH.nuke.silver }); if (r.ok) { snd("raid"); if (!N.coarse) ui.input.focus(); } }
+    else if (d.weapon === "stop") r = await move("nukeStop");
     else if (d.plan) { // planning a route
       if (d.plan === "start") { sel.planning = true; sel.stops = sel.stops || []; const o = order(sel.key); if (o) { sel.src = o.from; feedback(`Click the countries the army from ${COUNTRIES[o.from].name} should pass through, in order.`, "info"); } }
       if (d.plan === "done") sel.planning = false;
@@ -1258,6 +1320,26 @@
   // World War: rally a battle on my land first, then a revolt, a festival, a founding, a chart;
   // then for the selected country: rally my battle there, or send the army the panel shows
   async function warSubmit(text) {
+    const run = me && me.tech && me.tech.run;
+    if (run) {
+      const r = await move("nukeName", { answer: text });
+      if (typeof r.count === "number") nukeCount = r.count;
+      if (r.nuked) { nukeCount = 0; snd("lost"); map.alarm(N.placeXY(r.nuked), "NUKED", 8000, { below: true }); if (sel && sel.key === r.nuked) sel = null; }
+      else snd(r.ok ? "claim" : "wrong");
+      if (r.grade) handleGrade(r.grade);
+      feedback(r.msg, r.ok ? "ok" : "bad");
+      return render();
+    }
+    if (sel && sel.strike) {
+      const k = sel.key;
+      sel = { type: "country", key: k };
+      const r = await move("strike", { country: k, answer: text });
+      if (r.grade) handleGrade(r.grade);
+      if (r.strike) { snd("raid"); map.alarm(N.placeXY(k), "AIR STRIKE", 2500, { below: true }); }
+      else if (!r.ok) snd("wrong");
+      feedback(r.msg, r.ok ? "ok" : "bad");
+      return render();
+    }
     const rb = rallyBattle();
     if (rb) return handle(await move("rally", { country: rb.country, answer: text }), rb.country);
     const oc = clashFor(text);

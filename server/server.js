@@ -29,11 +29,12 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
-const WAR = D.WAR; // World War: armies, routes and battles (src/data/war.js, shared with the page)
+const WAR = D.WAR;
+const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
 const COUNTRIES = {}, WATERS = {}, PLACES = {}, LAND = {}, COAST = {};
@@ -68,7 +69,7 @@ const R = {
   missPenalty: 0.3,
   offlineIncome: 0.25,         // offline empires earn a quarter of their normal rate
   offlineDefence: 1.5,         // and are harder to attack (cost x1.5), so nobody gets wiped overnight
-  troopCap: 600, goldCap: 3000,
+  troopCap: Infinity, goldCap: Infinity, // no ceilings on stored troops or gold
   hintMax: 4, officeEverySec: 110,
   endShare: 0.95,              // once 95% of the countries are claimed, nuclear war ends the simulation
   endWarnMs: 60e3,             // after a 60 s countdown everyone can see
@@ -80,7 +81,7 @@ const FAST = process.argv.includes("--fast");
 if (FAST) { R.shieldMs = 4e3; R.recaptureMs = 6e3; R.endWarnMs = 12e3; E.rebelCheckMs = 5e3; console.log("--fast: short timers for testing"); }
 const endArg = process.argv.indexOf("--end-at"); // e.g. --end-at 0.05 to test the world ending with a few countries
 if (endArg > 0) R.endShare = Math.min(1, Math.max(0.01, Number(process.argv[endArg + 1]) || R.endShare));
-const endAt = () => Math.ceil(TOTAL * R.endShare);
+const endAt = () => Math.ceil((TOTAL - Object.keys((typeof W !== "undefined" && W.nuked) || {}).length) * R.endShare);
 const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost, airfield: WAR.airfield.cost, depot: WAR.depot.cost }; // airfield, depot: World War only
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
@@ -163,6 +164,7 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 // ---------- world state ----------
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
+    nuked: {}, // countries wiped off the map by a nuke: nobody can hold them until the next simulation
     armies: {}, battles: {}, clashes: {}, // World War: armies on the move (id -> army), battles (country -> battle), clashes (id -> two armies that met)
     admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
@@ -289,7 +291,8 @@ function endSimulation(now) {
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
-  W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false;
+  W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
+  for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.armies = {}; W.battles = {}; W.clashes = {};
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
@@ -340,8 +343,9 @@ const nowS = () => Date.now() / 1000;
 const ARMY_MAX = 12; // armies one player can have on the move at once
 const VIA = { land: "by land", sea: "by sea", air: "by air" };
 // a country trains troops up to this many: bigger countries and more Barracks hold more (armies can bring more)
-const warCap = (k) => Math.round(30 + 30 * E.sizeFactor(D.COUNTRY_AREA[k]) + 40 * lvOf(k, "barracks"));
-const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1);
+const warCap = () => Infinity; // no ceiling: every country keeps training (Barracks train faster)
+const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) *
+  (W.players[W.owner[k]] ? TECH.growMult(techOf(W.players[W.owner[k]]).lv) : 1); // Conscription research
 const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
 const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
 // a player's troops: their own pool in the classic game, every garrison they hold in World War
@@ -353,6 +357,7 @@ function warCtx(pid) {
   return {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
     port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
+    speed: W.players[pid] ? TECH.speedMult(techOf(W.players[pid]).lv) : 1, // Logistics research
   };
 }
 // troops coming home: to the country they left if it's still theirs, else their capital, else any land they hold
@@ -425,8 +430,9 @@ function arrive(a, t) {
     return true;
   }
   W.battles[k] = WAR.newBattle({
-    country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) : neutralOf(k),
+    country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) : Math.floor(W.garrison[k] ?? neutralOf(k)), // unclaimed land an air strike hit is weaker
     start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
+    aBoost: TECH.attackMult(techOf(att).lv), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment
   });
   if (d) log(`${att.name} attacked land held by ${d.name}.`);
   return true;
@@ -521,8 +527,138 @@ setInterval(() => {
     if (r === "att") { battleWon(b, now); changed = true; }
     else if (r === "def") { battleLost(b); changed = true; }
   }
+  if (techTick()) changed = true;
   if (changed) { broadcastSoon(); save(); }
 }, 250);
+
+// ---------- research in the capital (rules in src/data/tech.js) ----------
+// Times are Date.now() milliseconds. Research needs World War, the player's capital, and troops in it.
+const NUKED_MSG = "That country was nuked. Nobody can live there now.";
+const techOf = (p) => p.tech || (p.tech = { lv: {}, busy: null, strikeAt: 0, nukeAt: 0, run: null });
+const techView = (p) => { const t = techOf(p); return { lv: t.lv, busy: t.busy, strikeAt: t.strikeAt, nukeAt: t.nukeAt, run: t.run }; };
+const levelName = (key, l) => `${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${l}` : ""}`;
+function startResearch(p, key) {
+  if (!warOn()) return { ok: false, msg: "Research only happens in World War." };
+  const T = techOf(p), t = TECH.get(key);
+  if (!t) return { ok: false, msg: "Unknown research." };
+  const home = p.home;
+  if (!home || W.owner[home] !== p.id) return { ok: false, msg: "You need to hold your capital." };
+  if (T.busy) return { ok: false, msg: `Already researching ${TECH.get(T.busy.key).name}.` };
+  const why = TECH.blocked(T.lv, key);
+  if (why) return { ok: false, msg: why };
+  if (W.battles[home]) return { ok: false, msg: "Not while your capital is fighting." };
+  const l = T.lv[key] || 0, c = TECH.costOf(key, l);
+  if ((W.garrison[home] || 0) < c.troops + 1) return { ok: false, msg: `Needs ${c.troops} troops in your capital (it has ${Math.floor(W.garrison[home] || 0)}).` };
+  if (p.gold < c.gold) return { ok: false, msg: `Needs ${c.gold} gold.` };
+  if (p.supplies < c.supplies) return { ok: false, msg: `Needs ${c.supplies} supplies.` };
+  W.garrison[home] -= c.troops; p.gold -= c.gold; p.supplies -= c.supplies;
+  T.busy = { key, until: Date.now() + c.secs * 1000, secs: c.secs };
+  return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${c.secs} s.` };
+}
+function techTick() {
+  let changed = false;
+  const now = Date.now();
+  for (const p of Object.values(W.players)) {
+    const T = p.tech;
+    if (!T) continue;
+    if (T.busy && now >= T.busy.until) {
+      const key = T.busy.key, l = (T.lv[key] || 0) + 1;
+      T.lv[key] = l; T.busy = null; changed = true;
+      if (key === "nuke") log(`${p.name} has built a nuclear bomb.`);
+    }
+    if (T.run && now > T.run.until) { T.run = null; changed = true; }
+  }
+  // unclaimed land that was bombed slowly refills (0.1 troops a second, this runs 4 times a second)
+  for (const k in W.garrison) {
+    if (W.owner[k] || W.battles[k]) continue;
+    const base = neutralOf(k);
+    if (W.nuked[k] || W.garrison[k] >= base) { delete W.garrison[k]; continue; }
+    W.garrison[k] += 0.025;
+  }
+  return changed;
+}
+// in range of the attacker's capital or one of their Airfields
+function inStrikeRange(p, k) {
+  const XY = D.COUNTRY_XY || {}, b = XY[k];
+  if (!b) return false;
+  return landsOf(p.id).filter((c) => c === p.home || lvOf(c, "airfield")).some((c) => XY[c] && Math.hypot(XY[c][0] - b[0], XY[c][1] - b[1]) <= TECH.strike.range);
+}
+// the things every attack checks: a peace, an ally, a truce, a new player's protection
+function weaponTarget(p, k) {
+  if (!warOn()) return "Only in World War.";
+  if (!COUNTRIES[k]) return "Pick a country.";
+  if (W.nuked[k]) return NUKED_MSG;
+  if (friendlyTo(p.id, k)) return "That's your own side's land.";
+  if (W.owner[k]) { const why = whyNotAttackable(p.id, k); if (why) return why; }
+  return null;
+}
+function airStrike(p, k, answer) {
+  const T = techOf(p), S2 = TECH.strike;
+  if (!T.lv.airstrike) return { ok: false, msg: "Research Air Strikes first." };
+  const why = weaponTarget(p, k);
+  if (why) return { ok: false, msg: why };
+  if (!inStrikeRange(p, k)) return { ok: false, msg: "Out of range. It needs to be near your capital or one of your Airfields." };
+  if (T.strikeAt > Date.now()) return { ok: false, msg: `The bombers are reloading. ${Math.ceil((T.strikeAt - Date.now()) / 1000)} s.` };
+  if (p.gold < S2.gold || p.supplies < S2.supplies) return { ok: false, msg: `An air strike needs ${S2.gold} gold and ${S2.supplies} supplies.` };
+  p.supplies -= S2.supplies; // the fuel is spent either way
+  const res = Answer.check(INDEX, answer, k);
+  if (!res.ok) { bumpMorale(p, "wrong"); return miss(p, k, res, "Wrong target: the bombers turned back."); }
+  p.gold -= S2.gold;
+  T.strikeAt = Date.now() + TECH.strikeCooldown(T.lv) * 1000;
+  const kill = TECH.strikeKill(T.lv), b = W.battles[k];
+  let killed;
+  if (b) { const side = b.att === p.id || allied(p.id, b.att) ? "d" : "a"; killed = Math.max(S2.minKill, Math.round(b[side] * kill)); b[side] = Math.max(0.5, b[side] - killed); if (side === "d" && b.def) W.garrison[k] = b.d; }
+  else {
+    const g = W.owner[k] ? W.garrison[k] || 0 : W.garrison[k] ?? neutralOf(k);
+    killed = Math.min(Math.floor(g), Math.max(S2.minKill, Math.round(g * kill)));
+    W.garrison[k] = g - killed;
+  }
+  const o = W.players[W.owner[k]];
+  log(`${p.name} bombed ${o ? `land held by ${o.name}` : "unclaimed land"}.`);
+  broadcastSoon(); save();
+  return { ok: true, msg: `Air strike on ${COUNTRIES[k].name}: about ${killed} of its troops are gone. Attack while they're weak.${res.typo ? ` (Spelled ${COUNTRIES[k].name}.)` : ""}`, grade: graded(k, res), strike: k };
+}
+function nukeStart(p, k, silver) {
+  const T = techOf(p), N = TECH.nuke;
+  if (!T.lv.nuke) return { ok: false, msg: "Research the Nuclear Program first." };
+  const why = weaponTarget(p, k);
+  if (why) return { ok: false, msg: why };
+  if (Object.values(W.players).some((q) => q.home === k && W.owner[k] === q.id)) return { ok: false, msg: "Capitals can't be nuked." };
+  // the Atlas lives in each player's browser, so the page checks silver and says so
+  if (!silver) return { ok: false, msg: "You have to know this country to silver in the Atlas first." };
+  if (T.nukeAt > Date.now()) return { ok: false, msg: `The next warhead is still being built. ${Math.ceil((T.nukeAt - Date.now()) / 1000)} s.` };
+  if (p.gold < N.gold || p.supplies < N.supplies) return { ok: false, msg: `The warhead needs ${N.gold} gold and ${N.supplies} supplies.` };
+  T.run = { k, n: 0, until: Date.now() + N.window * 1000 };
+  return { ok: true, msg: `Launch codes: type this country's name ${N.names} times in ${N.window} seconds.` };
+}
+function nukeName(p, answer) {
+  const T = techOf(p), run = T.run, N = TECH.nuke;
+  if (!run) return { ok: false, msg: "No launch under way." };
+  if (Date.now() > run.until) { T.run = null; return { ok: false, msg: "Out of time. The launch was called off." }; }
+  const why = weaponTarget(p, run.k);
+  if (why) { T.run = null; return { ok: false, msg: why }; }
+  const res = Answer.check(INDEX, answer, run.k);
+  if (!res.ok) return { ok: false, msg: `Not that one. ${run.n} of ${N.names}.`, count: run.n };
+  run.n++;
+  if (run.n < N.names) return { ok: true, msg: `${run.n} of ${N.names}.`, count: run.n };
+  T.run = null;
+  if (p.gold < N.gold || p.supplies < N.supplies) return { ok: false, msg: `The warhead needs ${N.gold} gold and ${N.supplies} supplies.` };
+  p.gold -= N.gold; p.supplies -= N.supplies;
+  T.nukeAt = Date.now() + N.cooldown * 1000;
+  const k = run.k, o = W.players[W.owner[k]];
+  detonate(k);
+  log(`${p.name} nuked ${COUNTRIES[k].name}${o ? `, which ${o.name} held` : ""}. It's wasteland now.`);
+  broadcastSoon(); save();
+  return { ok: true, msg: `${COUNTRIES[k].name} is gone. Nobody can live there now.`, grade: graded(k, res), nuked: k };
+}
+function detonate(k) {
+  W.nuked[k] = true;
+  dropOwner(k);
+  for (const o of [W.garrison, W.fac, W.happy, W.revolts, W.festCool, W.revoltCool, W.sieges]) delete o[k];
+  delete W.battles[k];
+  for (const a of Object.values(W.armies)) if (a.to === k) delete W.armies[a.id]; // armies on their way there go with it
+  W.changed[k] = Date.now();
+}
 
 // rally your side of a clash by naming the place it's fought over (the sea, or the nearest country)
 function rallyClash(p, c, answer) {
@@ -569,6 +705,7 @@ function warLeg(p, from, to, n, via, stops) {
 function warSend(p, { from, to, n, via, answer, also, stops }) {
   if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
   if (!COUNTRIES[to] || to === from) return { ok: false, msg: "Pick where to send them." };
+  if (W.nuked[to]) return { ok: false, msg: NUKED_MSG };
   const asked = [{ from, n, via, stops }, ...(Array.isArray(also) ? also.slice(0, 5).map((x) => ({ ...x, stops: null })) : [])];
   const legs = [];
   for (const x of asked) {
@@ -638,6 +775,7 @@ const moves = {
   found(p, { country, answer }) {
     if (landsOf(p.id).length) return { ok: false, msg: "You already have an empire." };
     if (!COUNTRIES[country]) return { ok: false, msg: "Pick a country." };
+    if (W.nuked[country]) return { ok: false, msg: NUKED_MSG };
     if (W.owner[country]) return { ok: false, msg: "Someone already holds that one. Pick an unclaimed country." };
     if (cooling(p, country)) return { ok: false, msg: `Wait ${Math.ceil(cooling(p, country) / 1000)}s.` };
     const res = Answer.check(INDEX, answer, country);
@@ -655,11 +793,18 @@ const moves = {
     return { ok: true, msg: `${COUNTRIES[country].name} is your capital. You're protected for 5 minutes.`, grade: graded(country, res) };
   },
 
+  research(p, { tech }) { return startResearch(p, tech); },
+  strike(p, { country, answer }) { return airStrike(p, country, answer); },
+  nukeStart(p, { country, silver }) { return nukeStart(p, country, silver); },
+  nukeName(p, { answer }) { return nukeName(p, answer); },
+  nukeStop(p) { if (p.tech) p.tech.run = null; return { ok: true, msg: "Launch called off." }; },
+
   claim(p, { country, answer }) {
     if (warOn()) return { ok: false, msg: WAR_CLAIM };
     if (!landsOf(p.id).length) return { ok: false, msg: "Found your empire first." };
     if (!COUNTRIES[country]) return { ok: false, msg: "Pick a country." };
     if (W.owner[country] === p.id) return { ok: false, msg: "You already hold that one." };
+    if (W.nuked[country]) return { ok: false, msg: NUKED_MSG };
     const how = reach(p.id, country);
     if (!how) return { ok: false, msg: "Out of reach. Take a country next to it, or chart a sea that touches it." };
     if (cooling(p, country)) return { ok: false, msg: `Scouts regrouping. ${Math.ceil(cooling(p, country) / 1000)}s.` };
@@ -1046,7 +1191,7 @@ function publicState() {
     allyMax: ALLY_MAX, paused: !!W.admin.paused, peaceUntil: W.admin.peaceUntil || 0,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL, map: MAP,
     owner: W.owner, garrison: Object.fromEntries(Object.entries(W.garrison).map(([k, g]) => [k, Math.floor(g)])), fac: W.fac, charted: W.charted,
-    sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8),
+    sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8), nuked: Object.keys(W.nuked),
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
     // World War: times in seconds on the server's clock (now / 1000)
@@ -1079,7 +1224,7 @@ function privateState(pid) {
     upCost: Object.fromEntries(landsOf(pid).filter((k) => W.fac[k]).map((k) => [k, Object.fromEntries(Object.keys(W.fac[k]).filter((t) => FAC[t] && lvOf(k, t)).map((t) => [t, facCost(pid, t, k)]))])), // next levels
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
     // World War: what each of my countries trains a second, and up to how many
-    ...(warOn() ? { war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
+    ...(warOn() ? { tech: techView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }
 // each stream is gzipped when the browser allows it; the shared part is turned into text once per update

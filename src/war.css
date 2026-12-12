@@ -79,3 +79,25 @@
 #panel .war-plan-box { margin-top: 6px; }
 #panel .war-plan-box .row { margin-top: 4px; }
 #panel .war-plan-box button { padding: 4px 8px; font-size: 12px; }
+
+/* research in the capital, air strikes and the bomb */
+#panel .tech { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--sim-line); }
+#panel .tech-list { display: grid; gap: 4px; margin-top: 6px; }
+#panel .tech-node { display: block; width: 100%; text-align: left; padding: 6px 9px; }
+#panel .tech-node b { display: block; font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .5px; }
+#panel .tech-node b em { font-style: normal; font-weight: 400; color: var(--sim-2); margin-left: 4px; }
+#panel .tech-node small { display: block; font-size: 12px; color: #d4e9ee; margin-top: 1px; }
+#panel .tech-node span { display: block; font: 11px var(--mono); color: var(--sim-2); margin-top: 2px; }
+#panel .tech-node.locked { opacity: .5; }
+#panel .tech-node.done { border: 1px solid var(--sim-line); opacity: .75; }
+#panel .tech-node.done b { color: var(--sim); }
+#panel .tech-node.big { border-color: #ff6a4a; }
+#panel .tech-node.big b { color: #ff8a6c; }
+#panel .tech-busy { position: relative; margin: 4px 0 2px; padding: 5px 8px; border: 1px solid var(--sim); font: 12px var(--mono); overflow: hidden; }
+#panel .tech-busy span { position: relative; z-index: 1; }
+#panel .tech-busy i { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(92, 211, 234, .18); }
+#panel .weapons { margin: 8px 0 2px; display: grid; gap: 4px; }
+#panel button.danger { border-color: #ff6a4a; color: #ffb09c; }
+#panel button.danger:not(:disabled):hover { background: rgba(255, 90, 60, .15); }
+[data-state="nuked"].land { fill: #1d1a16; stroke: #5a3a2a; stroke-dasharray: 2 2; cursor: default; }
+[data-state="nuked"].ring { stroke: #5a3a2a; }

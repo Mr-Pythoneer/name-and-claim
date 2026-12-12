@@ -40,7 +40,7 @@
       const out = [];
       const a = XY()[from], b = XY()[to];
       if (!a || !b || from === to) return out;
-      const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0);
+      const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0) * (ctx.speed || 1); // speed: Logistics research
       if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m));
       if (ctx.port(from)) {
         const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
@@ -80,11 +80,12 @@
     // a planned route: stops = [from, stop, stop, ..., to], each hop one ordinary route (the fastest that isn't an
     // airlift, unless flying is the only way). Takes the long way on purpose, e.g. so it lands with another army.
     // Its kind (for clashes and the supply cost) is the boldest hop's: air, else sea, else land. null if a hop is impossible.
-    chain(stops, ctx) {
+    // routesOf: how one hop is found (solo troop moves pass their own, which marches through your own land)
+    chain(stops, ctx, routesOf = (a, b) => WAR.routes(a, b, ctx)) {
       if (!stops || stops.length < 2 || new Set(stops).size !== stops.length) return null;
       const hops = [];
       for (let i = 1; i < stops.length; i++) {
-        const rs = WAR.routes(stops[i - 1], stops[i], ctx);
+        const rs = routesOf(stops[i - 1], stops[i]);
         if (!rs.length) return null;
         hops.push(rs.find((r) => !r.cap) || rs[0]);
       }
@@ -130,9 +131,9 @@
     },
     power(b) {
       const morale = (m) => 1 / E.costMult(m);          // 1.33 at 100 morale, 0.73 at 0
-      const ap = morale(b.aMorale) * (b.aRally ? WAR.rally : 1);
+      const ap = morale(b.aMorale) * (b.aRally ? WAR.rally : 1) * (b.aBoost || 1); // aBoost, dBoost: research (Drill, Entrenchment)
       // a clash in the open (b.field) has no dug-in side
-      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (b.field ? 1 : WAR.defend + WAR.fortBonus * (b.fort || 0));
+      const dp = morale(b.dMorale) * (b.dRally ? WAR.rally : 1) * (b.dBoost || 1) * (b.field ? 1 : WAR.defend + WAR.fortBonus * (b.fort || 0));
       return { ap, dp };
     },
     rally: 1.5,       // naming the country mid-battle: that side fights this much harder for the rest of it
@@ -215,8 +216,8 @@
     },
 
     // a rough guess for the order screen: who wins, and roughly how long it takes
-    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest } = {}) {
-      const b = WAR.newBattle({ a, d, fort, aMorale, dMorale });
+    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest, aBoost = 1, dBoost = 1 } = {}) {
+      const b = WAR.newBattle({ a, d, fort, aMorale, dMorale, aBoost, dBoost });
       let t = 0, r = null;
       while (!r && t < 600) { r = WAR.step(b, 0.5); t += 0.5; }
       return { win: r === "att", secs: t, left: Math.round(r === "att" ? b.a : b.d) };
