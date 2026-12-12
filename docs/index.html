@@ -410,6 +410,9 @@ body:not(.world) #btn-ally { display: none; }
 /* solo: the AIs in the players list */
 .pl .pai { margin-left: 6px; padding: 0 3px; font: 700 9.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; color: var(--ink-2); border: 1px solid currentColor; border-radius: 2px; vertical-align: 1px; }
 
+/* study map: fill in a learned country's name when building */
+#prompt .autofill { margin-left: 6px; padding: 1px 8px; font-size: 12px; line-height: 1.6; vertical-align: 1px; }
+
 </style>
 <style>
 /* Two looks on top of style.css:
@@ -3376,7 +3379,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function currentPrompt() {
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
-    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.`;
+    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.${autoFillButton(pend.k)}`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
     if (S.war) { const w = warPrompt(); if (w) return w; }
@@ -3539,6 +3542,23 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     save();
   }
 
+  // Auto fill: once a country is bronze or better in the Atlas, building there can skip the typing.
+  // A filled-in name doesn't count towards the Atlas (shared with the shared world's page).
+  function autoFillButton(k) { return Mastery.level(k) >= 1 ? ` <button type="button" class="autofill" data-autofill="${k}" title="You've learned this one (bronze or better), so the name can be filled in. It won't count towards the Atlas.">Auto fill</button>` : ""; }
+  let autoFilled = null; // { key, text } while the answer box holds a filled-in name
+  const wasAutoFilled = (k, text) => !!(autoFilled && autoFilled.key === k && autoFilled.text === text.trim());
+  ui.prompt.addEventListener("pointerdown", (e) => { // pointerdown: the prompt redraws often, a click could miss
+    const b = e.target.closest("[data-autofill]");
+    if (!b) return;
+    e.preventDefault();
+    const k = b.dataset.autofill;
+    if (!PLACES[k] || Mastery.level(k) < 1) return;
+    ui.input.value = PLACES[k].name;
+    autoFilled = { key: k, text: PLACES[k].name };
+    ui.input.focus();
+    feedback("Filled in. Press Enter to build.", "info");
+  });
+
   // the answer to "name this country to build here"
   function buildAnswer(text) {
     const { k, type } = pend;
@@ -3551,9 +3571,12 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       hud(true); updatePanel();
       return miss(k, res, `The builders went to the wrong place (-${lost} gold). `);
     }
-    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
-    S.stats.right++;
-    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    if (!wasAutoFilled(k, text)) { // a filled-in name isn't practice
+      Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+      S.stats.right++;
+      delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    }
+    autoFilled = null;
     const l = lvOf(k, type);
     build(k, type, true);
     if (lvOf(k, type) > l) feedback(`${l ? `${FAC[type].name} upgraded to level ${l + 1}` : `${FAC[type].name} built`} in ${COUNTRIES[k].name}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
@@ -4978,7 +5001,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard,
+    facCard, autoFillButton, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
@@ -5519,7 +5542,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key] ? `${lead}Type this country's name to start your empire here.` : `${lead}World War: pick a starting country. Click any unclaimed one.`;
@@ -5855,7 +5878,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
@@ -6234,7 +6257,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (sel && sel.build) {
       const k = sel.key, facility = sel.build;
       sel = { type: "country", key: k };
-      return handle(await move("build", { country: k, facility, answer: text }), k);
+      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
+      N.clearAutoFill();
+      const r = await move("build", { country: k, facility, answer: text });
+      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
@@ -6264,7 +6290,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (sel && sel.build) {
       const k = sel.key, facility = sel.build;
       sel = { type: "country", key: k };
-      return handle(await move("build", { country: k, facility, answer: text }), k);
+      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
+      N.clearAutoFill();
+      const r = await move("build", { country: k, facility, answer: text });
+      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
     const k = sel.key;

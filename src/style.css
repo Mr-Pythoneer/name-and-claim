@@ -400,3 +400,6 @@ body:not(.world) #btn-ally { display: none; }
 
 /* solo: the AIs in the players list */
 .pl .pai { margin-left: 6px; padding: 0 3px; font: 700 9.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; color: var(--ink-2); border: 1px solid currentColor; border-radius: 2px; vertical-align: 1px; }
+
+/* study map: fill in a learned country's name when building */
+#prompt .autofill { margin-left: 6px; padding: 1px 8px; font-size: 12px; line-height: 1.6; vertical-align: 1px; }

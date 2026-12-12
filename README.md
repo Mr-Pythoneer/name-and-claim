@@ -21,6 +21,8 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 - On the study map (not Entire world), building or upgrading also takes the country's name: press the building, then
   type the name. Your own countries' names aren't shown in their panel there, so late in a game, when there's little
   left to take, you still practise the land you hold. A wrong name costs a fifth of the price and builds nothing.
+  Once a country is bronze or better in your Atlas, an Auto fill button next to the prompt types its name for you
+  (press Enter to build). A filled-in name doesn't count towards the Atlas.
 - A Port lets you chart the water on its coast. Once you name that water, every country on its shores is in reach.
 - Your lands rebel and storms close your sea routes. Name the flashing place before the timer runs out.
   Places you've missed come up more often.

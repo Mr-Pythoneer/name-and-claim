@@ -447,7 +447,7 @@
   function currentPrompt() {
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
-    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.`;
+    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.${autoFillButton(pend.k)}`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
     if (S.war) { const w = warPrompt(); if (w) return w; }
@@ -610,6 +610,23 @@
     save();
   }
 
+  // Auto fill: once a country is bronze or better in the Atlas, building there can skip the typing.
+  // A filled-in name doesn't count towards the Atlas (shared with the shared world's page).
+  function autoFillButton(k) { return Mastery.level(k) >= 1 ? ` <button type="button" class="autofill" data-autofill="${k}" title="You've learned this one (bronze or better), so the name can be filled in. It won't count towards the Atlas.">Auto fill</button>` : ""; }
+  let autoFilled = null; // { key, text } while the answer box holds a filled-in name
+  const wasAutoFilled = (k, text) => !!(autoFilled && autoFilled.key === k && autoFilled.text === text.trim());
+  ui.prompt.addEventListener("pointerdown", (e) => { // pointerdown: the prompt redraws often, a click could miss
+    const b = e.target.closest("[data-autofill]");
+    if (!b) return;
+    e.preventDefault();
+    const k = b.dataset.autofill;
+    if (!PLACES[k] || Mastery.level(k) < 1) return;
+    ui.input.value = PLACES[k].name;
+    autoFilled = { key: k, text: PLACES[k].name };
+    ui.input.focus();
+    feedback("Filled in. Press Enter to build.", "info");
+  });
+
   // the answer to "name this country to build here"
   function buildAnswer(text) {
     const { k, type } = pend;
@@ -622,9 +639,12 @@
       hud(true); updatePanel();
       return miss(k, res, `The builders went to the wrong place (-${lost} gold). `);
     }
-    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
-    S.stats.right++;
-    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    if (!wasAutoFilled(k, text)) { // a filled-in name isn't practice
+      Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+      S.stats.right++;
+      delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    }
+    autoFilled = null;
     const l = lvOf(k, type);
     build(k, type, true);
     if (lvOf(k, type) > l) feedback(`${l ? `${FAC[type].name} upgraded to level ${l + 1}` : `${FAC[type].name} built`} in ${COUNTRIES[k].name}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
@@ -2049,7 +2069,7 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard,
+    facCard, autoFillButton, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },

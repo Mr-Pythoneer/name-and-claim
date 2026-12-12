@@ -466,7 +466,7 @@
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key] ? `${lead}Type this country's name to start your empire here.` : `${lead}World War: pick a starting country. Click any unclaimed one.`;
@@ -802,7 +802,7 @@
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.`;
+    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
@@ -1181,7 +1181,10 @@
     if (sel && sel.build) {
       const k = sel.key, facility = sel.build;
       sel = { type: "country", key: k };
-      return handle(await move("build", { country: k, facility, answer: text }), k);
+      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
+      N.clearAutoFill();
+      const r = await move("build", { country: k, facility, answer: text });
+      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
@@ -1211,7 +1214,10 @@
     if (sel && sel.build) {
       const k = sel.key, facility = sel.build;
       sel = { type: "country", key: k };
-      return handle(await move("build", { country: k, facility, answer: text }), k);
+      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
+      N.clearAutoFill();
+      const r = await move("build", { country: k, facility, answer: text });
+      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
     const k = sel.key;
