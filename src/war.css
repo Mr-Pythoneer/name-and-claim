@@ -69,3 +69,9 @@
 .battle.field .bmark .bring, .battle.field .bmark .bdisc, .battle.field .bdetail .panel { stroke: #ffb347; }
 .battle.field .bmark .bdisc { fill: #1a1000; }
 .battle.field .bdetail .btitle { fill: #ffc677; }
+
+/* the exact-amount box beside Half / Most / All but 1 */
+#panel .amt-exact { width: 54px; min-width: 0; flex: 0 0 54px; padding: 4px 6px; font: 12.5px var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; text-align: center;
+  color: inherit; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .18); border-radius: 3px; }
+#panel .amt-exact.on { border-color: var(--sim, #5cd3ea); box-shadow: inset 3px 0 0 var(--sim, #5cd3ea); background: rgba(92, 211, 234, .1); }
+#panel .amt-exact:focus { outline: none; border-color: var(--sim, #5cd3ea); }

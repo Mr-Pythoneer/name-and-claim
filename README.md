@@ -87,7 +87,8 @@ A second ruleset, for solo (pick **World War** under the difficulty buttons) and
 It plays like a war simulation:
 - Troops live in countries. Every country you hold trains its own soldiers (more with Barracks), up to a limit.
 - To attack, click a country. The panel shows which of your countries can reach it, each way to get there and how
-  long it takes, and lets you send half, most, or all but one. Type the country's name to send them.
+  long it takes, and lets you send half, most, all but one, or an exact number (type it in the Exact box; it's capped
+  so one troop stays behind). Type the country's name to send them.
 - To attack from several countries at once, shift-click more of your countries (on the map or in the panel) while the
   target is selected. Each sends the same share by its fastest route, and they leave at different times so they all
   arrive together. Shift-click one again to take it out. Up to six countries per order; this also works for moving

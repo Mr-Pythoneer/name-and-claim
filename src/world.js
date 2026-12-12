@@ -328,7 +328,8 @@
     return out;
   }
   const AMT = [["half", "Half"], ["most", "Most"], ["all", "All but 1"]];
-  const amountOf = (amt, g, cap) => Math.max(1, Math.min(g - 1, cap || Infinity, amt === "half" ? Math.floor(g / 2) : amt === "all" ? g - 1 : Math.floor(g * 0.75)));
+  // amt: "half" | "most" | "all", or an exact number typed in the panel
+  const amountOf = (amt, g, cap) => Math.max(1, Math.min(g - 1, cap || Infinity, typeof amt === "number" ? amt : amt === "half" ? Math.floor(g / 2) : amt === "all" ? g - 1 : Math.floor(g * 0.75)));
   // the army the panel would send to k right now: { from, g, via, route, n, sup } or null
   function order(k) {
     const list = sourcesFor(k);
@@ -374,7 +375,9 @@
         x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
     }
     if (list.length > shown.length) h += `<p class="sub">And ${list.length - shown.length} more further away.</p>`;
-    h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") + `</div>`;
+    const exact = typeof sel.amt === "number";
+    h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") +
+      `<input id="amt-exact" class="amt-exact${exact ? " on" : ""}" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="Exact" title="Type an exact number of troops${o.also.length ? " (from each country)" : ""}" value="${exact ? sel.amt : ""}"></div>`;
     const short = me && me.supplies < o.sup;
     if (o.also.length) h += `<p class="sub${short ? " warn" : ""}">${o.total} troops from ${o.also.length + 1} countries (${[[o.from, o.n], ...o.also.map((a) => [a.from, a.n])].map(([c, m]) => `${COUNTRIES[c].name} ${m}`).join(", ")}), all arriving together in ${fmtS(o.secs)}. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
     else h += `<p class="sub${short ? " warn" : ""}">${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]}, ${fmtS(o.route.secs)} on the way. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
@@ -975,6 +978,21 @@
     else if (b.dataset.reinf) r = await move("reinforce", { country: sel.key, amount: Number(b.dataset.reinf) });
     if (r) feedback(r.msg, r.ok ? "ok" : "bad");
     render();
+  });
+  // the exact-amount box: digits only; empty goes back to "Most"; Enter sends (own land) or goes back to the name box
+  ui.panel.addEventListener("input", (e) => {
+    if (e.target.id !== "amt-exact" || !sel) return;
+    const clean = e.target.value.replace(/\D/g, "").slice(0, 5);
+    if (clean !== e.target.value) e.target.value = clean;
+    const n = parseInt(clean, 10);
+    sel.amt = n > 0 ? n : "most";
+    render();
+  });
+  ui.panel.addEventListener("keydown", (e) => {
+    if (e.target.id !== "amt-exact" || e.key !== "Enter") return;
+    e.preventDefault();
+    const go = ui.panel.querySelector("[data-go]");
+    if (go) go.click(); else ui.input.focus();
   });
   ui.panel.addEventListener("submit", (e) => { // Enter in the alliance name box
     e.preventDefault();

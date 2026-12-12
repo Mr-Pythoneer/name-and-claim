@@ -437,7 +437,10 @@
     const html = panelHTML();
     if (soft && html === panelSig) return;
     panelSig = html;
+    const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
     ui.panel.innerHTML = html;
+    const g = keep && document.getElementById(keep[0]);
+    if (g) { g.value = keep[1]; g.focus(); try { g.setSelectionRange(keep[2], keep[2]); } catch { /* not a text box */ } }
     ui.panel.hidden = false;
   }
 
@@ -1151,7 +1154,8 @@
 
   // ---- planning an order ----
   const AMOUNTS = [["half", "Half", (g) => g / 2], ["most", "Most", (g) => g * 0.75], ["all", "All but 1", (g) => g - 1]];
-  function amountOf(g, amt, cap) {
+  function amountOf(g, amt, cap) { // amt: "half" | "most" | "all", or an exact number typed in the panel
+    if (typeof amt === "number") return Math.max(0, Math.min(cap || Infinity, Math.floor(g - 1), amt));
     const f = (AMOUNTS.find((a) => a[0] === amt) || AMOUNTS[1])[2];
     return Math.max(0, Math.min(cap || Infinity, Math.floor(f(g))));
   }
@@ -1428,6 +1432,21 @@
     moving = null;
     hud(true); updatePanel(); save();
   }
+  // the exact-amount box: digits only; empty goes back to "Most"; Enter goes back to the name box
+  ui.panel.addEventListener("input", (e) => {
+    if (e.target.id !== "amt-exact" || mode !== "campaign" || !S.war || !sel) return;
+    const clean = e.target.value.replace(/\D/g, "").slice(0, 5);
+    if (clean !== e.target.value) e.target.value = clean;
+    const n = parseInt(clean, 10), amt = n > 0 ? n : "most";
+    if (moving && sel.key === moving.from) moving.amt = amt; else if (order) order.amt = amt;
+    updatePanel();
+  });
+  ui.panel.addEventListener("keydown", (e) => {
+    if (e.target.id !== "amt-exact" || e.key !== "Enter") return;
+    e.preventDefault();
+    if (moving && sel && sel.key === moving.from) return sendMove();
+    ui.input.focus();
+  });
   let shiftHeld = false;
   function warPanelClick(d) {
     const moveUI = moving && sel.key === moving.from;
@@ -1472,7 +1491,9 @@
     return `<div class="row war-via">${routes.map((r) => `<button data-via="${r.via}" class="${r.via === chosen.via ? "on" : ""}">${VIA[r.via]} ${secsWord(r.secs)}${r.cap ? `<small>${r.cap} at most</small>` : ""}</button>`).join("")}</div>`;
   }
   function amtRow(g, amt, cap) {
-    return `<div class="row war-amt">${AMOUNTS.map(([id, label]) => `<button data-amt="${id}" class="${id === amt ? "on" : ""}">${label}<small>${amountOf(g, id, cap)}</small></button>`).join("")}</div>`;
+    const exact = typeof amt === "number";
+    return `<div class="row war-amt">${AMOUNTS.map(([id, label]) => `<button data-amt="${id}" class="${id === amt ? "on" : ""}">${label}<small>${amountOf(g, id, cap)}</small></button>`).join("")}` +
+      `<input id="amt-exact" class="amt-exact${exact ? " on" : ""}" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="Exact" title="Type an exact number of troops${order && order.extra && order.extra.length ? " (from each country)" : ""}" value="${exact ? amt : ""}"></div>`;
   }
   function battleHTML(b) {
     const side = (o) => (o === "p" ? "You" : o ? rivalName(o) : "Defenders");
@@ -1801,7 +1822,7 @@
         btns[(i + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus();
       }
     }
-    if (e.key === " " && document.activeElement !== ui.input && mode === "campaign" && !document.body.classList.contains("screen-open")) {
+    if (e.key === " " && document.activeElement !== ui.input && document.activeElement?.tagName !== "INPUT" && mode === "campaign" && !document.body.classList.contains("screen-open")) {
       e.preventDefault(); setPaused(!S.paused);
     }
   });
