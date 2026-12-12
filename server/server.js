@@ -542,45 +542,67 @@ function rallyClash(p, c, answer) {
   return { ok: true, msg: `Rallied at ${PLACES[c.place].name}. Your troops fight ${WAR.rally} times as hard until the clash ends.`, grade: graded(c.place, res) };
 }
 
-function warSend(p, { from, to, n, via, answer }) {
-  if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
-  if (!COUNTRIES[from] || W.owner[from] !== p.id) return { ok: false, msg: "Send troops from one of your own countries." };
-  if (!COUNTRIES[to] || to === from) return { ok: false, msg: "Pick where to send them." };
-  if (W.battles[from]) return { ok: false, msg: `${COUNTRIES[from].name} is fighting a battle. Its troops can't leave.` };
-  if (Object.values(W.armies).filter((a) => a.owner === p.id).length >= ARMY_MAX) return { ok: false, msg: `You have ${ARMY_MAX} armies on the move. Wait for one to arrive.` };
+// one leg of an order: an army from `from` to `to`. Returns { from, want, r, sup } or { err }
+function warLeg(p, from, to, n, via) {
+  if (!COUNTRIES[from] || W.owner[from] !== p.id) return { err: "Send troops from one of your own countries." };
+  if (W.battles[from]) return { err: `${COUNTRIES[from].name} is fighting a battle. Its troops can't leave.` };
   const have = Math.floor(W.garrison[from] || 0), want = Math.floor(Number(n) || 0);
-  if (want < WAR.minSend) return { ok: false, msg: "Send at least 1 troop." };
-  if (want > have - 1) return { ok: false, msg: `${COUNTRIES[from].name} has ${have} ${have === 1 ? "troop" : "troops"}, and 1 must stay behind.` };
+  if (want < WAR.minSend) return { err: "Send at least 1 troop." };
+  if (want > have - 1) return { err: `${COUNTRIES[from].name} has ${have} ${have === 1 ? "troop" : "troops"}, and 1 must stay behind.` };
   const routes = WAR.routes(from, to, warCtx(p.id));
   const r = via ? routes.find((x) => x.via === via) : routes[0];
-  if (!r) return { ok: false, msg: noRoute(p.id, from, to, via) };
-  if (r.via === "air" && want > r.cap) return { ok: false, msg: `One airlift carries ${r.cap} troops at most.` };
-  const sup = WAR.sendSupplies(want, r.via);
-  if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. This army needs ${sup}. Factories make more.` };
+  if (!r) return { err: noRoute(p.id, from, to, via) };
+  if (r.via === "air" && want > r.cap) return { err: `One airlift carries ${r.cap} troops at most.` };
+  return { from, have, want, r, sup: WAR.sendSupplies(want, r.via) };
+}
+// send an army, or several at once (`also`: more { from, n, via } from other countries of yours, shift-clicked on
+// the page). A group times its departures so every army arrives together.
+function warSend(p, { from, to, n, via, answer, also }) {
+  if (!warOn()) return { ok: false, msg: "World War is off. Armies only march while it's on." };
+  if (!COUNTRIES[to] || to === from) return { ok: false, msg: "Pick where to send them." };
+  const asked = [{ from, n, via }, ...(Array.isArray(also) ? also.slice(0, 5) : [])];
+  const legs = [];
+  for (const x of asked) {
+    if (!x || x.from === to || legs.some((l) => l.from === x.from)) continue;
+    const l = warLeg(p, x.from, to, x.n, x.via);
+    if (l.err) return { ok: false, msg: l.err };
+    legs.push(l);
+  }
+  if (!legs.length) return { ok: false, msg: "Pick where the troops come from." };
+  if (Object.values(W.armies).filter((a) => a.owner === p.id).length + legs.length > ARMY_MAX) return { ok: false, msg: `You can have ${ARMY_MAX} armies on the move. Wait for some to arrive, or send from fewer countries.` };
+  const sup = legs.reduce((t, l) => t + l.sup, 0);
+  if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. ${legs.length > 1 ? "These armies need" : "This army needs"} ${sup}. Factories make more.` };
   const friendly = friendlyTo(p.id, to);
   let res = null;
   if (!friendly) { // an attack: name the country, as with a claim
     if (W.owner[to]) { const why = whyNotAttackable(p.id, to); if (why) return { ok: false, msg: why }; }
     if (cooling(p, to)) return { ok: false, msg: `Scouts regrouping. ${Math.ceil(cooling(p, to) / 1000)}s.` };
     res = Answer.check(INDEX, answer, to);
-    if (!res.ok) {
-      const lost = Math.min(have - 1, Math.max(1, Math.ceil(Math.min(want, 40) * R.missPenalty)));
-      W.garrison[from] -= lost;
+    if (!res.ok) { // the first army pays for the wrong name
+      const l = legs[0], lost = Math.min(l.have - 1, Math.max(1, Math.ceil(Math.min(l.want, 40) * R.missPenalty)));
+      W.garrison[l.from] -= lost;
       bumpMorale(p, "wrong");
-      return miss(p, to, res, `Wrong name. ${lost} ${lost === 1 ? "troop" : "troops"} deserted from ${COUNTRIES[from].name}.`);
+      return miss(p, to, res, `Wrong name. ${lost} ${lost === 1 ? "troop" : "troops"} deserted from ${COUNTRIES[l.from].name}.`);
     }
     if (!misses[`${p.id}:${to}`]) bumpMorale(p, "right"); // first try
     delete misses[`${p.id}:${to}`];
   }
-  const t = nowS(), id = crypto.randomBytes(4).toString("hex");
-  W.armies[id] = { id, owner: p.id, n: want, via: r.via, path: r.path.map(([x, y]) => [x, y]), dep: t, arr: t + r.secs, from, to, water: r.water || null };
-  W.garrison[from] -= want;
+  const t = nowS(), arr = t + Math.max(...legs.map((l) => l.r.secs));
+  let first = null, total = 0;
+  for (const l of legs) {
+    const id = crypto.randomBytes(4).toString("hex");
+    W.armies[id] = { id, owner: p.id, n: l.want, via: l.r.via, path: l.r.path.map(([x, y]) => [x, y]), dep: arr - l.r.secs, arr, from: l.from, to, water: l.r.water || null };
+    W.garrison[l.from] -= l.want;
+    total += l.want;
+    first = first || id;
+  }
   p.supplies -= sup;
   const d = W.players[W.owner[to]];
-  if (!friendly && d) log(`${p.name} sent an army toward land held by ${d.name}.`);
+  if (!friendly && d) log(`${p.name} sent ${legs.length > 1 ? `${legs.length} armies` : "an army"} toward land held by ${d.name}.`);
+  const many = legs.length > 1;
   return {
-    ok: true, army: id, ...(res ? { grade: graded(to, res) } : {}),
-    msg: `${want} ${want === 1 ? "troop" : "troops"} set off ${VIA[r.via]}${friendly ? ` to ${COUNTRIES[to].name}` : ""}. They arrive in ${Math.round(r.secs)} s.`,
+    ok: true, army: first, ...(res ? { grade: graded(to, res) } : {}),
+    msg: `${total} ${total === 1 ? "troop" : "troops"} set off${many ? ` from ${legs.length} countries` : ` ${VIA[legs[0].r.via]}`}${friendly ? ` to ${COUNTRIES[to].name}` : ""}. ${many ? "They all arrive together" : "They arrive"} in ${Math.round(arr - t)} s.`,
   };
 }
 const WAR_CLAIM = "World War is on: to take a country, send an army. Select it, pick which of your countries the troops come from, then type its name.";

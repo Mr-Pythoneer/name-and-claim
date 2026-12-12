@@ -112,7 +112,7 @@
 
   // ---------- map ----------
   const map = WorldMap($("#map"), {
-    onCountry: (k) => onCountryClick(k),
+    onCountry: (k, e) => onCountryClick(k, e),
     onWater: (k) => onWaterClick(k),
     onWild: () => onWildClick(),
     onEmpty: () => deselect(),
@@ -336,6 +336,7 @@
         map.setCountry(k, {
           "data-state": st,
           "data-sel": sel && sel.type === "country" && sel.key === k,
+          "data-src": !!(S.war && order && sel && sel.key === order.key && (order.from === k || order.extra.includes(k))),
           "data-flash": event && event.key === k ? event.kind : false,
           "data-fort": mine(k) && facOf(k).fort ? "1" : false,
           "data-mood": (moodShown[k] = moodOf(k)),
@@ -400,12 +401,13 @@
     sel = null; bonus = false; fest = null; pend = null; moving = null;
     paint(); updatePanel();
   }
-  function onCountryClick(k) {
-    if (mode === "world") return WM().onCountry(k);
+  function onCountryClick(k, e) {
+    if (mode === "world") return WM().onCountry(k, e);
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
     if (!camp.countries.has(k)) return onWildClick(true);
     if (S.war && moving && mine(k) && k !== moving.from) return pickMoveTo(k); // choosing where to move troops
+    if (S.war && e && e.shiftKey && mine(k)) return toggleSource(k); // shift-click: attack from this country too
     select("country", k);
   }
   function onWaterClick(k) {
@@ -581,6 +583,7 @@
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
     if (b.dataset.act === "lakes") { bonus = true; fest = null; pend = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
+    shiftHeld = e.shiftKey;
     if (S.war && sel) warPanelClick(b.dataset);
   });
 
@@ -1066,7 +1069,7 @@
   const threatened = (k) => mine(k) && (!!battleAt(k) || S.armies.some((a) => a.to === k && a.owner !== "p"));
   const myName = (k) => (threatened(k) ? "Land under attack" : COUNTRIES[k].name); // never give away an answer
   const placeWord = (k) => (mine(k) ? myName(k) : S.owner[k] ? `${rivalName(S.owner[k])}'s land` : "unclaimed land");
-  let order = null;  // the attack being planned: { key, from, via, amt }
+  let order = null;  // the attack being planned: { key, from, via, amt, extra: [more countries sending troops] }
   let moving = null; // troops being moved: { from, to, via, amt }
 
   // unclaimed land gets its defenders the first time anyone needs to know
@@ -1155,12 +1158,35 @@
   // defaults: the source with the most troops, its fastest route, and "most"
   function planAttack(k) {
     const srcs = attackSources(k).filter((s) => !s.busy);
-    if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most" };
-    if (!srcs.length) return { srcs };
+    if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most", extra: [] };
+    if (!srcs.length) return { srcs, legs: [] };
     const s = srcs.find((x) => x.k === order.from) || srcs[0];
     const route = s.routes.find((r) => r.via === order.via) || s.routes[0];
     order.from = s.k; order.via = route.via;
-    return { srcs, s, route, n: amountOf(s.g, order.amt, route.cap) };
+    const n = amountOf(s.g, order.amt, route.cap), legs = [{ k: s.k, route, n }];
+    // shift-clicked extra armies: each takes its fastest route and the same share of its troops
+    order.extra = order.extra.filter((x) => x !== s.k && srcs.some((y) => y.k === x));
+    for (const x of order.extra) {
+      const o = srcs.find((y) => y.k === x), r = o.routes[0], m = amountOf(o.g, order.amt, r.cap);
+      if (m >= WAR.minSend) legs.push({ k: x, route: r, n: m });
+    }
+    const total = legs.reduce((t, l) => t + l.n, 0), secs = Math.max(...legs.map((l) => l.route.secs));
+    const sup = legs.reduce((t, l) => t + WAR.sendSupplies(l.n, l.route.via), 0);
+    return { srcs, s, route, n, legs, total, secs, sup };
+  }
+  // shift-click one of your countries while an enemy or empty country is selected: it sends an army as well
+  function toggleSource(k) {
+    if (!sel || sel.type !== "country" || mine(sel.key) || !camp.countries.has(sel.key))
+      return feedback("Select a country to attack first, then shift-click your countries to send armies from each of them.", "info");
+    const p = planAttack(sel.key), t = sel.key;
+    if (!p.srcs.some((x) => x.k === k)) return feedback(`${myName(k)} can't reach ${theName(t)}${battleAt(k) ? ": it's fighting a battle" : ""}.`, "bad");
+    if (k === order.from) {
+      if (!order.extra.length) return feedback(`${myName(k)} is already sending the army.`, "info");
+      order.from = order.extra.shift(); order.via = null;
+    } else if (order.extra.includes(k)) order.extra = order.extra.filter((x) => x !== k);
+    else if (order.extra.length >= 5) return feedback("Six countries at most in one attack.", "info");
+    else order.extra.push(k);
+    paint(); updatePanel(); focusInput();
   }
   function planMove() {
     const g = garOf(moving.from), dests = moveDests(moving.from);
@@ -1178,8 +1204,8 @@
 
   // ---- armies ----
   // free: a test army that doesn't come out of a garrison
-  function launchArmy(owner, from, to, route, n, free) {
-    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep: S.t, arr: S.t + route.secs, from, to, water: route.water || null };
+  function launchArmy(owner, from, to, route, n, free, dep = S.t) { // a later dep: it waits at home, then sets off
+    const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep, arr: dep + route.secs, from, to, water: route.water || null };
     if (!free) S.gar[from] = Math.max(0, garOf(from) - n);
     S.armies.push(a);
     if (owner !== "p" && mine(to)) { snd("raid"); log(`${rivalName(owner)} has sent an army toward your land.`); }
@@ -1354,8 +1380,8 @@
     const p = planAttack(k);
     if (!p.s) return feedback("Every country of yours that can reach it is fighting. Wait for those battles to end.", "bad");
     if (p.n < WAR.minSend) return feedback(`Not enough troops in ${myName(p.s.k)}. Wait for it to grow, or move troops there.`, "bad");
-    const sup = WAR.sendSupplies(p.n, p.route.via);
-    if (S.supplies < sup) return feedback(`Not enough supplies. Sending this army needs ${sup}. Build a Factory, or wait.`, "bad");
+    const sup = p.sup, many = p.legs.length > 1;
+    if (S.supplies < sup) return feedback(`Not enough supplies. Sending ${many ? "these armies" : "this army"} needs ${sup}. Build a Factory, or wait.`, "bad");
     const res = Answer.check(INDEX, text, k);
     if (!res.ok) { // a wrong name costs part of the army, like a failed claim
       const lost = Math.min(Math.floor(garOf(p.s.k)), Math.max(1, Math.ceil(p.n * DIFF[S.diff].missPenalty)));
@@ -1368,9 +1394,9 @@
     if (!S.misses[k] && !S.scouted[k]) addMorale("right");
     delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
     S.supplies = Math.max(0, S.supplies - sup);
-    launchArmy("p", p.s.k, k, p.route, p.n);
+    for (const l of p.legs) launchArmy("p", l.k, k, l.route, l.n, false, S.t + p.secs - l.route.secs); // all arrive together
     snd("launch");
-    feedback(`${p.n} troops are on their way to ${theName(k)} ${VIA[p.route.via]}. They arrive in ${secsWord(p.route.secs)}.${res.typo ? " (Check the spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
+    feedback(`${many ? `${p.total} troops from ${p.legs.length} countries are` : `${p.n} troops are`} on their way to ${theName(k)}${many ? "" : " " + VIA[p.route.via]}. They arrive ${many ? "together " : ""}in ${secsWord(p.secs)}.${res.typo ? " (Check the spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
     sel = null; order = null;
     paint(); hud(true); updatePanel(); save();
   }
@@ -1402,9 +1428,13 @@
     moving = null;
     hud(true); updatePanel(); save();
   }
+  let shiftHeld = false;
   function warPanelClick(d) {
     const moveUI = moving && sel.key === moving.from;
-    if (d.from && order) { order.from = d.from; order.via = null; }
+    if (d.from && order) {
+      if (shiftHeld) return toggleSource(d.from); // shift-click a source button: add it alongside
+      order.from = d.from; order.via = null; order.extra = order.extra.filter((x) => x !== d.from);
+    }
     if (d.via) { if (moveUI) moving.via = d.via; else if (order) order.via = d.via; }
     if (d.amt) { if (moveUI) moving.amt = d.amt; else if (order) order.amt = d.amt; }
     if (d.to && moveUI) { moving.to = d.to; moving.via = null; }
@@ -1433,6 +1463,7 @@
     if (left > 0) return `Your scouts are regrouping. Try again in ${Math.ceil(left)}s.`;
     const p = planAttack(k);
     if (!p.s || p.n < 1) return "Not enough troops nearby. Wait for your garrisons to grow, or move troops closer.";
+    if (p.legs.length > 1) return `Name this country to send ${p.total} troops from ${p.legs.length} countries (all there in ${secsWord(p.secs)}, ${p.sup} supplies).`;
     return `Name this country to send ${p.n} troops ${VIA[p.route.via]} (${secsWord(p.route.secs)}, ${WAR.sendSupplies(p.n, p.route.via)} supplies).`;
   }
   const routesWord = (routes) => routes.map((r) => `${VIA[r.via]} ${secsWord(r.secs)}`).join(" / ");
@@ -1490,16 +1521,21 @@
     const p = planAttack(k);
     if (!p.s) return h + `<p class="sub">Every country of yours that can reach it is fighting. Wait for those battles to end.</p>`;
     h += `<div class="war-order"><div class="wo-h">Send an army from</div><div class="war-pick">`;
-    for (const s of p.srcs.slice(0, 6)) h += `<button data-from="${s.k}" class="${s.k === p.s.k ? "on" : ""}"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
+    const picked = (k2) => k2 === p.s.k || order.extra.includes(k2);
+    const shown = p.srcs.slice(0, 6);
+    for (const x of order.extra) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
+    for (const s of shown) h += `<button data-from="${s.k}" class="${picked(s.k) ? "on" : ""}" title="Shift-click to add or remove"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
     h += `</div>` + viaRow(p.s.routes, p.route) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
-    h += `<p class="sub">Send ${p.n} ${VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
+    if (p.legs.length > 1) h += `<p class="sub">Send ${p.total} from ${p.legs.length} countries (${p.legs.map((l) => `${myName(l.k)} ${l.n}`).join(", ")}). They all arrive together in ${secsWord(p.secs)}, costing ${p.sup} supplies.</p>`;
+    else h += `<p class="sub">Send ${p.n} ${VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
+    if (p.srcs.length > 1 && p.legs.length < 2) h += `<p class="sub">Shift-click more of your countries (on the map or here) to attack from several at once.</p>`;
     if (b && b.att === "p") h += `<p class="sub">They join your attack when they arrive.</p>`;
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.n, owner ? roughly(garOf(k)) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE });
-      const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.n * 0.3 ? "Likely win." : "Close: a narrow win at best.";
+      const fc = WAR.forecast(p.total, owner ? roughly(garOf(k)) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE });
+      const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
       h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
     }
     return h + `<p class="sub">Type the country's name and press Enter to send them.</p></div>`;
@@ -1826,7 +1862,7 @@
     ui.skip.hidden = false;
     P = { queue: shuffle([...keys]), idx: 0, right: [], wrong: [], wait: false };
     buildJump();
-    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", "data-sel": false, "data-flash": false, "data-fort": false, "data-mood": false });
+    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", "data-sel": false, "data-src": false, "data-flash": false, "data-fort": false, "data-mood": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
     feedback("", "info");
     practiceShow();

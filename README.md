@@ -88,6 +88,10 @@ It plays like a war simulation:
 - Troops live in countries. Every country you hold trains its own soldiers (more with Barracks), up to a limit.
 - To attack, click a country. The panel shows which of your countries can reach it, each way to get there and how
   long it takes, and lets you send half, most, or all but one. Type the country's name to send them.
+- To attack from several countries at once, shift-click more of your countries (on the map or in the panel) while the
+  target is selected. Each sends the same share by its fastest route, and they leave at different times so they all
+  arrive together. Shift-click one again to take it out. Up to six countries per order; this also works for moving
+  troops to your own or an ally's land in the shared world.
 - Armies travel across the map and you can watch them: tanks over land, ships across a sea you've charted (needs a
   Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the

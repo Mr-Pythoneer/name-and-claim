@@ -87,6 +87,7 @@ body.practicing .stats, body.practicing #btn-pause { display: none; }
 [data-state~="reach"][data-state~="r0"].land, [data-state~="reach"][data-state~="r1"].land, [data-state~="reach"][data-state~="r2"].land, [data-state~="reach"][data-state~="r3"].land { stroke: var(--land-reach); stroke-width: 1.4; stroke-dasharray: 3 2; }
 [data-fort].land { stroke: #ffe1d6; stroke-width: 1.2; }
 [data-sel].land, [data-sel].ring { stroke: #fff; stroke-width: 2.4; filter: brightness(1.1); }
+[data-src].land { stroke: #fff; stroke-width: 1.8; stroke-dasharray: 4 3; } /* World War: a country sending troops to the selected one */
 [data-flash].land, [data-flash].ring { animation: flash .9s steps(2, jump-none) infinite; stroke: #fff; stroke-width: 2; }
 [data-flash="invasion"].land { animation-name: flash-inv; }
 @keyframes flash { 0% { fill: var(--focus); stroke: var(--focus); } 100% { fill: #fff; } }

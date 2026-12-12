@@ -171,7 +171,7 @@
     ui.panel.hidden = true;
     ui.go.textContent = "Claim";
     sel = null;
-    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", style: null, "data-sel": false, "data-siege": false, "data-flash": false, "data-fort": false });
+    for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", style: null, "data-sel": false, "data-src": false, "data-siege": false, "data-flash": false, "data-fort": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
   }
 
@@ -336,30 +336,58 @@
     const o = list.find((x) => x.s === sel.src) || list[0];
     const r = o.routes.find((x) => x.via === sel.via) || o.routes.find((x) => !x.cap) || o.routes[0];
     const n = amountOf(sel.amt || "most", o.g, r.cap);
-    return { from: o.s, g: o.g, via: r.via, route: r, n, sup: WAR.sendSupplies(n, r.via) };
+    // shift-clicked extra countries: each sends the same share by its fastest route, and they all arrive together
+    sel.extra = (sel.extra || []).filter((x) => x !== o.s && list.some((y) => y.s === x));
+    const also = sel.extra.map((x) => {
+      const y = list.find((z) => z.s === x), yr = y.routes.find((z) => !z.cap) || y.routes[0], m = amountOf(sel.amt || "most", y.g, yr.cap);
+      return { from: x, via: yr.via, n: m, secs: yr.secs, sup: WAR.sendSupplies(m, yr.via) };
+    });
+    const total = n + also.reduce((t, a) => t + a.n, 0), secs = Math.max(r.secs, ...also.map((a) => a.secs));
+    return { from: o.s, g: o.g, via: r.via, route: r, n, sup: WAR.sendSupplies(n, r.via) + also.reduce((t, a) => t + a.sup, 0), also, total, secs };
+  }
+  const alsoOf = (o) => o.also.map((a) => ({ from: a.from, n: a.n, via: a.via }));
+  // shift-click one of my countries while a target is selected: it sends an army too
+  function toggleSrc(k) {
+    if (!sel || sel.type !== "country" || sel.key === k) return feedback("Select where the troops should go first, then shift-click your countries to send from each of them.", "info");
+    const list = sourcesFor(sel.key), o = order(sel.key);
+    if (!list.some((x) => x.s === k)) return feedback(`${COUNTRIES[k].name} can't send troops there${battleAt(k) ? ": it's fighting a battle" : (pub.garrison[k] || 0) < 2 ? ": it has too few troops" : ""}.`, "bad");
+    sel.src = o.from; // the main army shows on the map too
+    if (k === o.from) {
+      if (!sel.extra.length) return feedback(`${COUNTRIES[k].name} is already sending the army.`, "info");
+      sel.src = sel.extra.shift(); sel.via = null;
+    } else if (sel.extra.includes(k)) sel.extra = sel.extra.filter((x) => x !== k);
+    else if (sel.extra.length >= 5) return feedback("Six countries at most in one order.", "info");
+    else sel.extra.push(k);
+    render();
+    if (!N.coarse) ui.input.focus();
   }
   const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? pub.garrison[k] || 0 : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); };
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
     let h = `<div class="wo"><div class="wo-h">${friendly ? "Send troops from" : "Attack from"}</div>`;
-    for (const x of list.slice(0, 6)) {
-      h += `<div class="wo-src${x.s === o.from ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
-        x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${x.s === o.from && r.via === o.via ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
+    const shown = list.slice(0, 6);
+    for (const a of o.also) if (!shown.some((x) => x.s === a.from)) shown.push(list.find((x) => x.s === a.from));
+    for (const x of shown) {
+      const ex = o.also.find((a) => a.from === x.s);
+      h += `<div class="wo-src${x.s === o.from || ex ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
+        x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
     }
-    if (list.length > 6) h += `<p class="sub">And ${list.length - 6} more further away.</p>`;
+    if (list.length > shown.length) h += `<p class="sub">And ${list.length - shown.length} more further away.</p>`;
     h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") + `</div>`;
     const short = me && me.supplies < o.sup;
-    h += `<p class="sub${short ? " warn" : ""}">${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]}, ${fmtS(o.route.secs)} on the way. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
+    if (o.also.length) h += `<p class="sub${short ? " warn" : ""}">${o.total} troops from ${o.also.length + 1} countries (${[[o.from, o.n], ...o.also.map((a) => [a.from, a.n])].map(([c, m]) => `${COUNTRIES[c].name} ${m}`).join(", ")}), all arriving together in ${fmtS(o.secs)}. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
+    else h += `<p class="sub${short ? " warn" : ""}">${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]}, ${fmtS(o.route.secs)} on the way. Uses ${o.sup} supplies${short ? `, and you have ${me.supplies}` : ""}.</p>`;
+    if (list.length > 1 && !o.also.length) h += `<p class="sub">Shift-click more of your countries (on the map or here) to send from several at once.</p>`;
     if (!friendly) {
       const b = battleAt(k);
       if (b && b.att === myId) h += `<p class="sub">They'll join your battle there.</p>`;
       else {
-        const fc = WAR.forecast(o.n, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest });
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest });
         h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
-    } else h += `<button class="wide" data-go>Send ${o.n} ${o.n === 1 ? "troop" : "troops"}</button>`;
+    } else h += `<button class="wide" data-go>Send ${o.total} ${o.total === 1 ? "troop" : "troops"}</button>`;
     return h + `</div>`;
   }
   // armies heading for k (and mine leaving it)
@@ -464,7 +492,8 @@
     if (!o) return "No army of yours can reach it yet.";
     const cd = me && me.cooldown[k] ? Math.ceil((me.cooldown[k] - now()) / 1000) : 0;
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
-    return `Type its name to send ${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]} from ${COUNTRIES[o.from].name} (${fmtS(o.route.secs)}).`;
+    if (o.also.length) return `Type its name to send ${o.total} troops from ${o.also.length + 1} countries (${fmtS(o.secs)}).`;
+    return `Type its name to send ${o.n} ${o.n === 1 ? "troop" : "troops"} ${VIA[o.via]} from ${COUNTRIES[o.from].name} (${fmtS(o.route.secs)}). Shift-click your countries to add more.`;
   }
   // outcomes of my attacks, and my armies reaching my own land
   function warNews() {
@@ -559,6 +588,7 @@
         "data-state": st,
         style: o ? `--pc:${player(o)?.color || "#888"}` : null,
         "data-sel": sel && sel.type === "country" && sel.key === k,
+        "data-src": !!(war() && sel && sel.type === "country" && sel.key !== k && (sel.src === k || (sel.extra || []).includes(k)) && mine(k)),
         "data-siege": s || battleAt(k) ? "1" : false,
         "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
@@ -923,7 +953,12 @@
       leaveArmed = 0;
       r = await move("allyLeave");
     }
-    else if (d.src) { sel.src = d.src; sel.via = d.via; return render(); } // World War order: where from, and how
+    else if (d.src) { // World War order: where from, and how (shift-click adds the country alongside)
+      if (e.shiftKey) return toggleSrc(d.src);
+      const ex = (sel.extra || []).includes(d.src);
+      if (ex) return; // an added country always takes its fastest route
+      sel.src = d.src; sel.via = d.via; return render();
+    }
     else if (d.amt) { sel.amt = d.amt; return render(); }
     else if (d.movefrom !== undefined) {
       pendingFrom = d.movefrom || null;
@@ -933,7 +968,7 @@
     else if (d.go !== undefined) {
       const o = order(sel.key);
       if (!o) return;
-      r = await move("send", { from: o.from, to: sel.key, n: o.n, via: o.via });
+      r = await move("send", { from: o.from, to: sel.key, n: o.n, via: o.via, also: alsoOf(o) });
       if (r.ok) snd("launch");
     }
     else if (b.dataset.build) r = await move("build", { country: sel.key, facility: b.dataset.build });
@@ -1076,7 +1111,11 @@
     render();
     if (!N.coarse) ui.input.focus();
   }
-  function onCountry(k) { if (active) select("country", k); }
+  function onCountry(k, e) {
+    if (!active) return;
+    if (e && e.shiftKey && war() && mine(k) && sel && sel.type === "country" && sel.key !== k) return toggleSrc(k);
+    select("country", k);
+  }
   function onWater(k) { if (active) select("water", k); }
   function onWild() { if (!active) return; sel = null; render(); feedback("Not on the list. Nobody can claim it.", "info"); }
   function onEmpty() { if (!active) return; sel = null; render(); }
@@ -1168,7 +1207,7 @@
     if (guarded(k)) return feedback("No name needed for your own land or an ally's: pick where the troops come from and press Send.", "info");
     const o = order(k);
     if (!o) return feedback("No army of yours can reach it yet.", "info");
-    const r = await move("send", { from: o.from, to: k, n: o.n, via: o.via, answer: text });
+    const r = await move("send", { from: o.from, to: k, n: o.n, via: o.via, answer: text, also: alsoOf(o) });
     if (r.ok) snd("launch"); // an army setting off has its own sound
     return handle(r, k, true);
   }

@@ -203,7 +203,7 @@
           const w = downTarget.closest && downTarget.closest("[data-water]");
           const c = downTarget.closest && downTarget.closest("[data-key]");
           if (w && opts.onWater) opts.onWater(w.getAttribute("data-water"));
-          else if (c && opts.onCountry) opts.onCountry(c.getAttribute("data-key"));
+          else if (c && opts.onCountry) opts.onCountry(c.getAttribute("data-key"), e);
           else if (downTarget.classList && downTarget.classList.contains("wild") && opts.onWild) opts.onWild();
           else if (opts.onEmpty) opts.onEmpty();
         }
