@@ -893,6 +893,7 @@
     }
 
     ui.prompt.innerHTML = prompt();
+    N.syncAutoFill();
     panel();
   }
   setInterval(() => { if (active && pub) render(); }, 400);

@@ -446,6 +446,7 @@
     syncPlan();
     const promptText = currentPrompt();
     ui.prompt.innerHTML = promptText;
+    syncAutoFill();
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     if (soft && panelHeld) return;
     const html = panelHTML();
@@ -629,14 +630,22 @@
 
   // Auto fill: once a country is bronze or better in the Atlas, building there can skip the typing.
   // A filled-in name doesn't count towards the Atlas (shared with the shared world's page).
-  function autoFillButton(k) { return Mastery.level(k) >= 1 ? ` <button type="button" class="autofill" data-autofill="${k}" title="You've learned this one (bronze or better), so the name can be filled in. It won't count towards the Atlas.">Auto fill</button>` : ""; }
+  // The button sits in the answer row, right beside the box. A prompt that offers it calls autoFillButton(k)
+  // (which adds nothing to the prompt's text); syncAutoFill() then shows or hides the button.
+  const afBtn = $("#btn-autofill");
+  let afWant = null;
+  function autoFillButton(k) { if (Mastery.level(k) >= 1) afWant = k; return ""; }
+  function syncAutoFill() {
+    const k = afWant;
+    afWant = null;
+    afBtn.hidden = !k;
+    if (k) afBtn.dataset.autofill = k; else delete afBtn.dataset.autofill;
+  }
   let autoFilled = null; // { key, text } while the answer box holds a filled-in name
   const wasAutoFilled = (k, text) => !!(autoFilled && autoFilled.key === k && autoFilled.text === text.trim());
-  ui.prompt.addEventListener("pointerdown", (e) => { // pointerdown: the prompt redraws often, a click could miss
-    const b = e.target.closest("[data-autofill]");
-    if (!b) return;
+  afBtn.addEventListener("pointerdown", (e) => { // pointerdown: keeps the answer box focused
     e.preventDefault();
-    const k = b.dataset.autofill;
+    const k = afBtn.dataset.autofill;
     if (!PLACES[k] || Mastery.level(k) < 1) return;
     ui.input.value = PLACES[k].name;
     autoFilled = { key: k, text: PLACES[k].name };
@@ -2181,6 +2190,7 @@
   }
   function practiceShow() {
     const k = P.queue[P.idx];
+    syncAutoFill();
     ui.prompt.innerHTML = `<b>Practice:</b> place ${P.idx + 1} of ${P.queue.length}, ${P.right.length} right so far. Name the highlighted ${WATERS[k] ? "body of water" : "country"}.`;
     if (WATERS[k]) { map.setWater(k, { "data-state": "target" }); map.focusPoint(map.waterPoint(k), k === "greatlakes" || k === "stlawrence" ? 5 : k === "persiangulf" || k === "redsea" || k === "blacksea" ? 4 : 2); }
     else { map.setCountry(k, { "data-state": "target" }); map.raise(k); map.focusCountry(k, { pad: 2.2, maxZoom: 6.5 }); }
@@ -2340,7 +2350,7 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard, autoFillButton, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
+    facCard, autoFillButton, syncAutoFill, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
@@ -2348,6 +2358,7 @@
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       mode = m;
       fest = null; pend = null;
+      syncAutoFill(); // hidden until a prompt asks for it again
       warOff(); // the shared world draws its own armies
       for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
       $("#alert").hidden = true;
