@@ -47,13 +47,40 @@
       sync();
       if (!raf && (armies.length || battles.length)) raf = requestAnimationFrame(frame);
     }
-    function clear() { set([], []); plan(null); }
+    function clear() { set([], []); plan(null); plans(null); supply([]); }
     // a route being planned: a dotted line through its stops (null hides it)
     let planLine = null;
     function plan(path) {
       if (!path || path.length < 2) { if (planLine) planLine.remove(); planLine = null; return; }
       if (!planLine) planLine = el("polyline", { class: "war-plan" }, routes);
       planLine.setAttribute("points", path.map((p) => p.join(",")).join(" "));
+    }
+
+    // ---- battle plans and supply lines (src/data/plans.js) ----
+    // plans(paths): the dotted lines of every group of a battle plan (or of a multi-country order); null hides them
+    const planLines = [];
+    function plans(paths) {
+      const list = (paths || []).filter((p) => p && p.length > 1);
+      while (planLines.length > list.length) planLines.pop().remove();
+      while (planLines.length < list.length) planLines.push(el("polyline", { class: "war-plan" }, routes));
+      list.forEach((p, i) => planLines[i].setAttribute("points", p.map((q) => q.join(",")).join(" ")));
+    }
+    // supply(lines): [{ id, owner, pts: [[x, y], ...], cut }], drawn dotted in the owner's colour; cut ones red, flashing
+    const supLines = new Map();
+    function supply(list) {
+      const seen = new Set();
+      for (const l of list || []) {
+        if (!l.pts || l.pts.length < 2) continue;
+        seen.add(l.id);
+        let n = supLines.get(l.id);
+        if (!n) { n = el("polyline", {}, routes); routes.insertBefore(n, routes.firstChild); supLines.set(l.id, n); }
+        const pts = l.pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
+        if (n.getAttribute("points") !== pts) n.setAttribute("points", pts);
+        const cls = `war-supply${l.owner === opts.me ? " mine" : ""}${l.cut ? " cut" : ""}`;
+        if (n.getAttribute("class") !== cls) n.setAttribute("class", cls);
+        n.style.stroke = l.cut ? "" : color(l.owner);
+      }
+      for (const [id, n] of supLines) if (!seen.has(id)) { n.remove(); supLines.delete(id); }
     }
 
     // ---- create / remove nodes to match the data ----
@@ -244,7 +271,7 @@
       if (armies.length || battles.length) raf = requestAnimationFrame(frame);
     }
 
-    return { set, clear, plan, get battleZoom() { return BATTLE_ZOOM; }, open(country) { const n = bNodes.get(country); if (n) n.mark._pick(); } };
+    return { set, clear, plan, plans, supply, get battleZoom() { return BATTLE_ZOOM; }, open(country) { const n = bNodes.get(country); if (n) n.mark._pick(); } };
   }
 
   WarView.VIA_WORD = VIA_WORD;

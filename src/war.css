@@ -6,6 +6,10 @@
 .war-route.mine { opacity: .9; }
 .war-route.via-air { stroke-dasharray: 2 4; }
 .war-plan { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; opacity: .95; vector-effect: non-scaling-stroke; }
+.war-supply { fill: none; stroke-width: 1.6; stroke-dasharray: 0.5 4.5; stroke-linecap: round; opacity: .6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.war-supply.mine { opacity: .85; }
+.war-supply.cut { stroke: #ff4a3a; opacity: 1; stroke-width: 2.2; animation: supply-cut .8s steps(2, jump-none) infinite; }
+@keyframes supply-cut { 50% { opacity: .15; } }
 .war-dest { opacity: .9; }
 
 .army .hull { fill: var(--c); stroke: #06121c; stroke-width: .8; }
