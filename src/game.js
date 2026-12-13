@@ -193,7 +193,7 @@
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
     S.war = war;
-    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {} });
+    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {}, builds: {} });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -210,7 +210,7 @@
     $("#s-lands-t").textContent = "/" + camp.countries.size;
     $("#s-waters-t").textContent = "/" + camp.waters.size;
     $("#s-troops").parentNode.title = S.war ? "Troops: every country trains its own and keeps them there. The total of your garrisons" : "Troops: spent to claim countries";
-    order = null; moving = null;
+    order = null; moving = null; shownMonth = -1;
     if (!S.replay) S.replay = freshReplay();
     warSync();
     buildJump();
@@ -254,7 +254,7 @@
   let lastRun = null; // the replay of the campaign that just ended (its save is gone by then)
   const facOf = (k) => S.fac[k] || {};
   const lvOf = (k, type) => ECON.levelOf(facOf(k), type);
-  const countFac = (type) => myLands().filter((k) => lvOf(k, type)).length;
+  const countFac = (type) => myLands().filter((k) => lvOf(k, type) || (S.builds && S.builds[k] && S.builds[k].type === type)).length; // one under construction counts
   const sumLv = (type, fn = (l) => l) => myLands().reduce((a, k) => a + fn(lvOf(k, type)), 0);
   const chartedCount = () => Object.keys(S.charted).filter((w) => S.charted[w]).length;
   const campCoasts = (k) => COAST[k].filter((w) => camp.waters.has(w));
@@ -385,7 +385,20 @@
       }
       spyMark(); // the place a spy has to name
       WD.draw(map, wondersBuilt(), wonderNow());
+      seasonsPaint();
     }
+  }
+  // World War: frost over hard winters, rain over wet seasons (src/data/seasons.js), a marker on each construction
+  function seasonsPaint() {
+    const on = mode === "campaign" && S && S.war && !S.over, m = on ? month() : 0;
+    const keys = on ? [...camp.countries].filter((k) => !nukedAt(k)) : [];
+    map.setShade("frost", SEASONS.frostKeys(keys, m));
+    map.setShade("wet", SEASONS.wetKeys(keys, m));
+    buildMarks();
+  }
+  function buildMarks() {
+    const on = mode === "campaign" && S && S.war && S.builds;
+    map.setMarks(on ? Object.entries(S.builds).filter(([k]) => mine(k)).map(([k, b]) => ({ key: k, frac: 1 - b.left / b.total })) : []);
   }
 
   let lastHud = 0;
@@ -411,6 +424,12 @@
     $("#stat-lands").classList.toggle("over", lands > adminCap());
     $("#s-lands").textContent = lands;
     $("#s-waters").textContent = chartedCount();
+    $("#stat-date").hidden = !S.war; // the date and seasons: World War only
+    if (S.war) {
+      const d = SEASONS.hudText(calSecs());
+      $("#s-date").textContent = d.date; $("#s-season").textContent = d.note; $("#stat-date").title = SEASONS.hudTip;
+      buildMarks();
+    }
     if (event) {
       const left = Math.max(0, event.until - S.t);
       $("#alert-bar").style.width = (100 * left) / event.total + "%";
@@ -546,13 +565,15 @@
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
       h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)))}</p>`;
-      if (S.war) h += warMineHTML(k);
-      h += moodHTML(k) + wonderCardHTML(k) + `<div class="facs">`;
+      if (S.war) h += SEASONS.line(k, month()) + warMineHTML(k);
+      const bk = S.war && S.builds[k]; // a construction under way here
+      h += moodHTML(k) + wonderCardHTML(k) + (S.war && !bk ? `<p class="sub">${SEASONS.buildNote}</p>` : "") + `<div class="facs">`;
       for (const type in FAC) {
         const def = FAC[type];
         if (def.coastal && !coasts) continue;
         if (def.war && !S.war) continue;
-        h += facCard(type, def.name, lvOf(k, type), facDesc, facCost(type, k), S.gold);
+        if (bk && bk.type === type) { h += buildCard(k, def.name, bk, buildRate(k)); continue; }
+        h += facCard(type, def.name, lvOf(k, type), facDesc, facCost(type, k), bk ? -1 : S.gold); // one construction at a time
       }
       return h + "</div>";
     }
@@ -561,7 +582,7 @@
     let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
-    if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
+    if (S.war) return h + SEASONS.line(k, month(), true) + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
     if (!how) return h + `<p class="sub">Out of reach.</p>` + spyHTML(k) + wonderLineHTML(k);
     h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? ` Rival lands cost double${spyOn(owner) ? ", less 20% for your spy ring" : ""}.` : ""}</p>`;
     if (S.scouted[k]) h += `<p class="sub">Scouted. You've seen its name.</p>`;
@@ -641,6 +662,7 @@
     const b = e.target.closest("button");
     if (!b || mode !== "campaign") return;
     if (b.dataset.wonder) return startWonder(sel.key, b.dataset.wonder);
+    if (b.dataset.cancelbuild) return cancelBuild(b.dataset.cancelbuild);
     if (S.wonderRun && (b.dataset.build || ["festival", "lakes", "strike", "nuke"].includes(b.dataset.act))) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
@@ -653,6 +675,7 @@
     if (!mine(k)) return;
     const l = lvOf(k, type), max = ECON.maxLevel[type] || 1;
     if (l >= max) return feedback(`That ${FAC[type].name} is already at its top level.`, "info");
+    if (S.war && S.builds[k]) return feedback("Something is already being built here. One construction at a time in each country.", "info");
     const cost = facCost(type, k);
     if (S.gold < cost) return feedback(`Not enough gold. ${l ? `Level ${l + 1}` : FAC[type].name} costs ${cost}.`, "bad");
     if (nameToBuild() && !named) {
@@ -662,11 +685,60 @@
       feedback(`Name this country to ${l ? `upgrade its ${FAC[type].name} to level ${l + 1}` : `build a ${FAC[type].name}`}.`, "info");
       return ui.input.focus();
     }
+    if (S.war) return startBuild(k, type, l, cost); // World War: building takes time
     S.gold -= cost;
     S.fac[k] = { ...facOf(k), [type]: l + 1 };
     log(l ? `Upgraded the ${FAC[type].name} in ${COUNTRIES[k].name} to level ${l + 1}.` : `Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
     paint(); hud(true); updatePanel();
     save();
+  }
+
+  // ---- World War: construction takes time (times in src/data/seasons.js) ----
+  // S.builds: country -> { type, to (the level it reaches), left (seconds of work at full speed), total, cost }.
+  // Paid up front, one per country; the building changes only when it's finished. Cancelling gives half back.
+  function startBuild(k, type, l, cost) {
+    const secs = SEASONS.buildSecs(type, l + 1), rate = buildRate(k);
+    S.gold -= cost;
+    S.builds[k] = { type, to: l + 1, left: secs, total: secs, cost };
+    const what = l ? `${FAC[type].name} level ${l + 1}` : FAC[type].name;
+    log(`Started building: ${what} in ${ownWord(k)}.`);
+    feedback(`${what} under construction: ready in ${secsWord(secs / rate)}${rate < 1 ? " (slowed by the season)" : ""}. It works once it's finished.`, "ok");
+    paint(); hud(true); updatePanel();
+    save();
+  }
+  function buildTick(dt) {
+    for (const k in S.builds) {
+      const b = S.builds[k];
+      if (!mine(k)) { delete S.builds[k]; continue; } // lost with the country
+      b.left -= dt * buildRate(k);
+      if (b.left > 0) continue;
+      delete S.builds[k];
+      S.fac[k] = { ...facOf(k), [b.type]: Math.max(lvOf(k, b.type), b.to) };
+      const what = b.to > 1 ? `${FAC[b.type].name} level ${b.to}` : FAC[b.type].name;
+      log(`Finished: ${what} in ${ownWord(k)}.`);
+      feedback(`${what} finished${sel && sel.key === k ? "" : ` in ${ownWord(k)}`}.`, "ok");
+      snd("claim");
+      map.ping(map.centroid(k), "Built", "claim", 1800);
+      paint(); hud(true); updatePanel(); save();
+    }
+  }
+  function cancelBuild(k) {
+    const b = S.builds && S.builds[k];
+    if (!b || !mine(k)) return;
+    const back = SEASONS.refund(b.cost);
+    delete S.builds[k];
+    S.gold += back;
+    feedback(`Construction called off. ${back} gold back.`, "info");
+    paint(); hud(true); updatePanel(); save();
+  }
+  // the card for a building under construction: a progress bar, the time left and a Cancel button.
+  // b: { type, to, left, total, cost }; rate: the construction speed there now (shared with world.js through NC)
+  function buildCard(k, name, b, rate) {
+    const left = Math.max(0, b.left) / Math.max(0.01, rate), done = Math.min(100, Math.max(0, 100 - (100 * Math.max(0, b.left)) / b.total));
+    return `<div class="fac-build"><b>${name}${b.to > 1 ? ` <em>Lv ${b.to - 1} → ${b.to}</em>` : ""}</b>` +
+      `<div class="tech-busy"><span>${b.to > 1 ? "Upgrading" : "Building"}: ${secsWord(Math.ceil(left))} left${rate < 1 ? `, ${Math.round(rate * 100)}% speed` : ""}</span><i style="width:${done.toFixed(1)}%"></i></div>` +
+      `<small>It works once it's finished. One construction at a time in each country.</small>` +
+      `<button class="ghost" data-cancelbuild="${k}">Cancel<small>${SEASONS.refund(b.cost)} gold back</small></button></div>`;
   }
 
   // Auto fill: once a country is bronze or better in the Atlas, building there can skip the typing.
@@ -1160,10 +1232,17 @@
   const roughly = (n) => Math.max(5, Math.round(n / 5) * 5); // what your scouts can tell about a rival's army
   const XY = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
   const gap = (a, b) => { const p = XY(a), q = XY(b); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+  // ---- seasons (World War; rules in src/data/seasons.js, the date in src/data/calendar.js) ----
+  const calSecs = () => (S ? S.t + (S.calOff || 0) : 0); // the calendar's clock: game time, plus any jump from the test hook
+  const month = () => CAL.at(calSecs()).m;
+  // construction speed in country k (1 = normal): half in a hard winter
+  const buildRate = (k) => SEASONS.buildSeason(k, month());
+  const seasonSlow = () => (S && S.war ? SEASONS.slow(month()) : null);
   const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
-    get speed() { return TECH.speedMult(techLv()); } };
+    get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
-  const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0 };
+  const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0,
+    get slow() { return seasonSlow(); } };
   const battleAt = (k) => S.battles.find((b) => b.country === k) || null;
   const canRally = (b) => (b.att === "p" && !b.aRally) || (b.def === "p" && !b.dRally);
   const threatened = (k) => mine(k) && (!!battleAt(k) || S.armies.some((a) => a.to === k && a.owner !== "p"));
@@ -1243,7 +1322,10 @@
   function moveRoutes(from, to, tree) {
     const out = WAR.routes(from, to, myCtx).filter((r) => r.via !== "land");
     const t = tree || landTree(from, "p");
-    if (t.dist[to] != null) out.push(WAR.route("land", pathOf(t, from, to).map(XY), null, WAR.depotMult(lvOf(from, "depot")) * TECH.speedMult(techLv())));
+    if (t.dist[to] != null) {
+      const keys = pathOf(t, from, to), season = S.war ? SEASONS.pathSpeed(keys, "land", month()) : 1;
+      out.push({ ...WAR.route("land", keys.map(XY), null, WAR.depotMult(lvOf(from, "depot")) * TECH.speedMult(techLv()) * season), keys });
+    }
     return out.sort((a, b) => a.secs - b.secs);
   }
   function moveDests(from) {
@@ -1385,6 +1467,8 @@
   // free: a test army that doesn't come out of a garrison
   function launchArmy(owner, from, to, route, n, free, dep = S.t) { // a later dep: it waits at home, then sets off
     const a = { id: "a" + S.nextArmy++, owner, n, via: route.via, path: route.path, dep, arr: dep + route.secs, from, to, water: route.water || null };
+    const stops = route.keys || route.stops; // the countries it passes through, for winter losses on the way
+    if (stops && stops.length > 2) a.stops = stops.slice();
     if (!free) S.gar[from] = Math.max(0, garOf(from) - n);
     S.armies.push(a);
     if (owner !== "p" && mine(to)) { snd("raid"); log(`${rivalName(owner)} has sent an army toward your land.`); }
@@ -1417,7 +1501,8 @@
     const def = S.owner[k] || null;
     const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k), fort: def === "p" ? lvOf(k, "fort") : 0,
       aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
-      aBoost: a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1, dBoost: def === "p" ? TECH.defendMult(techLv()) : 1 });
+      aBoost: (a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1) * SEASONS.attackMult(k, month()), dBoost: def === "p" ? TECH.defendMult(techLv()) : 1,
+      winter: SEASONS.hard(k, month()) }); // attackers fight at 75% in a hard winter
     S.gar[k] = 0; // the garrison is in the fight now
     S.battles.push(b);
     if (def === "p") battleOnMine(k, b);
@@ -1455,6 +1540,7 @@
       feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.`, "ok");
     } else if (prev === "p") {
       delete S.fac[k]; delete S.happy[k];
+      if (S.builds) delete S.builds[k]; // a construction there is lost with it
       S.stats.lost++; addMorale("lost"); snd("lost");
       if (S.homeland === k) S.homeland = null;
       if (moving && moving.from === k) moving = null;
@@ -1472,6 +1558,9 @@
   function warTick(dt) {
     growTick(dt);
     techTick();
+    buildTick(dt);
+    const m = month(); // armies in a hard winter lose troops on the way
+    for (const a of S.armies) { const k = SEASONS.armyIn(a, S.t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
     S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrive(a)));
     // your armies that run into a rival's on the way stop and fight (rivals' armies leave each other alone)
     for (const [A, B, xy] of WAR.meetings(S.armies, S.t, (x, y) => x === "p" || y === "p")) {
@@ -1697,6 +1786,7 @@
     let h = `<div class="war-battle"><div class="wb-h">Battle here, ${mmss(S.t - b.start)}</div>` +
       `<div class="wb-row"><span>${side(b.att)}${b.aRally ? " (rallied)" : ""}</span><b>${Math.round(b.a)}</b></div>` +
       `<div class="wb-row"><span>${side(b.def)}${b.dRally ? " (rallied)" : ""}</span><b>${Math.round(b.d)}</b></div></div>`;
+    if (b.winter) h += `<p class="sub season winter">${SEASONS.battleNote}</p>`;
     if (me && !b[me + "Rally"]) h += `<p class="sub warn">Name this country to rally ${me === "a" ? "your attack" : "its defenders"}. Once per battle: they fight ${WAR.rally} times as hard.</p>`;
     else if (me) h += `<p class="sub">Rallied until this battle ends. Zoom in to watch it.</p>`;
     return h;
@@ -1729,6 +1819,8 @@
     if (p.d) {
       h += (moving.stops.length ? "" : viaRow(p.d.routes, p.route)) + moveRouteHTML(p) + amtRow(p.g, moving.amt, p.route.cap);
       if (p.broken) return h + cancel + `</div>`;
+      const sw = SEASONS.warn(p.d.k, month(), true) || (SEASONS.hard(moving.from, month()) ? SEASONS.leaveWarn : "");
+      if (sw) h += `<p class="sub warn">${sw}</p>`;
       h += `<button class="wide primary" data-act="send-move" ${p.n < 1 ? "disabled" : ""}>Send ${p.n} troops to ${myName(p.d.k)}<small>${moving.stops.length ? "along your route" : VIA[p.route.via]}, ${secsWord(p.route.secs)}, ${WAR.sendSupplies(p.n, p.route.via)} supplies</small></button>`;
     }
     return h + cancel + `</div>`;
@@ -1751,11 +1843,13 @@
     if (p.legs.length > 1) h += `<p class="sub">Send ${p.total} from ${p.legs.length} countries (${p.legs.map((l) => `${myName(l.k)} ${l.n}`).join(", ")}). They all arrive together in ${secsWord(p.secs)}, costing ${p.sup} supplies.</p>`;
     else h += `<p class="sub">Send ${p.n} ${order.stops.length ? "along your route" : VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
     if (p.srcs.length > 1 && p.legs.length < 2) h += `<p class="sub">Shift-click more of your countries (on the map or here) to attack from several at once.</p>`;
+    const sw = SEASONS.warn(k, month()) || (p.legs.some((l) => SEASONS.hard(l.k, month())) ? SEASONS.leaveWarn : "");
+    if (sw) h += `<p class="sub warn">${sw}</p>`;
     if (b && b.att === "p") h += `<p class="sub">They join your attack when they arrive.</p>`;
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) });
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()) });
       const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
       h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
     }
@@ -2100,7 +2194,7 @@
         if (n < d) continue; // dug-in defenders: it can't win with fewer
         const route = WAR.routes(k, to, rivalCtx).find((r) => r.via === "land" || P.sea !== false);
         if (!route) continue;
-        const fc = WAR.forecast(n, d, { fort: mine(to) ? lvOf(to, "fort") : 0, aMorale: RIVAL_MORALE, dMorale: mine(to) ? S.morale : RIVAL_MORALE });
+        const fc = WAR.forecast(n, d, { fort: mine(to) ? lvOf(to, "fort") : 0, aMorale: RIVAL_MORALE, dMorale: mine(to) ? S.morale : RIVAL_MORALE, aBoost: SEASONS.attackMult(to, month()) });
         if (!fc.win || fc.left < n * margin) continue;
         const score = fc.left / n - route.secs / 120 + Math.log(preferOf(rv, to));
         if (!best || score > best.score) best = { k, to, route, n, score };
@@ -2120,7 +2214,8 @@
     const tree = landTree(src, rv.id);
     const dst = lands.filter((k) => k !== src && tree.dist[k] != null && faces(k) && garOf(k) < garOf(src) / 2).sort((a, b) => garOf(a) - garOf(b))[0];
     if (!dst) return false;
-    launchArmy(rv.id, src, dst, WAR.route("land", pathOf(tree, src, dst).map(XY)), Math.floor(garOf(src) * rand(0.5, 0.7)));
+    const keys = pathOf(tree, src, dst);
+    launchArmy(rv.id, src, dst, { ...WAR.route("land", keys.map(XY), null, SEASONS.pathSpeed(keys, "land", month())), keys }, Math.floor(garOf(src) * rand(0.5, 0.7)));
     return true;
   }
   function rivalWarTick(rv, D) {
@@ -2162,6 +2257,8 @@
   }
   function warOff() {
     if (warView) warView.clear();
+    map.setShade("frost", []); map.setShade("wet", []); map.setMarks([]); // seasons and constructions
+    $("#stat-date").hidden = true;
     markAlarms(new Map());
     if (warShown && !event) $("#alert").hidden = true;
     warShown = null;
@@ -2406,8 +2503,21 @@
     step(dt);
   }, 200);
   // one tick of the campaign: dt game seconds
+  // a new month: redraw the frost, and say so when a season turns (World War)
+  let shownMonth = -1;
+  function monthTick() {
+    const m = month();
+    if (m === shownMonth) return;
+    const turned = shownMonth >= 0 && m % 3 === 2;
+    shownMonth = m;
+    paint(); updatePanel(true);
+    if (!turned) return;
+    const n = CAL.seasonWord(m), sth = SEASONS.halves(m).split(" / ")[1].replace(" S", "");
+    log(`1 ${CAL.MONTHS[m]}: ${n} in the north, ${sth} in the south.${m === 11 ? " Hard winters slow armies and wear them down in the far north and the cold interiors." : m === 2 ? " The hard winters are over." : ""}`);
+  }
   function step(dt) {
     S.t += dt;
+    if (S.war) monthTick();
     const r = rates();
     S.gold += r.gold * dt;
     if (!S.war) S.troops += r.troops * dt;
@@ -2466,7 +2576,7 @@
     // saves from before World War are classic campaigns
     s.war = s.war === true;
     s.wonders = s.wonders || {}; s.wonderCd = s.wonderCd || {}; s.wonderRun = s.wonderRun || null;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; }
     return s;
   }
 
@@ -2731,7 +2841,7 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard, autoFillButton, syncAutoFill, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
+    facCard, buildCard, autoFillButton, syncAutoFill, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
@@ -2810,5 +2920,15 @@
     },
     // run the game forward by `secs` game seconds in 0.2 s ticks, as if unpaused
     advance(secs) { for (let t = 0; t < secs && S && !S.over; t += 0.2) step(0.2); },
+    // World War seasons: jump the calendar to the 1st of month m (0 = January), this year or next. Only the date
+    // moves (S.calOff); every timer stays where it was.
+    setMonth(m) {
+      if (!S) return null;
+      S.calOff = SEASONS.jumpTo(calSecs(), m) - S.t;
+      paint(); hud(true); updatePanel(); save();
+      return CAL.at(calSecs()).label;
+    },
+    get date() { return S ? CAL.at(calSecs()) : null; },
+    get builds() { return S && S.builds; },
   };
 })();

@@ -29,12 +29,13 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/data/wonders.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/data/wonders.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
 const WAR = D.WAR;
 const CAL = D.CAL; // World War calendar: the date, seasons and hard winters (src/data/calendar.js, shared with the page)
+const SEASONS = D.SEASONS; // World War seasons' effects and building times (src/data/seasons.js, shared with the page)
 const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
 const WONDERS = D.WONDERS; // regional wonders (src/data/wonders.js, shared with the page)
 const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
@@ -93,7 +94,7 @@ const lvOf = (k, type) => E.levelOf(W.fac[k], type);
 // cost of the next level of a building in country k (level 1 = building it); more of the same elsewhere costs more
 const facCost = (pid, type, k) => {
   const l = k ? lvOf(k, type) : 0;
-  return E.levelCost(FAC[type], l, landsOf(pid).filter((c) => c !== k && lvOf(c, type)).length);
+  return E.levelCost(FAC[type], l, landsOf(pid).filter((c) => c !== k && (lvOf(c, type) || (W.builds && W.builds[c] && W.builds[c].type === type))).length); // one under construction counts
 };
 function attackCost(country) {
   const def = W.owner[country];
@@ -171,7 +172,9 @@ function blankWorld() {
     nuked: {}, // countries wiped off the map by a nuke: nobody can hold them until the next simulation
     wonders: {}, // regional wonders built this simulation (src/data/wonders.js)
     armies: {}, battles: {}, clashes: {}, // World War: armies on the move (id -> army), battles (country -> battle), clashes (id -> two armies that met)
-    admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
+    calSecs: 0, // game seconds since this simulation began: the calendar's clock (stops while paused; src/data/calendar.js)
+    builds: {}, // World War constructions: country -> { type, to, left (seconds of work at full speed), total, cost, owner }
+    admin:{ paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
 }
 let W = blankWorld();
@@ -228,8 +231,8 @@ const siegeTime = (att, def, morale = E.moraleRest) =>
   Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
 // lands by owner: built once and thrown away whenever an owner changes (reads far outnumber writes)
 let landsCache = null;
-function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; replayNote(k); }
-function dropOwner(k) { delete W.owner[k]; landsCache = null; replayNote(k); }
+function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; replayNote(k); if (W.builds && W.builds[k] && W.builds[k].owner !== pid) delete W.builds[k]; } // a construction is lost with the land
+function dropOwner(k) { delete W.owner[k]; landsCache = null; replayNote(k); if (W.builds) delete W.builds[k]; }
 const landsOf = (pid) => {
   if (!landsCache) {
     landsCache = new Map();
@@ -331,6 +334,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {};
+  W.builds = {}; W.calSecs = 0; // constructions are gone, and the calendar starts again on 1 March
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.trades = {}; // open trade offers don't carry over
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
@@ -391,13 +395,36 @@ const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowt
 const troopsOf = (p) => (warOn() ? landsOf(p.id).reduce((a, k) => a + Math.floor(W.garrison[k] || 0), 0) : p.troops);
 const neutralOf = (k) => WAR.neutralGarrison(D.COUNTRY_AREA[k]);
 const friendlyTo = (pid, k) => W.owner[k] === pid || allied(pid, W.owner[k]);
+// ---- the calendar and seasons (src/data/calendar.js, src/data/seasons.js) ----
+// W.calSecs counts game seconds since this simulation began; the 1 s clock below moves it, except while paused
+const calSecs = () => W.calSecs || 0;
+const month = () => CAL.at(calSecs()).m;
+// construction speed in country k (1 = normal): half in a hard winter
+const buildRate = (k) => SEASONS.buildSeason(k, month());
 function warCtx(pid) {
   const charted = W.charted[pid] || [];
   return {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
     port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
     speed: W.players[pid] ? TECH.speedMult(techOf(W.players[pid]).lv) : 1, // Logistics research
+    slow: SEASONS.slow(month()), // hard winter and mud, as it sets off
   };
+}
+// World War constructions, once a second: finished ones change the building; lost land loses them
+function buildTick(dt) {
+  for (const k of Object.keys(W.builds || {})) {
+    const b = W.builds[k];
+    if (W.owner[k] !== b.owner || !W.players[b.owner]) { delete W.builds[k]; continue; }
+    b.left -= dt * buildRate(k);
+    if (b.left > 0) continue;
+    delete W.builds[k];
+    W.fac[k] = { ...(W.fac[k] || {}), [b.type]: Math.max(lvOf(k, b.type), b.to) };
+  }
+}
+// World War ends: what's being built is finished at once (Classic builds instantly)
+function buildsFinish() {
+  for (const [k, b] of Object.entries(W.builds || {})) if (W.owner[k] === b.owner) W.fac[k] = { ...(W.fac[k] || {}), [b.type]: Math.max(lvOf(k, b.type), b.to) };
+  W.builds = {};
 }
 // troops coming home: to the country they left if it's still theirs, else their capital, else any land they hold
 function retreat(pid, n, from) {
@@ -436,6 +463,7 @@ function warEnd() {
   W.battles = {};
   for (const c of Object.values(W.clashes || {})) { retreat(c.att, c.a, c.armyA.from); retreat(c.def, c.d, c.armyB.from); }
   W.clashes = {};
+  buildsFinish();
   W.admin.war = false;
   // troops pool again: each country keeps a guard (its capital what it needs), the rest goes back to its owner
   for (const p of Object.values(W.players)) {
@@ -471,7 +499,8 @@ function arrive(a, t) {
   W.battles[k] = WAR.newBattle({
     country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) : Math.floor(W.garrison[k] ?? neutralOf(k)), // unclaimed land an air strike hit is weaker
     start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
-    aBoost: TECH.attackMult(techOf(att).lv) * spyBoost(att.id, d ? o : null), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment
+    aBoost: TECH.attackMult(techOf(att).lv) * spyBoost(att.id, d ? o : null) * SEASONS.attackMult(k, month()), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment; 75% in a hard winter
+    winter: SEASONS.hard(k, month()),
   });
   if (d) log(`${att.name} attacked land held by ${d.name}.`);
   return true;
@@ -524,6 +553,8 @@ setInterval(() => {
   if (!warOn() || W.admin.paused) return;
   const t = now / 1000;
   let changed = false;
+  const m = month(); // armies in a hard winter lose troops on the way
+  for (const a of Object.values(W.armies)) { const k = SEASONS.armyIn(a, t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
   for (const a of Object.values(W.armies).sort((x, y) => x.arr - y.arr)) {
     if (t < a.arr) continue;
     if (!W.players[a.owner]) { delete W.armies[a.id]; continue; }
@@ -883,7 +914,8 @@ function warSend(p, { from, to, n, via, answer, also, stops }) {
   let first = null, total = 0;
   for (const l of legs) {
     const id = crypto.randomBytes(4).toString("hex");
-    W.armies[id] = { id, owner: p.id, n: l.want, via: l.r.via, path: l.r.path.map(([x, y]) => [x, y]), dep: arr - l.r.secs, arr, from: l.from, to, water: l.r.water || null };
+    W.armies[id] = { id, owner: p.id, n: l.want, via: l.r.via, path: l.r.path.map(([x, y]) => [x, y]), dep: arr - l.r.secs, arr, from: l.from, to, water: l.r.water || null,
+      ...(l.r.stops ? { stops: l.r.stops.slice() } : {}) }; // a planned route's countries, for winter losses on the way
     W.garrison[l.from] -= l.want;
     total += l.want;
     first = first || id;
@@ -1048,6 +1080,7 @@ const moves = {
     if (type === "port" && !COAST[country].length) return { ok: false, msg: "Landlocked. No port." };
     if (type === "airfield" && !warOn()) return { ok: false, msg: "Airfields are only used in World War." };
     if (type === "depot" && !warOn()) return { ok: false, msg: "Depots are only used in World War." };
+    if (warOn() && W.builds[country]) return { ok: false, msg: "Something is already being built there. One construction at a time in each country." };
     const cost = facCost(p.id, type, country);
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
     let res = null;
@@ -1063,9 +1096,23 @@ const moves = {
       delete misses[`${p.id}:${country}`];
     }
     p.gold -= cost;
-    W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
     const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name, depot: WAR.depot.name }[type] || type;
+    if (warOn()) { // World War: it takes time, and works once it's finished (src/data/seasons.js)
+      const secs = SEASONS.buildSecs(type, l + 1), rate = buildRate(country);
+      W.builds[country] = { type, to: l + 1, left: secs, total: secs, cost, owner: p.id };
+      return { ok: true, msg: `${l ? `${name} level ${l + 1}` : name} under construction: ready in ${Math.round(secs / rate)} s${rate < 1 ? " (slowed by the season)" : ""}. It works once it's finished.`, ...(res ? { grade: graded(country, res) } : {}) };
+    }
+    W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
     return { ok: true, msg: l ? `Upgraded the ${name} in ${COUNTRIES[country].name} to level ${l + 1}.` : `Built a ${name} in ${COUNTRIES[country].name}.`, ...(res ? { grade: graded(country, res) } : {}) };
+  },
+  // call off a World War construction: half the price back
+  cancelBuild(p, { country }) {
+    const b = W.builds[country];
+    if (!b || b.owner !== p.id || W.owner[country] !== p.id) return { ok: false, msg: "Nothing of yours is being built there." };
+    const back = SEASONS.refund(b.cost);
+    delete W.builds[country];
+    p.gold += back;
+    return { ok: true, msg: `Construction called off. ${back} gold back.` };
   },
 
   reinforce(p, { country, amount }) {
@@ -1501,6 +1548,8 @@ setInterval(() => {
   const now = Date.now(), dt = (now - lastTick) / 1000;
   lastTick = now;
   if (W.admin.paused) { broadcast(); return; } // the host stopped the clock: no income, no timers
+  W.calSecs = calSecs() + dt; // the calendar (World War shows it)
+  if (warOn()) buildTick(dt); // constructions
   for (const p of Object.values(W.players)) {
     if (!landsOf(p.id).length) continue;
     const r = rates(p.id), on = online(p.id), f = on ? 1 : R.offlineIncome;
@@ -1624,14 +1673,17 @@ function publicState() {
     wonderBusy: WONDERS.list.filter((w) => wonderBusy(w.key)).map((w) => w.key), // challenges under way
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
+    calSecs: Math.floor(calSecs()), // the calendar: game seconds since this simulation began (src/data/calendar.js)
     // World War: times in seconds on the server's clock (now / 1000)
     ...(warOn() ? {
       war: true,
-      armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: a.n, via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}) })),
+      // constructions: country -> { type, to, left, total, rate (its speed there now), owner }
+      builds: Object.fromEntries(Object.entries(W.builds || {}).map(([k, b]) => [k, { type: b.type, to: b.to, left: Math.round(b.left * 10) / 10, total: b.total, rate: buildRate(k), owner: b.owner, cost: b.cost }])),
+      armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: Math.round(a.n), via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}) })),
       clashes: Object.values(W.clashes).map(WAR.clashView),
       battles: Object.values(W.battles).map((b) => ({
         country: b.country, att: b.att, def: b.def, a: Math.round(b.a * 10) / 10, d: Math.round(b.d * 10) / 10, aStart: b.aStart, dStart: b.dStart,
-        aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort,
+        aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort, ...(b.winter ? { winter: true } : {}),
       })),
     } : {}),
   };
@@ -1824,6 +1876,8 @@ const HELP = `
                                 battles you can watch; you still name a country to attack it (fatigue is off while on).
                                 On: each player's troops move into their capital, sieges are called off.
                                 Off: armies go home, battles end with the defenders holding, troops pool again
+  date <month>                  jump the calendar to the 1st of that month (this year or next), e.g. "date january"
+                                to show the hard winters. Only the date moves; armies and timers don't
   giveall <amount> <gold|troops|hints|supplies|morale>   the same gift to every player
   disband <alliance name>       break up an alliance
   nuke [seconds]                start the nuclear-war countdown now (default ${Math.round(R.endWarnMs / 1000)} s)
@@ -1899,6 +1953,16 @@ const sim2 = () => String(W.sim).padStart(2, "0");
 let wipeAsked = 0, pruneAsked = 0;
 const admin = {
   help: () => HELP,
+  // jump the calendar (World War seasons) to the 1st of a month
+  date(...args) {
+    const m = SEASONS.monthOf(args.join(" "));
+    if (m < 0) return `  Usage: date <month>, e.g. "date january". It's ${CAL.at(calSecs()).label} now.`;
+    W.calSecs = SEASONS.jumpTo(calSecs(), m);
+    const d = CAL.at(calSecs());
+    log(`The host moved the calendar to ${d.label}.`);
+    broadcastSoon(); save();
+    return `  The date is now ${d.label}: ${SEASONS.halves(d.m)}.${warOn() ? "" : " (Seasons only matter in World War; it's off.)"}`;
+  },
   status() {
     const claimed = Object.keys(W.owner).length;
     const on = Object.keys(W.players).filter(online).length;
@@ -1909,8 +1973,9 @@ const admin = {
     const set = [W.admin.paused ? "PAUSED" : "", W.admin.peaceUntil > Date.now() ? `peace for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min` : "",
       W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : "",
       fatScale() === 0 ? "fatigue off" : fatScale() !== 1 ? `fatigue x${fatScale()}` : "",
-      warOn() ? `WORLD WAR (${Object.keys(W.armies).length} armies moving, ${Object.keys(W.battles).length} battles)` : ""].filter(Boolean);
+      warOn() ? `WORLD WAR (${Object.keys(W.armies).length} armies moving, ${Object.keys(W.battles).length} battles, ${Object.keys(W.builds || {}).length} constructions)` : ""].filter(Boolean);
     if (set.length) out += `\n  Host settings: ${set.join(", ")}.`;
+    out += `\n  Date: ${CAL.at(calSecs()).label} (${SEASONS.halves(month())}).`;
     if ((W.history || []).length) out += `\n  Past simulations: ` + W.history.map((h) => `${String(h.sim).padStart(2, "0")}: ${(h.winners || [h.winner]).filter(Boolean).join(" & ") || "nobody"}`).join(", ");
     return out;
   },

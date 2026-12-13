@@ -155,6 +155,27 @@ It plays like a war simulation:
 - An enemy army heading for your land sounds the siren and puts an INCOMING marker on the target with a countdown, so
   you have time to move troops in. When it lands the marker becomes BATTLE and the map zooms in on it.
 
+### Time of year and building times (World War only; rules in `src/data/seasons.js`)
+- The HUD shows the date, for example "12 Jan, year 2", and the season in each half of the world ("winter N /
+  summer S"). A month lasts 3 minutes and a new game starts on 1 March, so a year takes 36 minutes. The date stops
+  while the game or the shared world is paused, and a new simulation starts again at 1 March, year 1.
+- **Hard winter** (December to February, in the far north and a few cold inland countries; nowhere in the south is
+  cold enough) frosts those countries over on the map. Armies on a leg that starts or ends in one move 40% slower,
+  armies inside one lose 1% of their troops every 10 seconds, and attackers there fight at 75%. The season when an
+  army sets off decides its speed for the whole trip.
+- **Wet season** in the tropics (rain hatching on the map) makes armies on land 20% slower on legs that start or end
+  there. Ships and planes don't mind the mud.
+- The country panel says what the season is doing there, and the attack panel warns you before you send an army into
+  a hard winter.
+- **Buildings take time.** A new building takes 20 seconds; each level after that takes longer (20 s times the level to
+  the power 0.8: level 2 is 35 s, level 5 is 72 s, level 10 is 126 s). Airfields, Depots and Ports work the same way.
+  You pay when you start; the building only works once it's finished. The panel shows a progress bar and the time
+  left, and a small ring on the map shows how far along it is.
+- One construction at a time in each country. **Cancel** gives back half the cost. A hard winter halves the building
+  speed. Losing the country cancels its construction, with nothing back.
+- Classic rules have no date and buildings still finish at once. When the host turns World War off, every
+  construction under way finishes at once.
+
 The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
 
 ## Spies
@@ -270,6 +291,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
 | `war on\|off` | World War rules (also `--war` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding |
+| `date <month>` | World War: jump the calendar to the 1st of that month (`date january` brings the hard winter in the north). Armies already on the way keep their times |
 | `fatigue on\|off\|<multiplier>` | how fast armies tire from taking land, 0 to 5 (1 is normal, `off` turns it off) |
 | `rest <name>` | make one player's army fresh again |
 | `giveall <amount> <gold\|troops\|hints\|supplies\|morale>` | the same gift to every player |
