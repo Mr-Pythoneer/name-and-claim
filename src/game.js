@@ -200,7 +200,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); strike = null; nukeRun = null;
+    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null;
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -276,6 +276,7 @@
     let c = 6 + Math.floor(myLands().length * 1.1);
     if (S.owner[key]) c = c * 2 + 4;
     if (how === "sea") c += 3;
+    c *= spyCut(S.owner[key]); // a spy ring on its owner
     return Math.ceil(c * ECON.costMult(S.morale));
   }
   const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
@@ -379,6 +380,7 @@
           "data-flash": event && event.key === w.key ? event.kind : false,
         });
       }
+      spyMark(); // the place a spy has to name
     }
   }
 
@@ -488,6 +490,7 @@
   function currentPrompt() {
     if (nukeRun) return `<b>Launch codes:</b> type this country's name ${TECH.nuke.names} times. ${nukeRun.n} of ${TECH.nuke.names}, ${Math.max(0, Math.ceil(nukeRun.until - S.t))} s left. Esc to call it off.`;
     if (strike) return `<b>Air strike:</b> name this country to send the bombers (${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies). Esc to cancel.`;
+    if (spyRun && !event) return spyPrompt();
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
     if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.${autoFillButton(pend.k)}`;
@@ -548,11 +551,11 @@
     let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
-    if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "");
-    if (!how) return h + `<p class="sub">Out of reach.</p>`;
-    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? " Rival lands cost double." : ""}</p>`;
+    if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k);
+    if (!how) return h + `<p class="sub">Out of reach.</p>` + spyHTML(k);
+    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? ` Rival lands cost double${spyOn(owner) ? ", less 20% for your spy ring" : ""}.` : ""}</p>`;
     if (S.scouted[k]) h += `<p class="sub">Scouted. You've seen its name.</p>`;
-    return h;
+    return h + spyHTML(k);
   }
 
   // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
@@ -712,6 +715,7 @@
     if (mode === "world") return WM().submit(text);
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
+    if (spyRun) return spyAnswer(text);
     if (fest) return festAnswer(text);
     if (pend) return buildAnswer(text);
     if (nukeRun) return nukeAnswer(text);
@@ -854,6 +858,7 @@
   $("#btn-hint").addEventListener("click", () => {
     if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
+    if (spyRun && !event) return feedback("Spies work without hints.", "info");
     const k = event ? event.key : fest ? fest : pend ? pend.k : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
       || (S.war && sel.type === "country" && battleAt(sel.key) && canRally(battleAt(sel.key)))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
@@ -1119,7 +1124,8 @@
     if (!awake(r) || attackGap(r) === Infinity || myLands().length < (aiOf(r).minLands ?? 4)) return;
     const targets = rivalNeighbours(r.id, (k) => mine(k) && k !== S.homeland && canTry(r, k));
     if (!targets.length) return;
-    const k = pickWeighted(r, targets);
+    const k = r.plan && targets.includes(r.plan) ? r.plan : pickWeighted(r, targets); // a plan your spies saw
+    r.plan = null;
     if (!aiNames(r, k)) return;
     queueEvent({ kind: "invasion", type: "country", key: k, rival: r.id });
   }
@@ -1397,7 +1403,7 @@
     const def = S.owner[k] || null;
     const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k), fort: def === "p" ? lvOf(k, "fort") : 0,
       aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
-      aBoost: a.owner === "p" ? TECH.attackMult(techLv()) : 1, dBoost: def === "p" ? TECH.defendMult(techLv()) : 1 });
+      aBoost: a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1, dBoost: def === "p" ? TECH.defendMult(techLv()) : 1 });
     S.gar[k] = 0; // the garrison is in the fight now
     S.battles.push(b);
     if (def === "p") battleOnMine(k, b);
@@ -1488,7 +1494,7 @@
     snd("raid");
     map.alarm(c.xy, "CLASH", 3000, { below: true });
     log(`Your ${whose} ran into ${rivalName(foe)}'s army on the way.`);
-    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
+    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into ${rivalName(foe)}'s army (${aboutN(s === "a" ? c.d : c.a, foe)}). ` +
       `Name ${placeKind(c)} where they're fighting to rally your side. Click the alert to see it.`, "bad");
     updatePanel();
   }
@@ -1687,7 +1693,7 @@
       const left = a.arr > S.t ? `in ${secsWord(a.arr - S.t)}` : "waiting for a battle to end";
       if (a.owner === "p" && a.from === k) rows.push(`${Math.round(a.n)} sent to ${placeWord(a.to)} ${VIA[a.via]}, arriving ${left}`);
       else if (a.owner === "p" && a.to === k) rows.push(`${Math.round(a.n)} of yours arriving ${left}`);
-      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: about ${roughly(a.n)} arriving ${left}</span>`);
+      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: ${aboutN(a.n, a.owner)} arriving ${left}</span>`);
     }
     return rows.length ? `<ul class="war-moves">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>` : "";
   }
@@ -1715,7 +1721,7 @@
   }
   function warTargetHTML(k) {
     const b = battleAt(k), owner = S.owner[k];
-    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? `about ${roughly(garOf(k))}` : Math.round(garOf(k))}.</p>`;
+    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}.</p>`;
     h += weaponsHTML(k);
     if (!reach(k)) return h + `<p class="sub">Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.</p>`;
     const p = planAttack(k);
@@ -1735,7 +1741,7 @@
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.total, owner ? roughly(garOf(k)) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) });
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) });
       const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
       h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
     }
@@ -1886,6 +1892,169 @@
     checkWin();
   }
 
+  // ---------- spies (rules in src/data/spies.js) ----------
+  // Pay gold, then name up to three places around a rival's country, one at a time. All right: a spy ring on that
+  // rival for a while (its numbers, its next move, and a 20% edge against it). Wrong: the spy is caught, the gold is
+  // lost, and the rival comes for you sooner. S.spy = { ring: { rival: until }, caught: { rival: until } } (game seconds).
+  let spyRun = null; // { k, owner, list: [places to name], i }: a spy at work
+  const spyS = () => S.spy || (S.spy = { ring: {}, caught: {} });
+  const spyLeft = (o) => (S && o ? Math.max(0, (spyS().ring[o] || 0) - S.t) : 0);
+  const spyOn = (o) => !!o && o !== "p" && spyLeft(o) > 0;
+  const spyCut = (o) => (spyOn(o) ? SPY.cut : 1);     // Classic: claims on its land cost less
+  const spyBoost = (o) => (spyOn(o) ? SPY.boost : 1); // World War: your armies fight harder against it
+  const scout = (n, o) => (spyOn(o) ? Math.round(n) : roughly(n)); // a rival's army: exact with a ring, a guess without
+  const aboutN = (n, o) => (spyOn(o) ? `${Math.round(n)}` : `about ${roughly(n)}`);
+  // your own country, named only where the game names your land anyway (never on the study map, where building means naming it)
+  const ownWord = (k) => (nameToBuild() ? "one of your countries" : COUNTRIES[k].name);
+  function spyWhyNot(o) {
+    const rv = rivalOf(o);
+    if (!rv || !rv.alive) return "Nobody to spy on.";
+    if (spyRun) return "Your other spy is still at work.";
+    if (spyOn(o)) return `Your spy ring on ${rv.name} has ${mmss(spyLeft(o))} left.`;
+    const wait = Math.ceil((spyS().caught[o] || 0) - S.t);
+    if (wait > 0) return `${rv.name} caught your last spy. Try again in ${wait} s.`;
+    if (S.gold < SPY.gold) return `Needs ${SPY.gold} gold.`;
+    return null;
+  }
+  function spyPlaces(k) {
+    const n = [...LAND[k]].filter((x) => camp.countries.has(x) && !nukedAt(x));
+    const list = SPY.places(n, campCoasts(k), [...LAND[k], ...COAST[k]]);
+    return list.length ? list : [k];
+  }
+  function startSpy(k) {
+    const o = S.owner[k];
+    if (!o || o === "p") return;
+    if (event) return feedback("Deal with the alert first.", "bad");
+    const why = spyWhyNot(o);
+    if (why) return feedback(why, "bad");
+    S.gold -= SPY.gold;
+    spyRun = { k, owner: o, list: spyPlaces(k), i: 0 };
+    fest = null; pend = null; bonus = false; strike = null; nukeRun = null;
+    snd("launch");
+    feedback(`Your spy is in ${rivalName(o)}'s land. Name each highlighted place around it. No hints: a wrong name gets the spy caught.`, "info");
+    spyShow();
+    hud(true); updatePanel(); focusInput();
+  }
+  // light up the place the spy has to name now, and bring it into view
+  function spyShow() {
+    paint();
+    const at = spyRun && spyRun.list[spyRun.i];
+    if (!at) return;
+    if (WATERS[at]) map.ensureVisible(at, true);
+    else { map.focusCountry(at, { pad: 3, minZoom: 1.5, maxZoom: 5 }); map.raise(at); }
+  }
+  function spyMark() {
+    const at = spyRun && spyRun.list[spyRun.i];
+    if (!at || mode !== "campaign") return;
+    if (WATERS[at]) map.setWater(at, { "data-state": "target" }); else map.setCountry(at, { "data-state": "target" });
+  }
+  function spyPrompt() {
+    const n = spyRun.list.length, at = spyRun.list[spyRun.i];
+    return `<b>Spy in ${rivalName(spyRun.owner)}'s land:</b> name the highlighted ${WATERS[at] ? "water" : "neighbour"} (${spyRun.i + 1} of ${n}). Esc to call the spy home.`;
+  }
+  function spyAnswer(text) {
+    const run = spyRun, o = run.owner, rv = rivalOf(o), at = run.list[run.i];
+    if (S.owner[run.k] !== o || !rv || !rv.alive) { spyRun = null; paint(); updatePanel(); return feedback("The land changed hands. Your spy came home.", "info"); }
+    const res = Answer.check(INDEX, text, at);
+    Mastery.record(at, res.ok);
+    if (!res.ok) {
+      spyRun = null;
+      S.stats.wrong++;
+      spyS().caught[o] = S.t + SPY.caughtWait;
+      const attacks = attackGap(rv) !== Infinity;
+      if (attacks) rv.nextAttack = Math.min(rv.nextAttack, S.t + SPY.soonSecs * rand(0.6, 1)); // it comes for you soon
+      snd("lost");
+      map.ping(placeXY(at), PLACES[at].name, "reveal", 3500);
+      log(`${rv.name} caught your spy. The ${SPY.gold} gold is lost${attacks ? ", and it's coming for you sooner" : ""}.`, "bad");
+      feedback(`${wrongTyped(res)}It was ${PLACES[at].name}. ${rv.name} caught your spy and the ${SPY.gold} gold is lost.${attacks ? " Expect an attack soon." : ""} You can try again in ${SPY.caughtWait} s.`, "bad");
+      paint(); hud(true); updatePanel(); save();
+      return;
+    }
+    S.stats.right++;
+    run.i++;
+    const typo = res.typo ? ` (Spelling: ${PLACES[at].name})` : "";
+    if (run.i < run.list.length) {
+      snd("claim");
+      feedback(`${PLACES[at].name}. Right.${typo} ${run.list.length - run.i} to go.`, "ok");
+      spyShow(); updatePanel();
+      return;
+    }
+    spyRun = null;
+    spyS().ring[o] = S.t + SPY.ringSecs;
+    delete spyS().caught[o];
+    snd("held");
+    log(`Your spy ring on ${rv.name} is running for ${mmss(SPY.ringSecs)}.`, "ok");
+    feedback(`${PLACES[at].name}. Right.${typo} Your spy ring on ${rv.name} is running: click its land for the report. ${S.war ? "Your armies fight 20% harder against it" : "Claims on its land cost 20% less"} for ${mmss(SPY.ringSecs)}.`, "ok");
+    paint(); hud(true); updatePanel(); save();
+  }
+  function spyStop() {
+    spyRun = null;
+    feedback(`Your spy came home. The ${SPY.gold} gold is spent.`, "info");
+    paint(); updatePanel();
+  }
+  function spyTick() {
+    for (const o in spyS().ring) {
+      if (spyS().ring[o] > S.t) continue;
+      delete spyS().ring[o];
+      log(`Your spy ring on ${rivalName(o)} has ended.`);
+      if (sel && S.owner[sel.key] === o) updatePanel();
+    }
+  }
+  // Classic: the rival's next attack on you, worked out now so the spies can report it (rivalAttack keeps to it)
+  function spyPlan(rv) {
+    const P = aiOf(rv), name = rv.name;
+    if (!awake(rv)) return `${name} is asleep for about ${Math.ceil(rv.wake - S.t)} s more.`;
+    if (attackGap(rv) === Infinity) return `${name} isn't planning to attack you.`;
+    if (myLands().length < (P.minLands ?? 4)) return `${name} won't attack until you hold ${P.minLands ?? 4} countries.`;
+    const targets = rivalNeighbours(rv.id, (k) => mine(k) && k !== S.homeland && canTry(rv, k));
+    if (!targets.length) return `${name} can't reach any of your land it knows yet.`;
+    if (!targets.includes(rv.plan)) rv.plan = pickWeighted(rv, targets);
+    const secs = Math.max(5, Math.round(Math.max(0, rv.nextAttack - S.t) / 5) * 5);
+    return `${name} plans to attack ${ownWord(rv.plan)} in about ${secsWord(secs)}.`;
+  }
+  function spyReport(o) {
+    const rv = rivalOf(o), P = aiOf(rv), D = DIFF[S.diff], lands = rivalLands(o);
+    const out = [];
+    if (S.war) {
+      const held = lands.reduce((a, k) => a + (battleAt(k) && battleAt(k).def === o ? battleAt(k).d : garOf(k)), 0);
+      const away = S.armies.filter((a) => a.owner === o), onWay = away.reduce((a, x) => a + x.n, 0);
+      out.push(`It holds ${lands.length} ${lands.length === 1 ? "country" : "countries"} with ${Math.round(held)} troops in them.`);
+      out.push(away.length ? `${away.length} ${away.length === 1 ? "army" : "armies"} on the move, ${Math.round(onWay)} troops in all.` : "No armies on the move.");
+      const at = away.filter((a) => mine(a.to));
+      if (at.length) out.push(`${at.length === 1 ? "One is" : at.length + " are"} heading for your land.`);
+      else if (attackGap(rv) !== Infinity && awake(rv)) out.push(`It looks for a way to attack you again in about ${secsWord(Math.max(5, Math.round(Math.max(0, rv.nextAttack - S.t) / 5) * 5))}.`);
+      out.push("You see its exact numbers, and your armies fight 20% harder against it.");
+    } else {
+      const plan = spyPlan(rv);
+      out.push(plan);
+      if (rv.plan && plan.includes(" plans ")) out.push(`<button class="wide" data-act="spy-show">Show where it plans to attack</button>`);
+      out.push(`It holds ${lands.length} ${lands.length === 1 ? "country" : "countries"}, takes new land about every ${Math.round(D.rivalMove * P.speed)} s, and gets about ${Math.round((P.acc || 1) * 100)}% of the names it knows right.`);
+      out.push("Claims on its land cost 20% less.");
+    }
+    return out.map((t) => (t.startsWith("<") ? t : `<p class="sub">${t}</p>`)).join("");
+  }
+  // the spy card on a rival's country: send one, the spy at work, or the ring's report
+  function spyHTML(k) {
+    const o = S.owner[k];
+    if (!S.started || !o || o === "p" || !rivalOf(o)) return "";
+    const name = rivalName(o), left = spyLeft(o);
+    const h = `<div class="war-order"><div class="wo-h">Spies</div>`;
+    if (spyRun && spyRun.owner === o) return h + `<p class="sub">Your spy is in ${name}'s land: ${spyRun.i} of ${spyRun.list.length} places named.</p><button class="wide" data-act="spy-stop">Call the spy home<small>The ${SPY.gold} gold is spent either way</small></button></div>`;
+    if (left > 0) return h + `<div class="tech-busy"><span>Spy ring on ${name}: ${mmss(left)} left</span><i style="width:${(100 * left) / SPY.ringSecs}%"></i></div>` + spyReport(o) + `</div>`;
+    const why = spyWhyNot(o);
+    return h + `<button class="wide" data-act="spy" ${why ? "disabled" : ""}>Send a spy (${SPY.gold} gold)<small>${why || `Name up to ${SPY.names} places around this country, one at a time. All right: a spy ring on ${name} for ${mmss(SPY.ringSecs)}. One wrong: the spy is caught.`}</small></button></div>`;
+  }
+  ui.panel.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || mode !== "campaign" || !S || !sel) return;
+    if (b.dataset.act === "spy") startSpy(sel.key);
+    if (b.dataset.act === "spy-stop" && spyRun) spyStop();
+    if (b.dataset.act === "spy-show") {
+      const rv = rivalOf(S.owner[sel.key]), k = rv && rv.plan;
+      if (k && mine(k)) { map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(k); map.ping(map.centroid(k), "", "reveal", 2600); }
+    }
+  });
+
   // ---- rivals at war ----
   // instead of instant claims and invasion alerts, rivals build up garrisons and march on weaker neighbours
   function rivalTargets(k, rv) {
@@ -2017,7 +2186,7 @@
     } else {
       const a = t.a;
       $("#alert-kind").textContent = `Incoming: ${rivalName(a.owner)}`;
-      $("#alert-text").textContent = `About ${roughly(a.n)} troops ${VIA[a.via]}, arriving in ${secsWord(a.arr - S.t)}. Move troops in to hold the country.` + more + " Click here to see it.";
+      $("#alert-text").textContent = `${spyOn(a.owner) ? "" : "About "}${scout(a.n, a.owner)} troops ${VIA[a.via]}, arriving in ${secsWord(a.arr - S.t)}. Move troops in to hold the country.` + more + " Click here to see it.";
       $("#alert-bar").style.width = (100 * Math.max(0, a.arr - S.t)) / Math.max(0.1, a.arr - a.dep) + "%";
     }
   }
@@ -2084,6 +2253,7 @@
       const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
       if (still) startEvent(ev);
     }
+    spyTick();
     if (S.t >= S.nextReview) { scheduleReview(); S.nextReview = S.t + rand(...D.review); }
     for (const rv of S.rivals) {
       if (!rv.alive) continue;
@@ -2131,7 +2301,8 @@
       if (!$("#scr-atlas").hidden) return closeAtlas();
       if (mode === "world") return WM().onEmpty();
       if (mode === "campaign") {
-        if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
+        if (spyRun && !event) spyStop();
+        else if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
         else if (pend) { pend = null; updatePanel(); feedback("Building called off.", "info"); }
         else if (nukeRun) { nukeRun = null; updatePanel(); feedback("Launch called off.", "info"); }
         else if (strike) { strike = null; updatePanel(); feedback("Air strike called off.", "info"); }
@@ -2435,7 +2606,7 @@
   } else { toTitle(); window.Training && window.Training.offer(); }
 
   // test hook for automated checks (no effect on play)
-  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
+  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, get spy() { return spyRun; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
     // World War: the state, and ways to force things for testing
     get war() { return S && S.war ? { armies: S.armies, battles: S.battles, gar: S.gar, order, moving } : null; },
     garOf: (k) => garOf(k),

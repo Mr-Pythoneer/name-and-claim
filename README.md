@@ -134,6 +134,23 @@ It plays like a war simulation:
 
 The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
 
+## Spies
+Click a country held by an AI rival (solo) or by another player who isn't your ally (shared world; a truce is fine) and
+press **Send a spy (40 gold)**. The spy names up to 3 places around that country: its land neighbours on the current
+map, one at a time, highlighted, topped up with the waters off its coast if it has fewer. No hints and no Auto fill, and
+every answer counts in the Atlas.
+- All right: a spy ring on that owner for 3 minutes. Click any of their countries to read the report. In solo Classic
+  it says where the AI plans to attack next and roughly when, how many countries it holds and how strong it is; in solo
+  World War you see its exact troop numbers. In the shared world you see their gold, troops, supplies, morale and (in
+  World War) research. Claims and sieges on their land cost 20% less in Classic; in World War your armies fight 20%
+  harder against them, and the forecast shows it.
+- One wrong: the spy is caught and the 40 gold is lost. A solo rival attacks you sooner; a player is told ("A spy from
+  Ana was caught in Kenya"). You can't spy on that owner again for 60 s.
+- One spy at a time, one ring per owner. Esc or **Call the spy home** stops a spy; the gold stays spent. Rings are kept
+  in the solo save and the world file, and cleared when a new simulation starts.
+
+The shared numbers are in `src/data/spies.js`.
+
 ## The shared world (multiplayer)
 One map, everyone on it. One computer hosts it:
 
