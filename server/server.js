@@ -29,11 +29,12 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
 const WAR = D.WAR;
+const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
 const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
@@ -293,6 +294,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
+  W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {};
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
@@ -432,7 +434,7 @@ function arrive(a, t) {
   W.battles[k] = WAR.newBattle({
     country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) : Math.floor(W.garrison[k] ?? neutralOf(k)), // unclaimed land an air strike hit is weaker
     start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
-    aBoost: TECH.attackMult(techOf(att).lv), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment
+    aBoost: TECH.attackMult(techOf(att).lv) * spyBoost(att.id, d ? o : null), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment
   });
   if (d) log(`${att.name} attacked land held by ${d.name}.`);
   return true;
@@ -819,7 +821,7 @@ const moves = {
       if ((p.restUntil || 0) > now) return { ok: false, msg: `Your soldiers are resting after the last battle. Ready in ${Math.ceil((p.restUntil - now) / 1000)} s.` };
     }
     // morale makes it cheaper or dearer; a tired army costs more
-    const cost = Math.ceil((def ? attackCost(country) : claimCost(p.id) + (how === "sea" ? 3 : 0)) * E.costMult(p.morale) * FT.costMult(fat));
+    const cost = Math.ceil((def ? attackCost(country) * spyCut(p.id, def) : claimCost(p.id) + (how === "sea" ? 3 : 0)) * E.costMult(p.morale) * FT.costMult(fat));
     if (p.troops < cost) return { ok: false, msg: `Not enough troops. You need ${cost}.` };
     const sup = E.claimSupplies(landsOf(p.id).length, !!def);
     if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. You need ${sup}. Factories make more.` };
@@ -1073,6 +1075,82 @@ const moves = {
   },
 };
 
+// ---------- spies (rules in src/data/spies.js) ----------
+// Pay gold to send a spy into another player's country (not an ally's; a truce is fine). The server asks for up to
+// three places around it, one at a time (spyStart, then spyName for each), like the launch codes. All right: a spy
+// ring on that player for SPY.ringSecs of real time: their numbers in your private state, sieges on their land cost
+// 20% less, your armies fight 20% harder against them. Wrong: the spy is caught, the gold is lost, the target is told,
+// and you wait SPY.caughtWait s before trying them again. Times are Date.now() ms.
+//   W.spies = { rings: { "spy>target": until }, caught: { "spy>target": until }, runs: { spy: run }, notes: { target: [...] } }
+const spies = () => W.spies || (W.spies = { rings: {}, caught: {}, runs: {}, notes: {} });
+const spyKey = (a, b) => `${a}>${b}`;
+const spyRing = (a, b) => !!a && !!b && (spies().rings[spyKey(a, b)] || 0) > Date.now();
+const spyCut = (a, b) => (spyRing(a, b) ? SPY.cut : 1);     // Classic: sieges on their land
+const spyBoost = (a, b) => (spyRing(a, b) ? SPY.boost : 1); // World War: battles against them
+function spyReport(q) {
+  const T = q.tech;
+  return { gold: Math.floor(q.gold), troops: Math.floor(troopsOf(q)), supplies: Math.floor(q.supplies), morale: Math.round(q.morale),
+    lands: landsOf(q.id).length, ...(warOn() ? { tech: { ...((T && T.lv) || {}) }, busy: T && T.busy ? T.busy.key : null } : {}) };
+}
+function spyView(p) {
+  const S = spies(), now = Date.now(), run = S.runs[p.id], mineTo = (key) => key.startsWith(p.id + ">");
+  return {
+    run: run ? { k: run.k, owner: run.owner, at: run.list[run.i], i: run.i, n: run.list.length } : null,
+    rings: Object.keys(S.rings).filter((key) => mineTo(key) && S.rings[key] > now && W.players[key.split(">")[1]])
+      .map((key) => { const q = W.players[key.split(">")[1]]; return { id: q.id, until: S.rings[key], report: spyReport(q) }; }),
+    caught: Object.fromEntries(Object.keys(S.caught).filter((key) => mineTo(key) && S.caught[key] > now).map((key) => [key.split(">")[1], S.caught[key]])),
+    notes: (S.notes[p.id] || []).slice(-5),
+  };
+}
+function spyStart(p, country) {
+  const S = spies(), now = Date.now();
+  if (!landsOf(p.id).length) return { ok: false, msg: "Found your empire first." };
+  if (!COUNTRIES[country]) return { ok: false, msg: "Pick a country." };
+  const o = W.owner[country], q = W.players[o];
+  if (!q) return { ok: false, msg: "Spies only go into land another player holds." };
+  if (o === p.id) return { ok: false, msg: "That's your own land." };
+  if (allied(p.id, o)) return { ok: false, msg: `${q.name} is your ally. Allies don't spy on each other.` };
+  if (S.runs[p.id]) return { ok: false, msg: "Your other spy is still at work." };
+  const key = spyKey(p.id, o);
+  if ((S.rings[key] || 0) > now) return { ok: false, msg: `Your spy ring on ${q.name} has ${Math.ceil((S.rings[key] - now) / 1000)} s left.` };
+  if ((S.caught[key] || 0) > now) return { ok: false, msg: `${q.name} caught your last spy. Try again in ${Math.ceil((S.caught[key] - now) / 1000)} s.` };
+  if (p.gold < SPY.gold) return { ok: false, msg: `A spy costs ${SPY.gold} gold.` };
+  for (const m of [S.rings, S.caught]) for (const k in m) if (m[k] <= now) delete m[k]; // tidy up old ones
+  p.gold -= SPY.gold;
+  const n = [...LAND[country]].filter((x) => !W.nuked[x]);
+  const list = SPY.places(n, COAST[country], [...LAND[country]]);
+  S.runs[p.id] = { k: country, owner: o, list: list.length ? list : [country], i: 0 };
+  return { ok: true, msg: `Your spy is in ${q.name}'s land. Name each highlighted place around it. No hints: a wrong name gets the spy caught.` };
+}
+function spyName(p, answer) {
+  const S = spies(), run = S.runs[p.id];
+  if (!run) return { ok: false, msg: "No spy at work." };
+  const q = W.players[run.owner];
+  if (!q || W.owner[run.k] !== run.owner || allied(p.id, run.owner)) { delete S.runs[p.id]; return { ok: false, msg: "The land changed hands. Your spy came home." }; }
+  const at = run.list[run.i], res = Answer.check(INDEX, answer, at);
+  if (!res.ok) {
+    delete S.runs[p.id];
+    S.caught[spyKey(p.id, q.id)] = Date.now() + SPY.caughtWait * 1000;
+    (S.notes[q.id] = S.notes[q.id] || []).push({ t: Date.now(), from: p.name, k: run.k });
+    if (S.notes[q.id].length > 5) S.notes[q.id].shift();
+    bumpMorale(p, "wrong");
+    return { ok: false, caught: true, msg: `It was ${PLACES[at].name}. ${q.name} caught your spy and the ${SPY.gold} gold is lost. You can try again in ${SPY.caughtWait} s.`, grade: graded(at, res), reveal: PLACES[at].name, at };
+  }
+  run.i++;
+  const typo = res.typo ? ` (Spelled ${PLACES[at].name}.)` : "";
+  if (run.i < run.list.length) return { ok: true, msg: `${PLACES[at].name}. Right.${typo} ${run.list.length - run.i} to go.`, grade: graded(at, res), at };
+  delete S.runs[p.id];
+  S.rings[spyKey(p.id, q.id)] = Date.now() + SPY.ringSecs * 1000;
+  delete S.caught[spyKey(p.id, q.id)];
+  return { ok: true, ring: q.id, at, grade: graded(at, res),
+    msg: `${PLACES[at].name}. Right.${typo} Your spy ring on ${q.name} is running for ${SPY.ringSecs / 60} minutes: click their land for the report. ${warOn() ? "Your armies fight 20% harder against them." : "Sieges on their land cost 20% less."}` };
+}
+Object.assign(moves, {
+  spyStart(p, { country }) { return spyStart(p, country); },
+  spyName(p, { answer }) { return spyName(p, answer); },
+  spyStop(p) { delete spies().runs[p.id]; return { ok: true, msg: `Your spy came home. The ${SPY.gold} gold is spent.` }; },
+});
+
 // ---------- clock ----------
 let lastTick = Date.now();
 setInterval(() => {
@@ -1224,6 +1302,7 @@ function privateState(pid) {
     upCost: Object.fromEntries(landsOf(pid).filter((k) => W.fac[k]).map((k) => [k, Object.fromEntries(Object.keys(W.fac[k]).filter((t) => FAC[t] && lvOf(k, t)).map((t) => [t, facCost(pid, t, k)]))])), // next levels
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
     // World War: what each of my countries trains a second, and up to how many
+    spy: spyView(p), // spy rings, the spy at work, spies caught in my land (src/data/spies.js)
     ...(warOn() ? { tech: techView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }
@@ -1443,6 +1522,7 @@ function shiftTimers(since, d) {
   for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);
   for (const inv of Object.values(W.invites)) for (const v of Object.values(inv)) v.until = later(v.until);
   W.admin.peaceUntil = later(W.admin.peaceUntil || 0);
+  if (W.spies) for (const m of [W.spies.rings, W.spies.caught]) for (const k in m) m[k] = later(m[k]);
 }
 // the words before the last one, and the last one (for "garrison south africa 20")
 const splitLast = (args) => [args.slice(0, -1), args[args.length - 1]];

@@ -124,6 +124,7 @@
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
     sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3; troubles = {}; clearTrouble();
     pendingFrom = null; myBattles = {}; myArmies = {}; seenArmies = new Set(); seenFights = new Set(); alertKey = null;
+    spyAtShown = null; spyNoteT = Date.now() - 60e3; spyRingsSeen = new Map();
     N.buildJump();
     map.reset();
     feedback(`Welcome, ${r.name}.`, "info");
@@ -433,7 +434,7 @@
       const b = battleAt(k);
       if (b && b.att === myId) h += `<p class="sub">They'll join your battle there.</p>`;
       else {
-        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) });
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) });
         h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
@@ -500,7 +501,7 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>`;
+      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>` + spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "If it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
@@ -565,6 +566,7 @@
     const oc = !sel && myClashes().find(canRallyClash);
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (spyRunW()) return spyPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -752,10 +754,11 @@
     if (meRow && !shown.includes(meRow)) shown = [...shown.slice(0, 11), meRow];
     const more = total - shown.length;
     $("#players").innerHTML = `<div class="pl-h">Players ${onlineN} online, ${total} in all</div>` + shown.map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}" data-pid="${r.id}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
       (more > 0 ? `<div class="pl-more">and ${more} more</div>` : "") +
       `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
       `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
+    spyDraw();
 
     // log
     for (const e of pub.log) if (e.t > lastLogT) { lastLogT = e.t; N.log(e.text); }
@@ -904,6 +907,7 @@
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (spyRunW()) return spyPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -931,7 +935,7 @@
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k])} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
+      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k] * spyCutW(pub.owner[k]))} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
     }
     return armyBlock() || `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).${armyRisk()}`;
   }
@@ -1000,9 +1004,10 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops${spyRingW(o) ? ", less 20% for your spy ring" : ""}.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
+      h += spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
@@ -1060,6 +1065,8 @@
       r = await move("allyLeave");
     }
     else if (d.tech) r = await move("research", { tech: d.tech });
+    else if (d.spy) { r = await move("spyStart", { country: d.spy }); if (r.ok) { snd("launch"); if (!N.coarse) ui.input.focus(); } }
+    else if (d.spyStop !== undefined) r = await move("spyStop");
     else if (d.weapon === "strike") { sel = { type: "country", key: sel.key, strike: true }; feedback("Name the country to send the bombers.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
     else if (d.weapon === "nuke") { nukeCount = 0; r = await move("nukeStart", { country: sel.key, silver: Mastery.level(sel.key) >= TECH.nuke.silver }); if (r.ok) { snd("raid"); if (!N.coarse) ui.input.focus(); } }
     else if (d.weapon === "stop") r = await move("nukeStop");
@@ -1113,6 +1120,94 @@
   ui.panel.addEventListener("submit", (e) => { // Enter in the alliance name box
     e.preventDefault();
     ui.panel.querySelector("[data-create]")?.click();
+  });
+
+  // ---------- spies (rules in src/data/spies.js, checked by the server) ----------
+  // Send a spy into another player's land (not an ally's) and name the places around it that the server asks for,
+  // one at a time. All right: a spy ring with their numbers in a Spy report, and a 20% edge against them.
+  const SPY = window.SPY;
+  const spyRunW = () => (me && me.spy && me.spy.run) || null;
+  const spyRingW = (pid) => (me && me.spy && pid ? me.spy.rings.find((r) => r.id === pid && r.until > now()) : null) || null;
+  const spyCutW = (pid) => (spyRingW(pid) ? SPY.cut : 1);
+  const spyBoostW = (pid) => (spyRingW(pid) ? SPY.boost : 1);
+  let spyAtShown = null, spyNoteT = Date.now(), spyRingsSeen = new Map(); // what's been shown already
+  function spyReportHTML(pid) {
+    const r = spyRingW(pid), d = player(pid);
+    if (!r) return "";
+    const left = Math.max(0, (r.until - now()) / 1000), R = r.report;
+    let h = `<div class="tech-busy"><span>Spy ring: ${fmtS(Math.ceil(left))} left</span><i style="width:${(100 * left) / SPY.ringSecs}%"></i></div>` +
+      `<p class="sub"><b>Spy report on ${esc(d?.name || "?")}:</b> ${R.gold} gold, ${R.troops} troops, ${R.supplies} supplies, morale ${R.morale}, ${R.lands} ${R.lands === 1 ? "country" : "countries"}.</p>`;
+    if (R.tech) {
+      const done = TECH.list.filter((t) => R.tech[t.key]).map((t) => `${t.name}${t.max > 1 ? " " + R.tech[t.key] : ""}`);
+      h += `<p class="sub">Research: ${done.length ? done.join(", ") : "nothing yet"}${R.busy ? `. Working on ${TECH.get(R.busy).name}` : ""}.</p>`;
+    }
+    return h + `<p class="sub">${war() ? "Your armies fight 20% harder against them." : "Sieges on their land cost 20% less."}</p>`;
+  }
+  // the spy card on another player's land: send one, the spy at work, or the report
+  function spyHTMLW(k) {
+    const o = pub.owner[k], d = player(o);
+    if (!o || o === myId || isAlly(o) || !myLands().length || !me || !me.spy) return "";
+    const run = spyRunW(), h = `<div class="war-order"><div class="wo-h">Spies</div>`;
+    if (run && run.owner === o) return h + `<p class="sub">Your spy is in ${esc(d?.name || "their")}'s land: ${run.i} of ${run.n} places named.</p><button class="wide" data-spy-stop>Call the spy home<small>The ${SPY.gold} gold is spent either way</small></button></div>`;
+    if (spyRingW(o)) return h + spyReportHTML(o) + `</div>`;
+    const caught = me.spy.caught[o] ? Math.ceil((me.spy.caught[o] - now()) / 1000) : 0, p = myPlayer();
+    const why = run ? "Your other spy is still at work." : caught > 0 ? `${esc(d?.name || "They")} caught your last spy. Try again in ${caught} s.` : p && p.gold < SPY.gold ? `Needs ${SPY.gold} gold.` : "";
+    return h + `<button class="wide" data-spy="${k}" ${why ? "disabled" : ""}>Send a spy (${SPY.gold} gold)<small>${why || `Name up to ${SPY.names} places around this country, one at a time. All right: a spy ring on ${esc(d?.name || "them")} for ${SPY.ringSecs / 60} minutes. One wrong: the spy is caught and they're told.`}</small></button></div>`;
+  }
+  function spyPromptW() {
+    const run = spyRunW();
+    if (!run) return null;
+    return `<b>Spy in ${esc(player(run.owner)?.name || "their")}'s land:</b> name the highlighted ${WATERS[run.at] ? "water" : "neighbour"} (${run.i + 1} of ${run.n}). No hints.`;
+  }
+  async function spySubmit(text) {
+    const r = await move("spyName", { answer: text });
+    if (r.grade) handleGrade(r.grade);
+    if (r.grade && r.grade.typed && PLACES[r.grade.typed]) map.ping(N.placeXY(r.grade.typed), `${PLACES[r.grade.typed].name} is here`, "other", 3000);
+    if (r.caught && r.at) { snd("lost"); map.ping(N.placeXY(r.at), PLACES[r.at].name, "reveal", 3500); }
+    else snd(r.ring ? "held" : r.ok ? "claim" : "wrong");
+    if (r.ring) N.log(`Your spy ring on ${player(r.ring)?.name || "them"} is running.`, "ok");
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    render();
+  }
+  // each update: light up the place the spy has to name, tell me about spies caught in my land, and rings that end
+  function spyDraw() {
+    const run = spyRunW(), at = run ? run.at : null;
+    if (at) { if (WATERS[at]) map.setWater(at, { "data-state": "target" }); else map.setCountry(at, { "data-state": "target" }); }
+    if (at !== spyAtShown) {
+      spyAtShown = at;
+      if (at && WATERS[at]) map.ensureVisible(at, true);
+      else if (at) { map.focusCountry(at, { pad: 3, minZoom: 1.5, maxZoom: 5 }); map.raise(at); }
+    }
+    if (!me || !me.spy) return;
+    for (const n of me.spy.notes) {
+      if (n.t <= spyNoteT) continue;
+      spyNoteT = n.t;
+      const where = !COUNTRIES[n.k] ? "your land" : mine(n.k) && !nameToBuild() ? COUNTRIES[n.k].name : "your land";
+      N.log(`A spy from ${n.from} was caught in ${where}.`, "bad");
+      feedback(`A spy from ${esc(n.from)} was caught in ${where}.`, "bad");
+      if (COUNTRIES[n.k]) map.ping(N.placeXY(n.k), "", "reveal", 2600);
+    }
+    const live = new Map(me.spy.rings.filter((r) => r.until > now()).map((r) => [r.id, r]));
+    for (const [id] of spyRingsSeen) if (!live.has(id)) N.log(`Your spy ring on ${player(id)?.name || "a player"} has ended.`);
+    spyRingsSeen = live;
+    // the players list: spied players get a mark, and clicking them shows their land with the report
+    for (const row of document.querySelectorAll("#players .pl[data-pid]")) {
+      const r = live.get(row.dataset.pid);
+      if (!r) continue;
+      row.dataset.spied = "1";
+      row.style.cursor = "pointer";
+      row.title = "Spy report: click to see it";
+      row.querySelector(".pn")?.insertAdjacentHTML("beforeend", `<small class="pa">spied ${fmtS(Math.ceil((r.until - now()) / 1000))}</small>`);
+    }
+  }
+  $("#players").addEventListener("click", (e) => {
+    const row = active && e.target.closest(".pl[data-spied]");
+    if (!row || !pub) return;
+    const pid = row.dataset.pid, d = player(pid);
+    const k = d && d.home && pub.owner[d.home] === pid ? d.home : Object.keys(pub.owner).find((c) => pub.owner[c] === pid);
+    if (!k) return;
+    map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    select("country", k);
   });
 
   // ---------- alliances ----------
@@ -1294,6 +1389,7 @@
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (spyRunW()) return spySubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -1347,6 +1443,7 @@
     if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (spyRunW()) return spySubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -1380,6 +1477,7 @@
 
   async function hint() {
     const def = defending() || (war() && rallyBattle());
+    if (!def && !myRevolt() && spyRunW()) return feedback("Spies work without hints.", "info");
     const k = def ? def.country : sel && sel.type !== "alliance" && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
     if (!k) return feedback("Select something you're trying to name first.", "info");
     const r = await move("hint", { key: k });
