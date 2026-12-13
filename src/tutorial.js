@@ -68,14 +68,14 @@
     },
     {
       title: "Factories make supplies",
-      text: "Every claim uses supplies, and every country you hold uses a little each second. Without Factories you run out and your people get unhappy.<br>Click <b>Kenya</b>, press <b>Factory</b>, then type <b>Kenya</b>: building anything means naming the country it's in. (Training gives you the gold.)",
+      text: "Every claim uses supplies, and every country you hold uses a little each second. Without Factories you run out and your people get unhappy.<br>Click <b>Kenya</b> and press <b>Factory</b>. (Training gives you the gold.)",
       enter() { topUp(80); point("kenya", "Kenya"); glow("#s-supplies"); },
       every() { topUp(50); },
       done: () => !!(S().fac.kenya || {}).factory,
     },
     {
       title: "Upgrade buildings",
-      text: "Buildings have levels. A level 2 Factory makes twice the supplies. Markets, Barracks, Factories and Plazas go up to level 10; each level costs more than the last.<br>Kenya's panel is open: click the <b>Factory</b> again and name the country to upgrade it to level 2. Late in a game, building is how you keep practising the names of the land you already hold.",
+      text: "Buildings have levels. A level 2 Factory makes twice the supplies. Markets, Barracks, Factories and Plazas go up to level 10; each level costs more than the last.<br>Kenya's panel is open: click the <b>Factory</b> again to upgrade it to level 2.",
       enter() { topUp(120); point("kenya", "Kenya"); },
       every() { topUp(90); },
       done: () => ((S().fac.kenya || {}).factory || 0) >= 2,
@@ -120,9 +120,9 @@
       title: "Playing with your class",
       text: "The shared world has the same rules, plus a few to keep it fair:<br>" +
         "<b>Army fatigue</b> (the battery in the top bar): every country you take tires your soldiers. Tired soldiers must rest between takes and cost more; worn out, a take can fail; exhausted, they can't attack. Defending never tires them.<br>" +
-        "<b>Guard your capital</b>: it needs troops stationed in it, more as you grow. A big empire with a weak capital gets rebellions, and once you hold 6 countries others can besiege it.<br>" +
+        "<b>Capitals</b> can always be attacked. Each has a guard that never leaves and grows with the land its owner holds, so a big empire's capital is hard to take. If it falls, far-off land breaks away.<br>" +
         "<b>Entire world</b> on the menu plays every country on the map, not just the study list.<br>" +
-        "<b>World War</b> (a choice under the difficulty buttons, or switched on by the host) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, enemy armies that meet on the way fight, and battles can be watched up close. You still name a country to attack it.",
+        "<b>World War</b> (a choice under the difficulty buttons, and the shared world's default) makes it a war sim: troops live in countries, armies take time to travel by land, sea or air, enemy armies that meet on the way fight, and battles can be watched up close. You still name a country to attack it.",
       enter() { glow(null); },
       buttons: [["Next", () => go(step + 1)]],
       done: () => false,

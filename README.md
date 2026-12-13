@@ -18,11 +18,9 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
   hints faster. A Fort holds once per level; in the shared world it adds 15 to the siege cost per level. Every level
   costs half as much again as the one before, so a level 10 Plaza costs about 3,400 gold in all.
-- On the study map (not Entire world), building or upgrading also takes the country's name: press the building, then
-  type the name. Your own countries' names aren't shown in their panel there, so late in a game, when there's little
-  left to take, you still practise the land you hold. A wrong name costs a fifth of the price and builds nothing.
-  Once a country is bronze or better in your Atlas, an Auto fill button beside the answer box types its name for you
-  (press Enter to build). A filled-in name doesn't count towards the Atlas.
+- Building or upgrading is one click on the building card. On the study map (not Entire world) your own countries'
+  names aren't shown in their panel, so late in a game, when there's little left to take, you still have to know the
+  land you hold when it revolts or comes under attack.
 - A Port lets you chart the water on its coast. Once you name that water, every country on its shores is in reach.
 - Your lands rebel and storms close your sea routes. Name the flashing place before the timer runs out.
   Places you've missed come up more often.
@@ -60,7 +58,7 @@ Each region has one wonder, and only one can be built per solo game or per simul
 
 - **Building one**: hold 3 of the region's study-list countries (2 in Oceania), open one of them and press the Wonder
   card. It costs 300 gold and 80 supplies up front. The map zooms to the region and highlights every study-list country
-  there, one at a time in random order: type each name. No hints, no Auto fill, no timer per name, and the clock keeps
+  there, one at a time in random order: type each name. No hints, no timer per name, and the clock keeps
   running. Every answer counts toward your Mastery.
 - **Failing**: one wrong name ends it. Half the cost comes back and that wonder can't be tried again for 60 s.
   Esc twice gives up (it counts as a failure). If you lose the country you're building in, you get the full cost back.
@@ -108,7 +106,7 @@ countries it knows, and even then it gets the name wrong some of the time (some 
 An AI that would know fewer than five countries in a campaign isn't drawn for it (no Trump in an Africa campaign).
 
 ## World War rules
-A second ruleset, for solo (pick **World War** under the difficulty buttons) and the shared world (the host turns it on).
+A second ruleset, for solo (pick **World War** under the difficulty buttons) and the shared world (on by default; the host can turn it off).
 It plays like a war simulation:
 - Troops live in countries. Every country you hold trains its own soldiers (more with Barracks), up to a limit.
 - To attack, click a country. The panel shows which of your countries can reach it, each way to get there and how
@@ -154,13 +152,26 @@ It plays like a war simulation:
 - Moving troops between your own countries needs no name: select one, press Move troops, click where they should go.
 - An enemy army heading for your land sounds the siren and puts an INCOMING marker on the target with a countdown, so
   you have time to move troops in. When it lands the marker becomes BATTLE and the map zooms in on it.
+- **Capital guard** (shared world, and solo World War for your homeland and every rival capital): every capital has a
+  guard that never moves, sized by how many countries its owner holds: `ECON.capitalGuard(lands)` =
+  15 × lands^1.25, rounded (1 country: 15, 2: 36, 4: 85, 8: 202, 16: 480, 30: 1053). A country trains about 0.1 to
+  0.25 troops a second (plus 0.54 a Barracks level), so a 1-country capital is about as hard as a starting garrison and
+  an 8-country capital takes roughly 2 to 3 minutes of that empire's own training to beat. Capitals can always be
+  attacked, so moving every troop out of a big capital (or hiding it behind other land) doesn't leave it open.
+  - It fights in every battle at the capital on top of the garrison and takes losses with it in proportion. The panel
+    and the forecast show it separately ("Capital guard 106, garrison 40").
+  - Afterwards it refills toward its full size, from empty to full in about 60 s. Losing land shrinks it at once;
+    gaining land raises the full size and it grows into it. If the capital falls, the new capital's guard starts empty.
+  - It can never be sent, moved, traded or airlifted, and isn't counted in the troops you can send. Air strikes on a
+    capital hit the garrison and the guard in proportion. Capitals still can't be nuked.
+  - Solo Classic keeps its own homeland rules.
 
 The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
 
 ## Spies
 Click a country held by an AI rival (solo) or by another player who isn't your ally (shared world; a truce is fine) and
 press **Send a spy (40 gold)**. The spy names up to 3 places around that country: its land neighbours on the current
-map, one at a time, highlighted, topped up with the waters off its coast if it has fewer. No hints and no Auto fill, and
+map, one at a time, highlighted, topped up with the waters off its coast if it has fewer. No hints, and
 every answer counts in the Atlas.
 - All right: a spy ring on that owner for 3 minutes. Click any of their countries to read the report. In solo Classic
   it says where the AI plans to attack next and roughly when, how many countries it holds and how strong it is; in solo
@@ -181,11 +192,16 @@ One map, everyone on it. One computer hosts it:
 node server/server.js
 ```
 
-No installs are needed beyond Node. The server prints addresses like `http://192.168.1.20:8790`.
-Everyone on the same Wi-Fi opens that address, picks **JOIN THE WORLD** and types a name.
+No installs are needed beyond Node. The server prints addresses like `http://192.168.1.20:8790`, and the rules and
+map it's using. Everyone on the same Wi-Fi opens that address, picks **JOIN THE WORLD** and types a name.
 The world is saved to `server/world.json`, so stopping and starting the server keeps it.
-`node server/server.js --reset` wipes it. `node server/server.js --full-world` plays on every country instead of the
-study list (the choice is saved with the world; `--map study` switches back). Everyone's page loads the host's map.
+`node server/server.js --reset` wipes it.
+- **Rules**: World War is the default. A new world starts with it on, and a save that never chose its rules (one from
+  before this default) switches it on at the next start. A world where the host typed `war off` stays Classic.
+  `--classic` and `--war` pick the rules at startup, and the choice is kept in the save.
+- **Map**: a new world starts on the Entire world map (all 198 countries); an existing save keeps its map.
+  `--map study` plays on the study list instead, `--full-world` (or `--map full`) on every country. Everyone's page
+  loads the host's map.
 
 The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
 
@@ -195,9 +211,9 @@ Rules (all the numbers live at the top of `server/server.js`):
   **siege**. If the owner types the name in time, the siege breaks and you lose the troops you sent.
 - The owner gets about **10 seconds** when both armies are similar. A bigger attacking army cuts that (down to 4 s); a
   bigger defending army stretches it (up to 20 s). The attack panel shows how long they'd get before you commit.
-- Siege cost = 10 + the garrison inside + 15 for a fort. Offline players are 50% harder to attack, and they earn at a quarter of the normal rate.
+- Siege cost = 10 + the garrison inside + 15 for a fort, plus the capital guard on a capital. Offline players are 50% harder to attack, and they earn at a quarter of the normal rate.
 - Move troops into a country to make it more expensive to attack.
-- A capital can't be attacked while its owner holds anything else. A country that just changed hands is safe for 2 minutes.
+- Capitals can always be attacked. A country that just changed hands is safe for 2 minutes.
 - If you lose everything you can start again anywhere unclaimed. You can also **Surrender** (top bar, click twice):
   all your land goes back to the world and you restart with starting gold and troops.
 - **Alliances** (Alliance button, top bar): start one with a name and invite up to 3 other players. Allies can't
@@ -208,11 +224,12 @@ Rules (all the numbers live at the top of `server/server.js`):
   **rebellion** in one of them (never the capital). It's likelier the further you are over your limit, the more of
   your land is unhappy, the lower your morale, and the bigger you are. Name the country in 12 seconds (two tries)
   or it breaks free for anyone to take.
-- **Guard your capital.** It needs 5 + 2 troops per country you hold stationed in it. Below that, all your land is
-  less happy and rebellions come more often. The capital's panel shows how many it has and needs.
-- **Capitals can fall.** Once you hold 6 countries, others can besiege your capital. If it falls, your morale drops
-  by 20, all your land loses 25 happiness, and unhappy countries 3 or more steps from it break away. Your
-  best-defended country becomes the new capital. Small players can bring down a big one this way.
+- **Capital guard.** Every capital has a guard that never moves, sized by the land its owner holds (see World War
+  rules above: 15 for 1 country, 202 for 8). In Classic it's added to the siege cost of the capital, and it counts as
+  defenders when working out how long the owner gets to answer. In World War it fights in every battle there.
+- **Capitals can fall.** If yours falls, your morale drops by 20, all your land loses 25 happiness, and unhappy
+  countries 3 or more steps from it break away. Your best-defended country becomes the new capital. Taking a big
+  empire's capital takes a big army, but it doesn't matter how much other land they hold.
 - **Armies get tired.** Every country you take adds army fatigue: 12 plus 0.8 per country you hold, and half as much
   again for an attack. It wears off at 1 point a second and shows in the top bar. From 30 your soldiers must rest
   between takes (up to about 20 s), claims cost more and sieges run slower. From 60 a take can fall back even with the
@@ -246,8 +263,8 @@ Ana** on their country's panel.
   open, and the sender is told why.
 - Both players need land and must be past their 5 minutes of new-player protection, so a fresh name can't be used to
   feed another player.
-- In World War, troops leave the giver's capital (which must keep the troops it needs) and arrive in the receiver's
-  capital. A player whose capital has fallen or is in a battle can't trade troops.
+- In World War, troops leave the giver's capital (all of its garrison can go; its capital guard can't be traded) and
+  arrive in the receiver's capital. A player whose capital has fallen or is in a battle can't trade troops.
 - The world log only says "Ana and Ben made a trade." Both players get the exact terms. Open offers are saved with
   the world and cleared when a new simulation starts.
 
@@ -259,7 +276,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | **Look** | |
 | `status` | simulation number, players online, how much is claimed, any host settings in effect |
 | `players` | every player's land, gold, troops and wins |
-| `info <name>` | one player in detail: capital and its garrison, land, income, supplies, morale, alliance |
+| `info <name>` | one player in detail: capital with its garrison and capital guard, land, income, supplies, morale, alliance |
 | `land <country>` | who holds a country, its troops, buildings, happiness, and any siege or revolt there |
 | `log [lines]` | the world log with times (default 15 lines) |
 | `alliances` | every alliance, its land and its members |
@@ -269,7 +286,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
-| `war on\|off` | World War rules (also `--war` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding |
+| `war on\|off` | World War rules, the default (also `--war` / `--classic` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding, and Classic is kept in the save |
 | `fatigue on\|off\|<multiplier>` | how fast armies tire from taking land, 0 to 5 (1 is normal, `off` turns it off) |
 | `rest <name>` | make one player's army fresh again |
 | `giveall <amount> <gold\|troops\|hints\|supplies\|morale>` | the same gift to every player |

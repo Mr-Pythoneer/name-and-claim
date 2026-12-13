@@ -31,8 +31,8 @@
     festivalBoost: 30,
     festivalCooldownMs: 45000,
     festivalCost(lands) { return 8 + Math.floor(lands / 2); },
-    target({ plaza, hops, over, short, weak }) { // plaza: its level (true counts as 1)
-      return Math.max(0, Math.min(100, E.happyBase + E.plazaAt(E.lv(plaza)) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0) - (weak ? E.capitalWeak : 0)));
+    target({ plaza, hops, over, short }) { // plaza: its level (true counts as 1)
+      return Math.max(0, Math.min(100, E.happyBase + E.plazaAt(E.lv(plaza)) - E.perHop * Math.min(6, hops) - E.perOver * over - (short ? E.shortage : 0)));
     },
 
     // --- shared world: army fatigue, so nobody can sweep the map in a few minutes ---
@@ -53,18 +53,24 @@
       word(f) { return f >= 100 ? "Exhausted" : f >= 60 ? "Worn out" : f >= 30 ? "Tired" : "Fresh"; },
     },
 
-    // --- shared world: big empires need a strong capital, and rebel more ---
-    capitalNeed(lands) { return 5 + 2 * lands; }, // troops stationed in your capital
-    capitalWeak: 12,          // happiness lost everywhere while the capital is under-garrisoned
-    capitalOpenAt: 6,         // from this many countries, your capital can be besieged
+    // --- capitals: every capital has a guard that never moves, sized by how many countries its owner holds ---
+    // Calibrated on World War growth (WAR.growth: about 0.1 to 0.25 troops a second per country, +0.54 a Barracks level):
+    // 1 country: 15, about a starting garrison (WAR.startGarrison). 8 countries: 202, roughly 2 to 3 minutes of what
+    // those 8 train together (8 average study-list countries make about 1.15 a second). It keeps growing: 16 -> 480,
+    // 30 -> 1053. Losing land shrinks it at once (8 -> 2 countries: 202 -> 36).
+    // Shared world (both rules) and solo World War. In World War it fights in every battle at the capital on top of the
+    // garrison, takes losses with it in proportion, and refills from empty to full in guardRefillSecs. In shared-world
+    // Classic it adds its size to a siege on the capital. It can never be sent, moved, traded or airlifted.
+    capitalGuard(lands) { return lands > 0 ? Math.round(15 * Math.pow(lands, 1.25)) : 0; },
+    guardRefillSecs: 60,
     capitalFallMorale: -20,
     capitalFallHappy: -25,
     capitalFallHops: 3,       // after the capital falls, land this far from it and under 50 happiness breaks away
     rebelCheckMs: 30000,
     rebelMinLands: 4,
-    // chance of a rebellion at each check
-    rebelChance({ lands, over, unhappy, morale, weak }) {
-      let c = 0.05 * over + 0.3 * unhappy + 0.02 * Math.max(0, lands - 10) + (morale < 40 ? (40 - morale) / 100 : 0) + (weak ? 0.2 : 0);
+    // shared world: big, unhappy empires rebel more; chance of a rebellion at each check
+    rebelChance({ lands, over, unhappy, morale }) {
+      let c = 0.05 * over + 0.3 * unhappy + 0.02 * Math.max(0, lands - 10) + (morale < 40 ? (40 - morale) / 100 : 0);
       return Math.max(0, Math.min(0.85, c));
     },
     // a country's share of gold and troops depends on its mood

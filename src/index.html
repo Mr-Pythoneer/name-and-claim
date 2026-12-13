@@ -84,7 +84,6 @@
     <div id="prompt">Click a country to begin.</div>
     <form id="answer-form" autocomplete="off">
       <input id="answer" type="text" placeholder="Type a name, then Enter" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
-      <button type="button" id="btn-autofill" class="ghost" hidden title="You've learned this one (bronze or better), so the name can be filled in. It won't count towards the Atlas.">Auto fill</button>
       <button type="submit" id="btn-go">Claim</button>
       <button type="button" id="btn-hint" class="ghost" title="Spend a hint token">Hint</button>
       <button type="button" id="btn-skip" class="ghost" hidden>Skip</button>
@@ -207,7 +206,7 @@
         <li>Start in any unclaimed country by naming it. You're protected for 5 minutes.</li>
         <li>Naming another player's country starts a <b>siege</b>. The owner gets about 10 seconds to type its name, less if you bring more troops than they have, more if they have more. If they make it, the siege breaks and you lose the troops you sent.</li>
         <li>A siege costs 10 troops, plus the garrison inside, plus 15 for a Fort. Move troops in to make a country harder to take. Offline players are 50% harder to attack.</li>
-        <li>Big empires rebel. Keep your capital garrisoned (5 troops plus 2 per country). Once you hold 6 countries your capital can be besieged, and if it falls, far-off land breaks away.</li>
+        <li>Big empires rebel. Every capital has a guard that never leaves and grows with its owner's land; a siege on a capital costs the guard's size on top. Capitals can always be attacked, and if one falls, far-off land breaks away.</li>
       </ul>
     </div>
     <div id="join-offline" hidden>
@@ -216,6 +215,7 @@
       <pre class="code">cd world-map-game
 node server/server.js</pre>
       <p class="sub">It prints an address like <b>http://192.168.1.20:8790</b>. Everyone on the same Wi-Fi opens that address and picks Join the shared world.</p>
+      <p class="sub">A new world plays World War rules on the entire world map. Add <b>--classic</b> for Classic rules or <b>--map study</b> for the study list.</p>
     </div>
     <div class="row-btns"><button class="ghost" data-back>Back</button></div>
   </div>
