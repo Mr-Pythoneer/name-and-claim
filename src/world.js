@@ -62,6 +62,7 @@
       const r = await fetch("/api/hello", { cache: "no-store", signal: ctl.signal });
       const d = await r.json();
       st.textContent = d.ok ? `${d.online} online` : "needs a host";
+      if (window.Replay) window.Replay.offerLast(d.ok && d.lastReplay); // the title's link to the last simulation's replay
       return d.ok ? d : null;
     } catch {
       st.textContent = "needs a host";
@@ -1188,8 +1189,9 @@
     markSeen(e.at);
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     myBattles = {}; myArmies = {}; pendingFrom = null;
-    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
+    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go"), rp = $("#nuke-replay");
     box.hidden = false; go.hidden = true; out.textContent = "";
+    rp.hidden = true; rp.textContent = `Watch the replay of simulation ${pad(e.sim)}`;
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
@@ -1213,9 +1215,11 @@
         await new Promise((r) => setTimeout(r, l ? 170 : 90));
       }
       go.hidden = false;
+      rp.hidden = !window.Replay;
       if (!N.coarse) go.focus();
     })();
   }
+  $("#nuke-replay").addEventListener("click", (e) => window.Replay && window.Replay.openServer(false, e.currentTarget));
   $("#nuke-go").addEventListener("click", () => {
     typing++;
     $("#nuke").hidden = true;

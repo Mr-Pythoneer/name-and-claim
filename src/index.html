@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="theme-sim.css">
 <link rel="stylesheet" href="war.css">
 <link rel="stylesheet" href="war-world.css">
+<link rel="stylesheet" href="replay.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -128,7 +129,7 @@
 <!-- End of a shared-world simulation -->
 <div id="nuke" hidden>
   <div class="nuke-flash"></div>
-  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button></div>
+  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button><button id="nuke-replay" hidden></button></div>
 </div>
 
 <!-- Title screen -->
@@ -165,6 +166,7 @@
       <div class="title-side">
         <h2>Play with friends</h2>
         <button id="btn-join-open" class="wide">Join the shared world<small id="world-status">checking...</small></button>
+        <button id="btn-replay-last" class="wide" hidden>Replay of the last simulation<small id="replay-last-info"></small></button>
         <h2>Study</h2>
         <button id="btn-practice" class="wide">Practice test<small>The list, one place at a time, like the real thing</small></button>
         <button id="btn-atlas2" class="wide">Atlas<small>Every place you've learned, and how well</small></button>
@@ -253,6 +255,28 @@ node server/server.js</pre>
   </div>
 </section>
 
+<!-- Replay: the whole game sped up (src/replay.js) -->
+<section id="scr-replay" class="screen" hidden>
+  <div class="replay">
+    <div class="replay-head">
+      <h2 id="rp-title">Replay</h2>
+      <button id="rp-close" class="ghost">Close</button>
+    </div>
+    <p class="sub" id="rp-note" hidden></p>
+    <div class="replay-body">
+      <svg id="replay-map" aria-label="Replay map: who held each country over the game"></svg>
+      <div id="rp-legend" aria-live="off"></div>
+    </div>
+    <div class="replay-bar">
+      <button id="rp-play" class="primary">Play</button>
+      <div class="rp-speed" id="rp-speed" role="group" aria-label="Speed"><button data-s="1" class="on">1x</button><button data-s="2">2x</button><button data-s="4">4x</button></div>
+      <input type="range" id="rp-scrub" min="0" max="1000" step="1" value="0" aria-label="Time in the game">
+      <div id="rp-clock"></div>
+    </div>
+    <p class="sub rp-keys">Space plays and pauses. Esc closes.</p>
+  </div>
+</section>
+
 <!-- End of campaign / practice -->
 <section id="scr-end" class="screen" hidden>
   <div class="title-card narrow">
@@ -281,6 +305,7 @@ node server/server.js</pre>
 <script src="warview.js"></script>
 <script src="sim.js"></script>
 <script src="game.js"></script>
+<script src="replay.js"></script>
 <script src="world.js"></script>
 <script src="tutorial.js"></script>
 </body>

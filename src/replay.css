@@ -1,0 +1,59 @@
+/* The end-of-game replay (src/replay.js). Works with or without theme-sim.css. */
+#scr-replay { z-index: 45; } /* above the shared world's end-of-simulation screen */
+.replay { width: min(1200px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.replay-head { display: flex; align-items: center; gap: 14px; }
+.replay-head h2 { margin: 0; min-width: 0; flex: 1; overflow: hidden; } /* the CRT underline stops at the Close button */
+.replay-head button { flex: none; }
+.replay .sub { margin: 0; }
+.replay-body { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 14px; align-items: start; }
+#replay-map { width: 100%; height: auto; aspect-ratio: 1000 / 520; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  border: 1px solid var(--crt-3, var(--line)); background: var(--crt-glass, var(--bg)); }
+#replay-map .sea { fill: #0d0802; stroke: var(--crt-3, var(--sea-edge)); }
+#replay-map .grat { stroke: rgba(255, 178, 56, .07); }
+#replay-map .wild { fill: #1b1206; stroke: #0d0802; }
+#replay-map .land { fill: #4a4438; fill-opacity: 1; stroke: #0d0802; stroke-width: .6; cursor: inherit; transition: fill .3s; }
+#replay-map .land:hover { filter: none; fill-opacity: 1; }
+#replay-map .ring { fill: none; stroke: #4a4438; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+#replay-map [data-rp="out"].land { fill: #1b1206; }
+#replay-map [data-rp="out"].ring { display: none; }
+#replay-map [data-rp="x"].land { stroke: #5a3a2a; stroke-dasharray: 2 2; }
+
+#rp-legend { font-size: 13px; display: grid; gap: 3px; align-content: start; max-height: min(60vh, 520px); overflow: auto; }
+.rp-lh { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--crt-2, var(--ink-2)); margin-bottom: 2px; }
+.rp-row { display: flex; align-items: center; gap: 8px; }
+.rp-row i { width: 11px; height: 11px; flex: none; border: 1px solid rgba(255, 255, 255, .35); }
+.rp-row .rp-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-row b { font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.rp-row.off { opacity: .45; }
+.rp-row.rp-more .rp-n { padding-left: 19px; color: var(--crt-2, var(--ink-2)); }
+
+.replay-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.replay-bar #rp-play { min-width: 8.5em; }
+.rp-speed { display: flex; }
+.rp-speed button { padding: 7px 10px; }
+.rp-speed button + button { margin-left: -1px; }
+.rp-speed button.on { background: rgba(255, 178, 56, .16); border-color: var(--crt, var(--me)); }
+#rp-clock { font-variant-numeric: tabular-nums; font-size: 18px; line-height: 1.1; min-width: 7em; }
+#rp-clock small { display: block; font-size: 12px; color: var(--crt-2, var(--ink-2)); }
+.rp-keys { font-size: 12px; }
+
+/* the scrubber: a plain track with a square handle (theme-sim's .screen input box rules are !important) */
+#rp-scrub { flex: 1 1 260px; min-width: 160px; height: 26px; margin: 0; padding: 0 4px; -webkit-appearance: none; appearance: none; background: transparent !important; border: 0 !important; cursor: pointer; accent-color: var(--crt, var(--me)); }
+#rp-scrub:disabled { opacity: .4; cursor: default; }
+#rp-scrub::-webkit-slider-runnable-track { height: 4px; background: var(--crt-3, var(--line)); }
+#rp-scrub::-moz-range-track { height: 4px; background: var(--crt-3, var(--line)); }
+#rp-scrub::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 18px; margin-top: -7px; background: var(--crt, var(--me)); border: 0; }
+#rp-scrub::-moz-range-thumb { width: 12px; height: 18px; background: var(--crt, var(--me)); border: 0; border-radius: 0; }
+
+/* the shared world's end-of-simulation screen */
+#nuke-replay { margin: 18px 0 0 10px; font-family: inherit; color: #ffb238; background: transparent; border: 1px solid #7c5518; border-radius: 0; padding: 9px 16px; }
+#nuke-replay:hover, #nuke-replay:focus-visible { background: #ffb238; color: #140c00; outline: none; }
+
+@media (max-width: 760px) {
+  .replay-body { grid-template-columns: 1fr; }
+  #rp-legend { grid-template-columns: 1fr 1fr; column-gap: 14px; max-height: none; }
+  .rp-lh { grid-column: 1 / -1; }
+  #rp-scrub { order: 5; flex-basis: 100%; }
+  #nuke-replay { margin-left: 0; }
+  .rp-keys { display: none; }
+}
