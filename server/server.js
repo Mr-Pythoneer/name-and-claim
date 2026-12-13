@@ -29,7 +29,7 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/data/wonders.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
@@ -37,6 +37,7 @@ const WAR = D.WAR;
 const CAL = D.CAL; // World War calendar: the date, seasons and hard winters (src/data/calendar.js, shared with the page)
 const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
 const WONDERS = D.WONDERS; // regional wonders (src/data/wonders.js, shared with the page)
+const DIS = D.DIS; // natural disasters in World War (src/data/disasters.js, shared with the page)
 const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
@@ -106,12 +107,12 @@ function rates(pid) {
   const lands = landsOf(pid);
   let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5, land = 0;
   for (const k of lands) { // each country pays in by its size and position, and according to its mood
-    const m = E.incomeMult(happyOf(k)), f = W.fac[k] || {}, y = yieldOf(k);
+    const m = E.incomeMult(happyOf(k)) * damageMult(k), f = W.fac[k] || {}, y = yieldOf(k); // damageMult: natural disasters
     gold += (y.gold + E.marketGold(E.levelOf(f, "market"))) * m;
     troops += (y.troops + E.barracksTroops(E.levelOf(f, "barracks"))) * m;
     land += y.supplies * m;
   }
-  const factories = lands.reduce((a, k) => a + lvOf(k, "factory"), 0); // levels, not buildings
+  const factories = lands.reduce((a, k) => a + lvOf(k, "factory") * damageMult(k), 0); // levels, not buildings (less in struck land)
   const im = W.admin.income ?? 1, fx = wfx(pid); // fx: the wonders they hold
   // in World War each country trains its own troops (warGrowth already includes the income setting and the Sun Citadel)
   return { gold: gold * im * fx.gold, troops: warOn() ? warRate(lands) : troops * im * fx.troops, supplies: (E.baseSupplies + land + E.factorySupplies * factories) * fx.supplies - E.upkeep * lands.length };
@@ -328,6 +329,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
   W.wonders = {}; // every wonder can be built again
+  W.disasters = null; // no damage carries over, and nothing strikes in the first 2 minutes
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {};
@@ -383,7 +385,7 @@ const ARMY_MAX = 12; // armies one player can have on the move at once
 const VIA = { land: "by land", sea: "by sea", air: "by air" };
 // a country trains troops up to this many: bigger countries and more Barracks hold more (armies can bring more)
 const warCap = () => Infinity; // no ceiling: every country keeps training (Barracks train faster)
-const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) * wfx(W.owner[k]).troops *
+const warGrowth = (k) => damageMult(k) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) * wfx(W.owner[k]).troops *
   (W.players[W.owner[k]] ? TECH.growMult(techOf(W.players[W.owner[k]]).lv) : 1); // Conscription research
 const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
 const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
@@ -917,6 +919,128 @@ function miss(p, key, res, penaltyMsg) {
 }
 const cooling = (p, key) => Math.max(0, (cooldown[`${p.id}:${key}`] || 0) - Date.now());
 
+// ---------- natural disasters (World War only; rules and hazards in src/data/disasters.js) ----------
+// W.disasters = { t, next: { pid: earliest t of their next disaster }, hits: { country: record (DIS.hit) } }.
+// t is its own clock in seconds: it only runs while World War is on and the world isn't paused, so timers need no
+// shifting. The month for the seasons comes from the calendar, through calSecs(). A disaster on your land: name
+// the struck country within 30 s (disasterName) or the damage is half as bad again; once it's named you can pay to
+// repair it (disasterRepair). Damage fades by itself over 5 minutes. Logs never name the country.
+const calSecs = () => W.calSecs || 0;
+const disW = () => W.disasters || (W.disasters = { t: 0, next: {}, hits: {} });
+const disAt = (k) => (warOn() && W.disasters && W.disasters.hits[k]) || null;
+const damageMult = (k) => DIS.mult(disAt(k)); // 0-1: what a struck country still makes
+function disStrike(p, k, type, sev) {
+  const X = disW(), r = (X.hits[k] = DIS.hit(p.id, type, sev || DIS.severity(type), X.t));
+  X.next[p.id] = X.t + DIS.gapSecs;
+  const share = DIS.killShare(type, r.sev);
+  if (share && !W.battles[k]) {
+    r.dead = Math.floor((W.garrison[k] || 0) * share);
+    W.garrison[k] = (W.garrison[k] || 0) - r.dead;
+  }
+  if (Math.random() < DIS.wreckChance(type, r.sev)) {
+    const built = Object.keys(W.fac[k] || {}).filter((t) => t !== "port" && lvOf(k, t) > 0);
+    if (built.length) {
+      const t = built[Math.floor(Math.random() * built.length)], l = lvOf(k, t) - 1;
+      W.fac[k] = { ...W.fac[k], [t]: l };
+      if (!l) delete W.fac[k][t];
+      r.wrecked = t;
+    }
+  }
+  W.changed[k] = Date.now();
+  log(`${DIS.get(type).a} hit ${p.name}'s land.`);
+  broadcastSoon();
+  return r;
+}
+function disTick(dt) {
+  if (W.admin.noDisasters) { if (W.disasters) W.disasters = null; return; }
+  const X = disW(), m = CAL.at(calSecs()).m;
+  X.t += dt;
+  for (const k of Object.keys(X.hits)) {
+    const r = X.hits[k];
+    if (W.owner[k] !== r.o || W.nuked[k] || !W.players[r.o]) { delete X.hits[k]; W.changed[k] = Date.now(); continue; } // the land changed hands
+    if (!r.named && !r.missed && X.t >= r.due) { DIS.miss(r); W.changed[k] = Date.now(); }
+    if (!DIS.step(r, X.t, dt)) { delete X.hits[k]; W.changed[k] = Date.now(); }
+  }
+  if (X.t < DIS.graceSecs) return; // nothing in the first 2 minutes of a simulation
+  for (const p of Object.values(W.players)) {
+    if (!online(p.id)) continue;
+    if (X.next[p.id] === undefined) { X.next[p.id] = X.t + DIS.graceSecs; continue; } // nor in a new empire's first 2 minutes
+    if (X.t < X.next[p.id]) continue;
+    if (Object.values(X.hits).some((r) => r.o === p.id && !r.named && !r.missed)) continue; // one alert at a time
+    const lands = landsOf(p.id).filter((k) => !X.hits[k]);
+    if (!lands.length) continue;
+    const w = lands.reduce((a, k) => a + DIS.weight(k, m), 0);
+    if (Math.random() >= DIS.perSec(w) * dt) continue;
+    const k = DIS.pickCountry(lands, m), type = k && DIS.pickType(k, m);
+    if (type) disStrike(p, k, type);
+  }
+}
+function disName(p, k, answer) {
+  const r = disAt(k);
+  if (!r || r.o !== p.id) return { ok: false, msg: "No disaster there." };
+  if (r.named) return { ok: false, msg: "You've already named it. Repair it from its panel." };
+  const res = Answer.check(INDEX, answer, k);
+  if (!res.ok) {
+    if (!r.missed) {
+      r.tries = (r.tries || 0) + 1;
+      if (r.tries >= 2) {
+        DIS.miss(r);
+        W.changed[k] = Date.now();
+        return { ok: false, msg: `Wrong again. The damage there is worse now: ${Math.round(r.dmg * 100)}%. Name it later from its panel to send help.`, grade: graded(k, res), missed: true };
+      }
+    }
+    return { ok: false, msg: r.missed ? "Not quite. Help didn't go out." : "Wrong. One more try.", grade: graded(k, res) };
+  }
+  const late = r.missed;
+  r.named = true;
+  W.changed[k] = Date.now();
+  if (!late) bumpMorale(p, "defended");
+  return { ok: true, msg: `${COUNTRIES[k].name}: ${late ? "help can go out now" : "named in time"}. Repair it from its panel, or let the damage fade.`, grade: graded(k, res) };
+}
+const disCost = (k, r) => DIS.cost(r, D.COUNTRY_AREA[k]);
+// where a repair's soldiers come from: the country itself, then the capital's troops above what it needs
+function disTroops(p, k, n) {
+  const here = Math.floor(W.garrison[k] || 0);
+  if (here >= n) return [[k, n]];
+  const h = p.home, spare = h && h !== k && W.owner[h] === p.id && !W.battles[h] ? Math.floor(W.garrison[h] || 0) - capitalNeed(p) : 0;
+  return spare >= n - here ? [[k, here], [h, n - here]].filter((x) => x[1] > 0) : null;
+}
+function disRepair(p, k) {
+  const r = disAt(k);
+  if (!r || r.o !== p.id) return { ok: false, msg: "No disaster there." };
+  if (!r.named) return { ok: false, msg: "Name the country first." };
+  if (r.fix) return { ok: false, msg: "Repairs are already under way." };
+  if (W.battles[k]) return { ok: false, msg: "Not while this country is fighting." };
+  const c = disCost(k, r), from = disTroops(p, k, c.troops);
+  if (p.gold < c.gold) return { ok: false, msg: `Needs ${c.gold} gold.` };
+  if (p.supplies < c.supplies) return { ok: false, msg: `Needs ${c.supplies} supplies.` };
+  if (!from) return { ok: false, msg: `Needs ${c.troops} troops there, or spare in your capital above what it must keep.` };
+  p.gold -= c.gold;
+  p.supplies -= c.supplies;
+  for (const [x, n] of from) W.garrison[x] = (W.garrison[x] || 0) - n;
+  DIS.startFix(r, disW().t);
+  W.changed[k] = Date.now();
+  return { ok: true, msg: `Repairs have started. The damage falls to nothing over ${DIS.repairSecs(r.dmg)} s.` };
+}
+// for the map marks: struck countries and their state (only places, never names)
+const disPublic = () => (warOn() && W.disasters ? Object.entries(W.disasters.hits).map(([k, r]) => ({ k, o: r.o, state: r.fix ? "fix" : r.named ? "named" : r.missed ? "missed" : "new" })) : []);
+// my own: what struck, how bad, the time left to name it, the repair cost and where its troops would come from
+function disPrivate(p) {
+  if (!warOn() || !W.disasters) return [];
+  const X = W.disasters, now = Date.now();
+  return Object.entries(X.hits).filter(([, r]) => r.o === p.id).map(([k, r]) => {
+    const c = disCost(k, r), from = disTroops(p, k, c.troops);
+    return {
+      k, type: r.type, dmg: r.dmg, named: !!r.named, missed: !!r.missed, tries: r.tries || 0,
+      dueAt: r.named || r.missed ? 0 : now + (r.due - X.t) * 1000,
+      fixUntil: r.fix ? now + (r.fix.t1 - X.t) * 1000 : 0,
+      fadeAt: r.peak ? now + ((r.dmg * DIS.fadeSecs) / r.peak) * 1000 : 0,
+      line: DIS.damageLine(r), cost: c, repairSecs: DIS.repairSecs(r.dmg),
+      fromCapital: from && from.length > 1 ? from[1][1] : 0, canTroops: !!from,
+    };
+  });
+}
+
 const moves = {
   found(p, { country, answer }) {
     if (landsOf(p.id).length) return { ok: false, msg: "You already have an empire." };
@@ -947,6 +1071,8 @@ const moves = {
   wonderStart(p, { wonder, country }) { return wonderStart(p, wonder, country); },
   wonderName(p, { answer }) { return wonderName(p, answer); },
   wonderStop(p) { return p.wonderRun ? wonderFailed(p, "You gave up. ") : { ok: false, msg: "No wonder is under way." }; },
+  disasterName(p, { country, answer }) { return disName(p, country, answer); },
+  disasterRepair(p, { country }) { return disRepair(p, country); },
 
   claim(p, { country, answer }) {
     if (warOn()) return { ok: false, msg: WAR_CLAIM };
@@ -1551,6 +1677,7 @@ setInterval(() => {
     }
   }
   wonderTick(now);
+  if (warOn()) disTick(dt); else if (W.disasters) W.disasters = null; // natural disasters are a World War rule
   for (const s of Object.values(W.sieges)) {
     if (now < s.ends) continue;
     delete W.sieges[s.country];
@@ -1622,6 +1749,7 @@ function publicState() {
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8), nuked: Object.keys(W.nuked),
     wonders: Object.fromEntries(Object.entries(W.wonders || {}).map(([key, w]) => [key, w.gone ? { gone: true } : { at: w.at }])),
     wonderBusy: WONDERS.list.filter((w) => wonderBusy(w.key)).map((w) => w.key), // challenges under way
+    disasters: disPublic(), // struck countries, for the map marks (never named: the marks are only places)
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
     // World War: times in seconds on the server's clock (now / 1000)
@@ -1659,6 +1787,7 @@ function privateState(pid) {
     ...tradeView(pid), // trade offers I'm part of, and answers to mine
     // World War: what each of my countries trains a second, and up to how many
     spy: spyView(p), // spy rings, the spy at work, spies caught in my land (src/data/spies.js)
+    disasters: disPrivate(p), // natural disasters on my land: naming, damage, repair
     ...(warOn() ? { tech: techView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }
@@ -1812,11 +1941,14 @@ const HELP = `
   log [lines]                   the world log (default 15 lines)
   alliances                     every alliance, its land and members
   wonders                       the five regional wonders: built or not, by whom, who holds them, any challenge going on
+  disasters                     natural disasters going on (World War), or: disasters on|off
 
   RUN THE CLASS
   pause / resume                stop the clock: no income, no timers, no moves (sieges and revolts wait)
   peace <minutes>               nobody can attack anybody for a while; free land can still be claimed (0 ends it)
   rebels on|off                 turn revolts and rebellions on or off (off also calms the ones going now)
+  disasters on|off              natural disasters in World War (on by default; off also clears the damage)
+  disaster <name> <country> <type>   strike one of a player's countries now (type: earthquake, typhoon, flood...)
   income <multiplier>           scale everyone's gold and troop income, 0 to 5 (1 is normal)
   fatigue on|off|<multiplier>   how fast armies tire from taking land, 0 to 5 (1 is normal, off = never)
   rest <name>                   make one player's army fresh again
@@ -1907,7 +2039,7 @@ const admin = {
     if (W.doom) out += `\n  Nuclear war in ${Math.max(0, Math.ceil((W.doom.ends - Date.now()) / 1000))} s.`;
     if (W.doomHold) out += `\n  The countdown is held (cancelled by you).`;
     const set = [W.admin.paused ? "PAUSED" : "", W.admin.peaceUntil > Date.now() ? `peace for ${Math.ceil((W.admin.peaceUntil - Date.now()) / 60e3)} more min` : "",
-      W.admin.noRebels ? "rebels off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : "",
+      W.admin.noRebels ? "rebels off" : "", W.admin.noDisasters ? "disasters off" : "", (W.admin.income ?? 1) !== 1 ? `income x${W.admin.income}` : "",
       fatScale() === 0 ? "fatigue off" : fatScale() !== 1 ? `fatigue x${fatScale()}` : "",
       warOn() ? `WORLD WAR (${Object.keys(W.armies).length} armies moving, ${Object.keys(W.battles).length} battles)` : ""].filter(Boolean);
     if (set.length) out += `\n  Host settings: ${set.join(", ")}.`;
@@ -1992,6 +2124,34 @@ const admin = {
     W.admin.peaceUntil = m ? Date.now() + m * 60e3 : 0;
     log(m ? `The host called a peace: no attacks for ${m} min.` : "The peace is over. Attacks are allowed again.");
     return m ? `  Peace for ${m} min. Sieges already going still finish.` : "  Peace ended.";
+  },
+  disasters(arg) {
+    if (arg === "on" || arg === "off") {
+      W.admin.noDisasters = arg === "off";
+      if (W.admin.noDisasters) { const n = W.disasters ? Object.keys(W.disasters.hits).length : 0; W.disasters = null; log("The host turned natural disasters off."); return `  Natural disasters are off.${n ? ` The damage in ${n} ${n === 1 ? "country was" : "countries was"} cleared.` : ""}`; }
+      log("Natural disasters can happen again.");
+      return `  Natural disasters are on${warOn() ? "" : " (they only happen while World War is on)"}.`;
+    }
+    if (arg) return "  Usage: disasters   or   disasters on|off";
+    const hits = Object.entries((W.disasters || {}).hits || {});
+    const head = `  Natural disasters are ${W.admin.noDisasters ? "off" : warOn() ? "on" : "on, but World War is off"}.`;
+    if (!hits.length) return head + " No country is damaged now.";
+    return head + "\n" + hits.map(([k, r]) => `  ${COUNTRIES[k].name.padEnd(18)} ${DIS.get(r.type).name.toLowerCase()}, ${(W.players[r.o] || {}).name || "?"}'s, makes ${Math.round(r.dmg * 100)}% less, ` +
+      (r.fix ? "being repaired" : r.named ? "named, not repaired" : r.missed ? "missed, not named yet" : `${Math.max(0, Math.ceil(r.due - disW().t))} s left to name it`)).join("\n");
+  },
+  disaster(name, ...rest) {
+    const types = Object.keys(DIS.TYPES).join(", ");
+    if (!name || rest.length < 2) return `  Usage: disaster <name> <country> <type>   (types: ${types})`;
+    const f = findPlayer(name); if (f.err) return "  " + f.err;
+    const [words, type] = splitLast(rest), t = String(type).toLowerCase();
+    if (!DIS.TYPES[t]) return `  No disaster called "${type}". Types: ${types}.`;
+    const c = findCountry(words); if (c.err) return "  " + c.err;
+    if (W.owner[c.k] !== f.p.id) return `  ${f.p.name} doesn't hold ${COUNTRIES[c.k].name}.`;
+    if (!warOn()) return "  Natural disasters only happen in World War. Type \"war on\" first.";
+    if (W.admin.noDisasters) return "  Natural disasters are off. Type \"disasters on\" first.";
+    const r = disStrike(f.p, c.k, t);
+    return `  ${DIS.get(t).a} hit ${COUNTRIES[c.k].name} (${f.p.name}): it makes ${Math.round(r.dmg * 100)}% less` +
+      `${r.dead ? `, ${r.dead} soldiers died` : ""}${r.wrecked ? `, its ${r.wrecked} lost a level` : ""}. They have ${DIS.respondSecs} s to name it.`;
   },
   rebels(arg) {
     if (arg !== "on" && arg !== "off") return `  Usage: rebels on|off   (now ${W.admin.noRebels ? "off" : "on"})`;

@@ -168,6 +168,7 @@
     document.body.classList.remove("doom");
     if (warView) warView.clear();
     WONDERS.clear(map);
+    DIS.clear(map); // natural disaster marks
     warBadge.hidden = true;
     warBadge.title = soloTitle;
     document.body.classList.remove("war");
@@ -470,9 +471,10 @@
     if (!myLands().length) return `<h3>${o ? "Someone's land" : "Unclaimed land"}</h3>${worth(k)}<p class="sub">${o ? "Start in an unclaimed country." : `Start here: name it to found your empire with ${WAR.startGarrison} troops, a Barracks, and a Port if it's on the coast.`}</p>`;
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
-      const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
+      const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k) || (disAtW(k) && !disAtW(k).named);
       let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
-      if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
+      if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)));
+      h += disHTMLW(k);
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
       if (p && p.home === k && me) {
@@ -569,6 +571,7 @@
     const oc = !sel && myClashes().find(canRallyClash);
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (disNewW()) return `<b>${DIS.get(disNewW().type).name}:</b> name the flashing country to send help.`;
     if (spyRunW()) return spyPromptW();
     if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
@@ -594,6 +597,7 @@
     }
     const b = battleAt(k);
     if (b && b.att === myId && canRally(b)) return "<b>Your battle:</b> name it to rally your army (once).";
+    if (mine(k) && disAtW(k) && !disAtW(k).named) return `<b>${DIS.get(disAtW(k).type).name}:</b> name this country to send help.`;
     if (mine(k)) return "Your land. Pick where to bring troops from, then press Send.";
     if (isAlly(pub.owner[k])) return "Your ally's land. Send troops to help hold it.";
     const why = pub.owner[k] && whyNot(k);
@@ -702,13 +706,14 @@
         "data-sel": sel && sel.type === "country" && sel.key === k,
         "data-src": !!(war() && sel && sel.type === "country" && sel.key !== k && (sel.src === k || (sel.extra || []).includes(k) || (sel.stops || []).includes(k)) && mine(k)),
         "data-siege": s || battleAt(k) ? "1" : false,
-        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : wRun() && wRun().now === k ? "wonder" : false,
+        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : wRun() && wRun().now === k ? "wonder" : disNewW() && disNewW().k === k ? "unrest" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
         "data-mood": o !== myId ? false : rv && rv.country === k ? "revolt" : happy(k) < 30 ? "angry" : false,
       });
     }
     WONDERS.draw(map, WONDERS.list.filter((w) => wonderAtW(w.key)).map((w) => ({ key: w.key, at: wonderAtW(w.key) })), wRun() ? wRun().now : null);
     wonderWatch();
+    DIS.draw(map, war() ? disMarksW() : []);
     for (const w of window.WATER_ROWS) {
       map.setWater(w.key, {
         "data-state": charted().includes(w.key) ? "charted" : canChart(w.key) ? "chartable" : "unknown",
@@ -828,6 +833,7 @@
     const A = $("#alert");
     const ab = myAttack();
     alertKey = null;
+    disTooSlowW();
     if (def) {
       if (shownSiege !== def.country + def.started) {
         shownSiege = def.country + def.started;
@@ -868,6 +874,20 @@
       $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
       $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : `${rv.cause || "Your people are angry."} Name the flashing country before it breaks away.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (rv.ends - now())) / (rv.ends - rv.started)) + "%";
+    } else if (disNewW()) { // World War: a natural disaster on my land, waiting to be named
+      const dn = disNewW(), T = DIS.get(dn.type);
+      if (shownSiege !== "dis" + dn.k + dn.type) {
+        shownSiege = "dis" + dn.k + dn.type;
+        snd("beep");
+        showTrouble(dn.k, T.label, Math.max(0, dn.dueAt - now()));
+        if (!N.coarse) ui.input.focus();
+      }
+      countdown(dn.dueAt);
+      A.hidden = false;
+      A.dataset.kind = "disaster";
+      $("#alert-kind").textContent = T.name;
+      $("#alert-text").textContent = dn.tries ? "Wrong once. One more try to send help." : `${T.a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`;
+      $("#alert-bar").style.width = Math.max(0, (100 * (dn.dueAt - now())) / (DIS.respondSecs * 1000)) + "%";
     } else if (inc) { // World War: an enemy army on its way to my land or an ally's
       if (shownSiege !== "i" + inc.to) {
         shownSiege = "i" + inc.to;
@@ -1064,6 +1084,12 @@
       sel = { type: "country", key: sel.key, fest: true };
       feedback("Type the country's name to hold the festival.", "info");
       if (!N.coarse) ui.input.focus();
+      return render();
+    }
+    if (b.dataset.act === "repair") {
+      const r = await move("disasterRepair", { country: sel.key });
+      snd(r.ok ? "launch" : "wrong");
+      feedback(r.msg, r.ok ? "ok" : "bad");
       return render();
     }
     let r;
@@ -1337,6 +1363,51 @@
     render();
   });
 
+  // ---------- natural disasters (World War; rules in src/data/disasters.js, the server owns them) ----------
+  // me.disasters: my struck countries { k, type, dmg, named, missed, tries, dueAt, fixUntil, fadeAt, line, cost,
+  // repairSecs, fromCapital, canTroops }. pub.disasters: every struck country { k, o, state }, for the map marks.
+  // A struck country's name stays out of the alert, the prompt, the panel and the log until you've named it.
+  const DIS = window.DIS;
+  const myDisW = () => (war() && me && me.disasters) || [];
+  const disAtW = (k) => myDisW().find((d) => d.k === k) || null;
+  const disNewW = () => myDisW().find((d) => !d.named && !d.missed && d.dueAt > now() - 1500) || null; // the one the alert is for
+  const disMarksW = () => (pub.disasters || []).map((d) => ({ k: d.k, state: d.state }));
+  // the alert's disaster ran out of time (or two wrong names): say so, without the name
+  let disAlertK = null;
+  function disTooSlowW() {
+    const dn = disNewW();
+    if (dn) { disAlertK = dn.k; return; }
+    if (!disAlertK) return;
+    const d = disAtW(disAlertK);
+    disAlertK = null;
+    if (!d || d.named || !d.missed) return;
+    snd("lost");
+    feedback(`Too slow. The damage there is worse now: ${Math.round(d.dmg * 100)}%. Click the marked country and name it to send help.`, "bad");
+  }
+  function disHTMLW(k) {
+    const d = disAtW(k);
+    if (!d) return "";
+    let h = `<div class="dis-card"><p class="sub warn"><b>${d.line}.</b>`;
+    if (d.fixUntil) return h + ` Repairs finish in ${fmtS(Math.max(0, (d.fixUntil - now()) / 1000))}.</p></div>`;
+    h += ` It fades by itself in about ${fmtS(Math.max(0, (d.fadeAt - now()) / 1000))}.</p>`;
+    if (!d.named) return h + `<p class="sub">${disNewW() && disNewW().k === k ? "Name the flashing country to send help." : `${d.missed ? "Help didn't go out in time. " : ""}Type this country's name to send help.`}</p></div>`;
+    const p = myPlayer(), c = d.cost, b = battleAt(k);
+    const why = b ? "Not while this country is fighting." : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : !d.canTroops ? `Needs ${c.troops} troops here, or spare in your capital.` : "";
+    const where = d.fromCapital ? `${c.troops - d.fromCapital} from here and ${d.fromCapital} from your capital` : "from here";
+    return h + `<button class="wide" data-act="repair" ${why ? "disabled" : ""}>Repair: ${c.gold} gold, ${c.supplies} supplies, ${c.troops} troops` +
+      `<small>${why || `Troops ${where}. The damage falls to nothing over ${d.repairSecs} s.`}</small></button></div>`;
+  }
+  async function disSubmitW(k, text) {
+    const r = await move("disasterName", { country: k, answer: text });
+    if (r.grade) handleGrade(r.grade);
+    if (r.grade && r.grade.typed && PLACES[r.grade.typed]) map.ping(N.placeXY(r.grade.typed), `${PLACES[r.grade.typed].name} is here`, "other", 3000);
+    snd(r.ok ? "claim" : r.missed ? "lost" : "wrong");
+    if (r.missed) disAlertK = null; // the server's answer already says the damage got worse
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    if (r.ok) { map.ping(N.placeXY(k), PLACES[k].name, "claim", 2200); sel = { type: "country", key: k }; if (alarmKey === k) clearTrouble(); }
+    return render();
+  }
+
   // the alert box takes you back to the trouble if you've moved the map away
   // (World War: it also selects that country, so you can bring troops in or rally at once)
   $("#alert").addEventListener("click", () => {
@@ -1575,6 +1646,7 @@
     if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (disNewW()) return disSubmitW(disNewW().k, text);
     if (spyRunW()) return spySubmit(text);
     if (wRun()) return wonderSubmit(text);
     if (sel && sel.fest) {
@@ -1590,6 +1662,7 @@
       const r = await move("build", { country: k, facility, answer: text });
       return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
+    if (sel && sel.type === "country" && mine(sel.key) && disAtW(sel.key) && !disAtW(sel.key).named && !(battleAt(sel.key) && canRally(battleAt(sel.key)))) return disSubmitW(sel.key, text);
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
     const k = sel.key;
     if (!myLands().length) {

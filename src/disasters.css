@@ -1,0 +1,13 @@
+/* Natural disasters (src/data/disasters.js): the damage glyph on the map, the alert, the panel card */
+.dis-marks { pointer-events: none; }
+.dis-marks .dm-s { transform: scale(calc(1.3 / var(--k, 1))); }
+.dis-mark .dm-tri { fill: var(--focus); stroke: #02121a; stroke-width: 1.1; paint-order: stroke; stroke-linejoin: round; }
+.dis-mark .dm-crack { fill: none; stroke: #02121a; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.dis-mark.new .dm-tri, .dis-mark.missed .dm-tri { fill: var(--bad); }
+.dis-mark.new .dm-s { animation: dis-blink .9s steps(2, jump-none) infinite; }
+.dis-mark.fix .dm-tri { fill: var(--good); }
+@keyframes dis-blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dis-mark.new .dm-s { animation: none; } }
+#alert[data-kind="disaster"] { border-color: var(--focus); }
+#alert[data-kind="disaster"] .alert-kind { color: var(--focus); }
+#panel .dis-card { margin: 6px 0; }
