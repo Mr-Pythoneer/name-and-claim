@@ -164,6 +164,7 @@
     $("#nuke").hidden = true;
     document.body.classList.remove("doom");
     if (warView) warView.clear();
+    WONDERS.clear(map);
     warBadge.hidden = true;
     warBadge.title = soloTitle;
     document.body.classList.remove("war");
@@ -467,7 +468,7 @@
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
-      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
@@ -476,7 +477,7 @@
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital needs ${need} troops.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}</p>`;
       }
       h += battleHTML(k) + armiesHTML(k);
-      h += moodHTML(k, p);
+      h += moodHTML(k, p) + wonderCardW(k);
       h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
         : `<button class="wide" data-movefrom="${k}" ${g >= 2 && !battleAt(k) ? "" : "disabled"}>Move troops from here</button>`;
       if (p && p.home === k) h += techHTMLW(k);
@@ -531,7 +532,7 @@
       if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
-        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${c.secs} s`}</span></button>`;
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${WONDERS.researchSecs(c.secs, myWonders())} s`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;
@@ -565,6 +566,7 @@
     const oc = !sel && myClashes().find(canRallyClash);
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -695,11 +697,13 @@
         "data-sel": sel && sel.type === "country" && sel.key === k,
         "data-src": !!(war() && sel && sel.type === "country" && sel.key !== k && (sel.src === k || (sel.extra || []).includes(k) || (sel.stops || []).includes(k)) && mine(k)),
         "data-siege": s || battleAt(k) ? "1" : false,
-        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : false,
+        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : wRun() && wRun().now === k ? "wonder" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
         "data-mood": o !== myId ? false : rv && rv.country === k ? "revolt" : happy(k) < 30 ? "angry" : false,
       });
     }
+    WONDERS.draw(map, WONDERS.list.filter((w) => wonderAtW(w.key)).map((w) => ({ key: w.key, at: wonderAtW(w.key) })), wRun() ? wRun().now : null);
+    wonderWatch();
     for (const w of window.WATER_ROWS) {
       map.setWater(w.key, {
         "data-state": charted().includes(w.key) ? "charted" : canChart(w.key) ? "chartable" : "unknown",
@@ -904,6 +908,7 @@
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -945,7 +950,7 @@
   function panel() {
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     if (panelHeld && !ui.panel.hidden && panelSig) return;
-    const html = panelHTML();
+    const html = panelHTML() + wonderExtraW();
     if (html !== panelSig) {
       const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
       panelSig = html;
@@ -968,13 +973,13 @@
       const d = defending(), rv = myRevolt();
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
-      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       if (p && p.home === k && me) {
         const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital garrison ${g} of ${need} needed.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}${p.lands >= ECON.capitalOpenAt ? " Others can besiege your capital now. If it falls, far-off land breaks away." : ""}</p>`;
       }
-      h += moodHTML(k, p);
+      h += moodHTML(k, p) + wonderCardW(k);
       h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
@@ -1018,7 +1023,7 @@
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
     const weak = me && me.capitalWeak;
     const pl = ECON.levelOf(fac(k), "plaza");
-    const t = ECON.target({ plaza: pl, hops, over, short, weak });
+    const t = Math.min(100, ECON.target({ plaza: pl, hops, over, short, weak }) + WONDERS.effects(myWonders()).happy);
     const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", pl > 1 ? `a level ${pl} Plaza` : pl ? "a Plaza" : "",
       over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
@@ -1035,6 +1040,9 @@
     if (!active || !sel) return;
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.wonder) return wonderStartW(b.dataset.wonder);
+    if (b.dataset.wonderStop !== undefined) return wonderGiveUp();
+    if (wRun() && (b.dataset.build || b.dataset.act === "festival" || b.dataset.weapon)) return feedback(`Finish the ${WONDERS.get(wRun().key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build && nameToBuild()) { // study map: building takes the country's name too
       sel = { type: "country", key: sel.key, build: b.dataset.build };
       feedback(`Type the country's name to ${buildWord(sel.key, sel.build)}.`, "info");
@@ -1235,6 +1243,119 @@
     if (!N.coarse) ui.input.focus();
   });
 
+  // ---------- regional wonders (rules in src/data/wonders.js; the server owns the challenge and checks each name) ----------
+  // pub.wonders: key -> { at } once built, { gone: true } once nuked. me.wonderRun: my challenge under way
+  // { key, at, now (the country to name), i, total }. me.wonders: the wonders I hold now.
+  const WD = window.WONDERS;
+  const onStudyList = (k) => !window.STUDY_KEYS || window.STUDY_KEYS.has(k);
+  const wonderSites = (key) => WD.sites(key, Object.keys(COUNTRIES), (k) => COUNTRIES[k].region, onStudyList);
+  const wonderAtW = (key) => { const w = pub && pub.wonders && pub.wonders[key]; return w && !w.gone ? w.at : null; };
+  const wRun = () => (me && me.wonderRun) || null;
+  const myWonders = () => (me && me.wonders) || [];
+  const wListWord = () => (window.MAPSET === "full" ? " on the study list" : "");
+  const regionName = (r) => (window.REGIONS.find((x) => x.key === r) || {}).name || r;
+  let runSeen = null, runAnswered = false, giveUpAt = 0;
+  function wonderWhyNotW(key, k) {
+    const w = WD.get(key), C = WD.cost, sites = wonderSites(key), s = pub.wonders && pub.wonders[key], p = myPlayer();
+    if (s) return s.gone ? `The ${w.name} was destroyed this simulation.` : `The ${w.name} is already built.`;
+    if (wRun()) return `Finish the ${WD.get(wRun().key).name} first.`;
+    if ((pub.wonderBusy || []).includes(key)) return `Someone else is building the ${w.name} right now.`;
+    const held = sites.filter(mine).length;
+    if (held < w.need) return `Hold ${w.need} countries in ${regionName(w.region)}${wListWord()} first. You hold ${held}.`;
+    const cd = me && me.wonderCd && me.wonderCd[key] ? Math.ceil((me.wonderCd[key] - now()) / 1000) : 0;
+    if (cd > 0) return `The builders are regrouping. Try again in ${cd} s.`;
+    if (!p || p.gold < C.gold) return `Needs ${C.gold} gold.`;
+    if (!me || me.supplies < C.supplies) return `Needs ${C.supplies} supplies.`;
+    return null;
+  }
+  // the card on my own country in a wonder's region
+  function wonderCardW(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !onStudyList(k) || !pub) return "";
+    const sites = wonderSites(w.key);
+    if (!sites.length) return "";
+    const fx = WD.effectText(w.key, { war: war() });
+    if (wonderAtW(w.key) === k) return `<div class="facs wonders"><div class="fac built wonder"><b>${w.name}</b><small>${fx}.</small><span>Built here</span></div></div>`;
+    if (pub.wonders && pub.wonders[w.key]) return wonderLineW(k);
+    const run = wRun();
+    if (run && run.key === w.key) return `<div class="facs wonders"><div class="fac wonder"><b>${w.name}</b><small>Under way: ${run.i} of ${run.total} named.</small><span></span></div><button class="wide" data-wonder-stop>Give up (half the cost is lost)</button></div>`;
+    const why = wonderWhyNotW(w.key, k), C = WD.cost;
+    return `<div class="facs wonders"><button class="fac wonder" data-wonder="${w.key}" ${why ? "disabled" : ""}><b>Wonder: ${w.name}</b><small>${fx}.</small>` +
+      `<small>Needs ${w.need} of the ${sites.length} countries in ${regionName(w.region)}${wListWord()} (you hold ${sites.filter(mine).length}). Then name all ${sites.length} in turn, with no hints. A wrong name ends it and loses half the cost.</small>` +
+      `${why ? `<small class="why">${why}</small>` : ""}<span>${C.gold} gold<br>${C.supplies} supplies</span></button></div>`;
+  }
+  // the region's wonder, under the panel of any other country there (never names the country it stands in)
+  function wonderLineW(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !pub || !wonderSites(w.key).length) return "";
+    const s = pub.wonders && pub.wonders[w.key];
+    let t;
+    if (!s) t = wRun() && wRun().key === w.key ? "you're building it" : (pub.wonderBusy || []).includes(w.key) ? "someone is building it now" : "not built yet";
+    else if (s.gone) t = "destroyed by a nuclear strike";
+    else {
+      const o = pub.owner[s.at];
+      t = o === myId ? "held by you" : o ? `held by ${esc(player(o)?.name || "someone")}` : "it stands in unclaimed land";
+      t += ". The marker on the map shows where";
+    }
+    return `<p class="sub wonder-line"><b>${w.name}</b>: ${t}.</p>`;
+  }
+  // what goes under the panel: the wonder line for any country that isn't mine (mine show the card instead)
+  const wonderExtraW = () => (sel && sel.type === "country" && !mine(sel.key) && !nukedW(sel.key) ? wonderLineW(sel.key) : "");
+  function wonderPromptW() {
+    const r = wRun();
+    return `<b>${WD.get(r.key).name}:</b> name the highlighted country (${r.i + 1} of ${r.total}). No hints. Esc twice to give up.`;
+  }
+  async function wonderStartW(key) {
+    const k = sel.key;
+    const r = await move("wonderStart", { wonder: key, country: k });
+    feedback(r.msg, r.ok ? "info" : "bad");
+    if (r.ok) {
+      snd("claim");
+      runAnswered = false; giveUpAt = 0;
+      sel = null;
+      const stage = $("#stage"), tall = stage.clientHeight > stage.clientWidth * 1.1;
+      map.fitBounds(map.boundsOf(wonderSites(key)), { pad: 0.08, maxZoom: 5, minZoom: tall ? 1.8 : 1 });
+      if (!N.coarse) ui.input.focus();
+    }
+    render();
+  }
+  async function wonderSubmit(text) {
+    const r = await move("wonderName", { answer: text });
+    if (r.grade) {
+      handleGrade(r.grade);
+      if (r.grade.typed && PLACES[r.grade.typed]) map.ping(N.placeXY(r.grade.typed), `${PLACES[r.grade.typed].name} is here`, "other", 3000);
+    }
+    if (r.revealKey) map.ping(N.placeXY(r.revealKey), r.reveal, "reveal", 4200);
+    if (r.wonderEnd || r.built) runAnswered = true;
+    if (r.ok && r.next && me && me.wonderRun) { me.wonderRun.now = r.next; me.wonderRun.i = r.count; } // don't wait for the next update
+    if (r.built) { me.wonderRun = null; snd("held"); }
+    else snd(r.ok ? "claim" : "lost");
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    render();
+  }
+  async function wonderGiveUp() {
+    const r = await move("wonderStop");
+    runAnswered = true;
+    if (r.ok === false && r.wonderEnd) snd("lost");
+    feedback(r.msg, r.wonderEnd ? "bad" : "info");
+    render();
+  }
+  // a challenge that ended without an answer of mine (the country was lost, or I was away too long)
+  function wonderWatch() {
+    const r = wRun();
+    if (r) { runSeen = r.key; return; }
+    if (runSeen && !runAnswered) feedback(`The ${WD.get(runSeen).name} challenge ended.`, "bad");
+    runSeen = null; runAnswered = false;
+  }
+  // Esc: twice to give up a challenge, otherwise deselect
+  function escKey() {
+    if (!active) return;
+    if (!wRun()) return onEmpty();
+    if (Date.now() - giveUpAt < 3000) { giveUpAt = 0; return wonderGiveUp(); }
+    giveUpAt = Date.now();
+    feedback(`Press Esc again to give up the ${WD.get(wRun().key).name}. You'd lose half the cost.`, "info");
+  }
+
   // ---------- input ----------
   function select(type, key) {
     sel = { type, key };
@@ -1294,6 +1415,7 @@
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (wRun()) return wonderSubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -1347,6 +1469,7 @@
     if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (wRun()) return wonderSubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -1380,6 +1503,7 @@
 
   async function hint() {
     const def = defending() || (war() && rallyBattle());
+    if (wRun() && !def) return feedback("No hints while you build a wonder.", "info");
     const k = def ? def.country : sel && sel.type !== "alliance" && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
     if (!k) return feedback("Select something you're trying to name first.", "info");
     const r = await move("hint", { key: k });
@@ -1387,6 +1511,6 @@
     feedback(r.msg, r.ok ? "info" : "bad");
   }
 
-  window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
+  window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint, escKey };
   probe();
 })();
