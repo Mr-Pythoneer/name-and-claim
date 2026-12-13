@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="war-world.css">
 <link rel="stylesheet" href="replay.css">
 <link rel="stylesheet" href="wonders.css">
+<link rel="stylesheet" href="study.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -170,6 +171,8 @@
         <button id="btn-replay-last" class="wide" hidden>Replay of the last simulation<small id="replay-last-info"></small></button>
         <h2>Study</h2>
         <button id="btn-practice" class="wide">Practice test<small>The list, one place at a time, like the real thing</small></button>
+        <button id="btn-find" class="wide">Find it on the map<small>We give the name, you click the place</small></button>
+        <button id="btn-blank" class="wide">Blank map test<small>A numbered map to fill in, then hand in. Printable</small></button>
         <button id="btn-atlas2" class="wide">Atlas<small>Every place you've learned, and how well</small></button>
         <button id="btn-training" class="wide">Training<small>Simulation 00: a guided three-minute run</small></button>
         <h2>How it works</h2>
@@ -236,6 +239,89 @@ node server/server.js</pre>
     <div class="row-btns">
       <button id="btn-practice-go" class="primary">Begin</button>
       <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Find it on the map: setup (src/study.js) -->
+<section id="scr-find" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2>Find it on the map</h2>
+    <p class="lede small">We give the name of a place. Find it on the map and click it. Pan and zoom as you like. A place you miss comes back once at the end.</p>
+    <div class="choice" id="pick-find">
+      <button data-p="all" class="on">Everything<small>91 places</small></button>
+      <button data-p="americas">Americas<small>16</small></button>
+      <button data-p="europe">Europe<small>20</small></button>
+      <button data-p="asia">Asia<small>16</small></button>
+      <button data-p="africa">Africa<small>20</small></button>
+      <button data-p="oceania">Oceania<small>4</small></button>
+      <button data-p="waters">Bodies of water<small>15</small></button>
+      <button data-p="weak">My weak spots<small>most missed first</small></button>
+    </div>
+    <div class="row-btns">
+      <button id="btn-find-go" class="primary">Begin</button>
+      <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Blank map test: setup (src/study.js) -->
+<section id="scr-blank-setup" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2>Blank map test</h2>
+    <p class="lede small">A map with numbers on it and a numbered answer sheet, like the printed test. Fill in the names, then hand it in to be marked. You can print it too.</p>
+    <div class="choice" id="pick-blank">
+      <button data-p="all">Everything<small>91 places</small></button>
+      <button data-p="americas">Americas<small>16</small></button>
+      <button data-p="europe">Europe<small>20</small></button>
+      <button data-p="asia">Asia<small>16</small></button>
+      <button data-p="africa">Africa<small>20</small></button>
+      <button data-p="oceania">Oceania<small>4</small></button>
+      <button data-p="waters">Bodies of water<small>15</small></button>
+      <button data-p="weak" class="on">My weak spots<small>20 places</small></button>
+    </div>
+    <div class="row-btns">
+      <button id="btn-blank-go" class="primary">Begin</button>
+      <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Blank map test (src/study.js) -->
+<section id="scr-blank" class="screen" hidden>
+  <div class="blank">
+    <div class="blank-head">
+      <h2>Blank map test</h2>
+      <p class="lede small" id="blank-score"></p>
+      <div class="blank-btns">
+        <button id="blank-hand" class="primary">Hand in</button>
+        <button id="blank-retry" class="primary" hidden>Try the missed ones again</button>
+        <button id="blank-print">Print</button>
+        <button class="ghost" data-back>Menu</button>
+      </div>
+    </div>
+    <div class="blank-body">
+      <div class="blank-mapbox">
+        <svg id="blank-map" aria-label="Numbered map without names. Click a number to go to its line."></svg>
+        <div class="blank-zoom">
+          <button data-bz="in" aria-label="Zoom in">+</button>
+          <button data-bz="out" aria-label="Zoom out">&minus;</button>
+          <button data-bz="reset" aria-label="Whole map">&#9711;</button>
+        </div>
+      </div>
+      <div id="blank-sheet" role="list"></div>
+    </div>
+    <div class="blank-print" aria-hidden="true">
+      <div class="bp-top"><b>Map test</b><span>Name ______________________</span><span>Date ____________</span></div>
+      <svg id="blank-print-map" class="bp-map"></svg>
+      <div class="bp-below" id="bp-below">
+        <div class="bp-insets" id="bp-insets"></div>
+        <ol class="bp-lines" id="bp-lines"></ol>
+      </div>
+      <div class="bp-key">
+        <div class="bp-top"><b>Answer key</b></div>
+        <ol id="bp-key"></ol>
+      </div>
     </div>
   </div>
 </section>
@@ -311,5 +397,6 @@ node server/server.js</pre>
 <script src="replay.js"></script>
 <script src="world.js"></script>
 <script src="tutorial.js"></script>
+<script src="study.js"></script>
 </body>
 </html>
