@@ -73,19 +73,34 @@
   }
 
   const SOUNDS = {
-    // air-raid siren: winds up, holds, winds down, with a little wobble
+    // air-raid siren: a motor-driven siren spinning up, holding and running down. Two rotor tones a minor third
+    // apart (the wartime two-tone chord) plus air rushing through the ports. The pitch eases in and out the way a
+    // spinning rotor does, and it gets louder as it speeds up. No vibrato: a real siren swells, it doesn't wobble.
     raid(t) {
-      const dur = 3.4;
-      for (const [type, mult, peak] of [["sawtooth", 1, 0.12], ["sine", 2, 0.06]]) {
-        const f = voice(type, t, dur, peak, { lp: 1400 });
-        f.setValueAtTime(140 * mult, t);
-        f.exponentialRampToValueAtTime(560 * mult, t + 1.3);
-        f.setValueAtTime(560 * mult, t + 2.1);
-        f.exponentialRampToValueAtTime(200 * mult, t + dur);
-        const lfo = ac.createOscillator(), lg = ac.createGain();
-        lfo.frequency.value = 5.5; lg.gain.value = 6 * mult;
-        lfo.connect(lg); lg.connect(f); lfo.start(t); lfo.stop(t + dur);
+      const dur = 3.3, low = 115, top = 480, down = t + 2.0;
+      const bus = ac.createGain(), lp = ac.createBiquadFilter();
+      lp.type = "lowpass"; lp.frequency.value = 2400; lp.Q.value = 0.4;
+      bus.gain.setValueAtTime(0.15, t);
+      bus.gain.linearRampToValueAtTime(1, t + 0.9); // louder as the rotor speeds up
+      bus.gain.setValueAtTime(1, down);
+      bus.gain.linearRampToValueAtTime(0, t + dur); // and fades as it runs down
+      bus.connect(lp); lp.connect(master);
+      const spin = (p, mult) => { // the rotor's speed: quick at first, then levelling off; the same on the way down
+        p.setValueAtTime(low * mult, t);
+        p.setTargetAtTime(top * mult, t, 0.4);
+        p.setTargetAtTime(low * 0.85 * mult, down, 0.45);
+      };
+      for (const [mult, peak, type] of [[1, 0.11, "triangle"], [1.19, 0.08, "triangle"], [2, 0.018, "sine"]]) { // 1.19: a minor third
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = type; g.gain.value = peak;
+        spin(o.frequency, mult);
+        o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.05);
       }
+      const air = ac.createBufferSource(), bp = ac.createBiquadFilter(), ag = ac.createGain(); // air through the ports
+      air.buffer = noiseBuf(); air.loop = true;
+      bp.type = "bandpass"; bp.Q.value = 5; spin(bp.frequency, 1.6);
+      ag.gain.value = 0.06;
+      air.connect(bp); bp.connect(ag); ag.connect(bus); air.start(t); air.stop(t + dur + 0.05);
       return dur;
     },
     // police wail: rises and falls twice
