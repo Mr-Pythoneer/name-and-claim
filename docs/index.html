@@ -413,6 +413,36 @@ body:not(.world) #btn-ally { display: none; }
 /* study map: fill in a learned country's name when building */
 #btn-autofill { border-color: var(--focus); color: var(--focus); white-space: nowrap; }
 
+/* shared world: trading between players (world.js, "trading between players") */
+#trades { pointer-events: auto; background: var(--sim-panel, rgba(10, 24, 35, .9)); border: 1px solid var(--me); border-radius: 2px; padding: 8px 10px; font-size: 13px; min-width: 190px; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+#trades .pl-h { color: var(--me-soft); }
+.tr-o { padding: 6px 0 2px; border-top: 1px solid var(--line); }
+.tr-o:first-of-type { border-top: 0; }
+.tr-o.in .tr-h b { color: #fff; }
+.tr-h { display: flex; align-items: center; gap: 7px; }
+.tr-h > span:first-of-type { flex: 1; min-width: 0; }
+.tr-h .sw { width: 10px; height: 10px; flex: none; }
+.tr-t { font: 12px var(--mono, ui-monospace, monospace); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tr-l { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 0 17px; }
+#trades .row { display: flex; gap: 6px; margin: 6px 0 2px 17px; }
+#trades .row button { padding: 3px 10px; font-size: 12.5px; }
+#trades .row button:not(.ghost) { border-color: var(--me); }
+.pl button.pt { pointer-events: auto; padding: 0 6px; font-size: 11px; line-height: 1.6; border-radius: 2px; }
+#panel .tr-side { margin-top: 10px; }
+#panel .tr-res { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+#panel .tr-f { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-2); }
+#panel .tr-f input, #panel .tr-sel { width: 100%; min-width: 0; padding: 5px 6px; font: 13px var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums;
+  color: inherit; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .18); border-radius: 3px; }
+#panel .tr-sel { margin-top: 6px; font-family: var(--body); }
+#panel .tr-sel option { background: var(--panel); }
+#panel .tr-f input:focus, #panel .tr-sel:focus { outline: none; border-color: var(--sim, var(--focus)); }
+#panel .tr-sum { color: var(--ink); }
+#panel .tr-btns { margin-top: 10px; }
+#map .land[data-trade="give"] { stroke: var(--focus); stroke-width: 2.4; stroke-dasharray: 4 2; } /* picked in the trade form */
+#map .land[data-trade="ask"] { stroke: #fff; stroke-width: 2.4; stroke-dasharray: 2 2; }
+@media (max-width: 760px) { #panel .tr-f input, #panel .tr-sel { font-size: 16px; } } /* no zoom-in on phones */
+@media (max-width: 760px) { #side:has(> #trades.has-in) #players { display: none; } } /* an offer to answer comes first; the list is back once it is */
+
 </style>
 <style>
 /* Two looks on top of style.css:
@@ -872,6 +902,199 @@ body.training #side { display: none; }
 #panel .wa .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 
 </style>
+<style>
+/* The end-of-game replay (src/replay.js). Works with or without theme-sim.css. */
+#scr-replay { z-index: 45; } /* above the shared world's end-of-simulation screen */
+.replay { width: min(1200px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.replay-head { display: flex; align-items: center; gap: 14px; }
+.replay-head h2 { margin: 0; min-width: 0; flex: 1; overflow: hidden; } /* the CRT underline stops at the Close button */
+.replay-head button { flex: none; }
+.replay .sub { margin: 0; }
+.replay-body { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 14px; align-items: start; }
+#replay-map { width: 100%; height: auto; aspect-ratio: 1000 / 520; display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  border: 1px solid var(--crt-3, var(--line)); background: var(--crt-glass, var(--bg)); }
+#replay-map .sea { fill: #0d0802; stroke: var(--crt-3, var(--sea-edge)); }
+#replay-map .grat { stroke: rgba(255, 178, 56, .07); }
+#replay-map .wild { fill: #1b1206; stroke: #0d0802; }
+#replay-map .land { fill: #4a4438; fill-opacity: 1; stroke: #0d0802; stroke-width: .6; cursor: inherit; transition: fill .3s; }
+#replay-map .land:hover { filter: none; fill-opacity: 1; }
+#replay-map .ring { fill: none; stroke: #4a4438; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+#replay-map [data-rp="out"].land { fill: #1b1206; }
+#replay-map [data-rp="out"].ring { display: none; }
+#replay-map [data-rp="x"].land { stroke: #5a3a2a; stroke-dasharray: 2 2; }
+
+#rp-legend { font-size: 13px; display: grid; gap: 3px; align-content: start; max-height: min(60vh, 520px); overflow: auto; }
+.rp-lh { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--crt-2, var(--ink-2)); margin-bottom: 2px; }
+.rp-row { display: flex; align-items: center; gap: 8px; }
+.rp-row i { width: 11px; height: 11px; flex: none; border: 1px solid rgba(255, 255, 255, .35); }
+.rp-row .rp-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-row b { font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.rp-row.off { opacity: .45; }
+.rp-row.rp-more .rp-n { padding-left: 19px; color: var(--crt-2, var(--ink-2)); }
+
+.replay-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.replay-bar #rp-play { min-width: 8.5em; }
+.rp-speed { display: flex; }
+.rp-speed button { padding: 7px 10px; }
+.rp-speed button + button { margin-left: -1px; }
+.rp-speed button.on { background: rgba(255, 178, 56, .16); border-color: var(--crt, var(--me)); }
+#rp-clock { font-variant-numeric: tabular-nums; font-size: 18px; line-height: 1.1; min-width: 7em; }
+#rp-clock small { display: block; font-size: 12px; color: var(--crt-2, var(--ink-2)); }
+.rp-keys { font-size: 12px; }
+
+/* the scrubber: a plain track with a square handle (theme-sim's .screen input box rules are !important) */
+#rp-scrub { flex: 1 1 260px; min-width: 160px; height: 26px; margin: 0; padding: 0 4px; -webkit-appearance: none; appearance: none; background: transparent !important; border: 0 !important; cursor: pointer; accent-color: var(--crt, var(--me)); }
+#rp-scrub:disabled { opacity: .4; cursor: default; }
+#rp-scrub::-webkit-slider-runnable-track { height: 4px; background: var(--crt-3, var(--line)); }
+#rp-scrub::-moz-range-track { height: 4px; background: var(--crt-3, var(--line)); }
+#rp-scrub::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 18px; margin-top: -7px; background: var(--crt, var(--me)); border: 0; }
+#rp-scrub::-moz-range-thumb { width: 12px; height: 18px; background: var(--crt, var(--me)); border: 0; border-radius: 0; }
+
+/* the shared world's end-of-simulation screen */
+#nuke-replay { margin: 18px 0 0 10px; font-family: inherit; color: #ffb238; background: transparent; border: 1px solid #7c5518; border-radius: 0; padding: 9px 16px; }
+#nuke-replay:hover, #nuke-replay:focus-visible { background: #ffb238; color: #140c00; outline: none; }
+
+@media (max-width: 760px) {
+  .replay-body { grid-template-columns: 1fr; }
+  #rp-legend { grid-template-columns: 1fr 1fr; column-gap: 14px; max-height: none; }
+  .rp-lh { grid-column: 1 / -1; }
+  #rp-scrub { order: 5; flex-basis: 100%; }
+  #nuke-replay { margin-left: 0; }
+  .rp-keys { display: none; }
+}
+
+</style>
+<style>
+/* Regional wonders (src/data/wonders.js): map markers, the challenge highlight, panel cards */
+.wonder-marks { pointer-events: none; }
+.wonder-marks .wm-s { transform: scale(calc(1.4 / var(--k, 1))); }
+.wonder-mark .wm-glyph { fill: var(--focus); stroke: #02121a; stroke-width: 1.1; paint-order: stroke; }
+.wonder-focus .wf-ring { fill: none; stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; animation: wonder-ring 1.4s ease-out infinite; }
+.wonder-focus .wf-ring.r2 { animation-delay: .7s; }
+@keyframes wonder-ring { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+[data-flash="wonder"].land, [data-flash="wonder"].ring { animation-name: flash; }
+
+#panel .wonder-line { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+#panel .wonder-line b { color: var(--focus); }
+#panel .facs.wonders { margin-top: 8px; }
+#panel .fac.wonder { border-color: var(--focus); }
+#panel .fac.wonder b { color: var(--focus); }
+#panel .fac.wonder small.why { color: var(--bad); }
+#panel .fac.wonder span { text-align: right; line-height: 1.25; }
+
+</style>
+<style>
+/* Study modes from src/study.js: Find it on the map, and the Blank map test (on screen and printed). */
+
+/* ---------- Find it on the map: no answer box, only Skip ---------- */
+body.finding #answer, body.finding #btn-go, body.finding #btn-hint, body.finding #btn-autofill, body.finding #btn-atlas { display: none !important; }
+body.finding #answer-form { justify-content: flex-end; }
+#prompt .find-name { font-size: 17px; }
+#prompt .find-n { margin-left: 8px; font-size: 12.5px; color: var(--sim-3, var(--ink-3)); font-family: var(--mono, inherit); white-space: nowrap; }
+
+/* ---------- Blank map test on screen (the amber monitor) ---------- */
+.blank { width: min(1320px, 100%); margin-top: 1vh; }
+.blank-head { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.blank-head h2 { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+#blank-score { flex: 1 1 320px; margin: 0; }
+#blank-score.score { font-size: 18px; font-weight: 700; color: var(--crt, var(--ink)); }
+.blank-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.blank-body { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(240px, 1fr); gap: 14px; align-items: start; }
+.blank-mapbox { position: relative; }
+#blank-map { width: 100%; height: auto; aspect-ratio: 1000 / 520; display: block; border: 1px solid var(--crt-3, var(--line)); background: #070401;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#blank-map:active { cursor: grabbing; }
+.blank-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.screen .blank-zoom button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; background: rgba(12, 8, 3, .9); }
+
+#blank-map .sea { fill: #0d0802; stroke: var(--crt-3); }
+#blank-map .grat { stroke: rgba(255, 178, 56, .07); }
+#blank-map .wild, #blank-map [data-state="out"].land { fill: #1b1206; fill-opacity: 1; stroke: #0d0802; }
+#blank-map .land { fill: #4a3a22; fill-opacity: 1; stroke: #0d0802; }
+#blank-map .ring { stroke: #8a6a3a; }
+#blank-map [data-state="done-ok"].land { fill: #3d6b3f; }
+#blank-map [data-state="done-miss"].land { fill: #7a3324; }
+#blank-map [data-state="done-ok"].ring { stroke: var(--good); }
+#blank-map [data-state="done-miss"].ring { stroke: var(--bad); }
+#blank-map [data-sel].land { fill: #9c6a1c; fill-opacity: 1; stroke: #ffd27a; stroke-width: 1.2; animation: none; filter: none; }
+#blank-map [data-sel].ring { stroke: #ffd27a; stroke-width: 2.4; animation: none; }
+
+#blank-map .bl-pt { cursor: pointer; }
+#blank-map .bl-pt rect { fill: #140c00; stroke: var(--crt); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+#blank-map .bl-pt text { font: 700 12px var(--mono); fill: var(--crt); text-shadow: none; pointer-events: none; }
+#blank-map .bl-pt.water-pt rect { fill: #04121a; stroke: var(--sim, #5cd3ea); }
+#blank-map .bl-pt.water-pt text { fill: var(--sim, #5cd3ea); }
+#blank-map .bl-pt.ok rect { stroke: var(--good); } #blank-map .bl-pt.ok text { fill: var(--good); }
+#blank-map .bl-pt.miss rect { stroke: var(--bad); } #blank-map .bl-pt.miss text { fill: var(--bad); }
+#blank-map .bl-pt.on rect { fill: #ffe7b0; stroke: #140c00; stroke-width: 1.5px; }
+#blank-map .bl-pt.on text { fill: #140c00; }
+
+#blank-sheet { max-height: calc(100vh - 170px); overflow: auto; padding: 2px 6px 2px 0; }
+.bl-row { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 2px 0; }
+.bl-n { text-align: right; color: var(--crt-2, var(--ink-2)); text-shadow: none; cursor: pointer; }
+.screen .bl-row input { width: 100%; min-width: 0; padding: 5px 8px; font-size: 15px !important; }
+.bl-res { grid-column: 2; font-size: 12.5px; text-shadow: none; }
+.bl-res:empty { display: none; }
+.bl-row.ok .bl-n, .bl-row.ok .bl-res { color: var(--good); }
+.bl-row.miss .bl-n, .bl-row.miss .bl-res { color: var(--bad); }
+.screen .bl-row.ok input { border-color: var(--good) !important; }
+.screen .bl-row.miss input { border-color: var(--bad) !important; }
+
+.blank-print { display: none; }
+
+@media (max-width: 760px) {
+  .blank-body { grid-template-columns: 1fr; }
+  #blank-map { aspect-ratio: 1000 / 640; }
+  #blank-sheet { max-height: none; overflow: visible; }
+  #prompt .find-n { display: block; margin: 2px 0 0; }
+}
+
+/* ---------- Blank map test on paper: page 1 map + empty answer lines, page 2 the answer key ---------- */
+@media print {
+  @page { margin: 10mm; }
+  html.blank-open { color-scheme: light; } /* a dark scheme paints the page margins dark */
+  html.blank-open, body.blank-open { background: #fff !important; height: auto !important; overflow: visible !important; }
+  body.blank-open > :not(#scr-blank) { display: none !important; }
+  body.blank-open #scr-blank { position: static; display: block; padding: 0; overflow: visible; background: #fff; color: #000;
+    text-shadow: none; font: 10.5pt/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif; animation: none; transform: none; filter: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body.blank-open #scr-blank::before, body.blank-open #scr-blank::after { display: none; }
+  #scr-blank .blank { width: auto; margin: 0; }
+  #scr-blank .blank-head, #scr-blank .blank-body { display: none; }
+  #scr-blank .blank-print { display: block; color: #000; }
+  .bp-top { display: flex; gap: 10mm; align-items: baseline; margin-bottom: 3mm; font-size: 11pt; }
+  .bp-top b { font-size: 14pt; margin-right: auto; color: #000; text-shadow: none; }
+  #blank-print-map { width: 100%; height: auto; max-height: 122mm; display: block; border: .6pt solid #000; break-inside: avoid; }
+  .bp-map .sea { fill: #fff; stroke: #000; stroke-width: .8px; }
+  .bp-map .grat { display: none; }
+  .bp-map .wild, .bp-map [data-state="out"].land { fill: #f2f2f2; fill-opacity: 1; stroke: #9a9a9a; stroke-width: .4px; }
+  .bp-map .land { fill: #d9d9d9; fill-opacity: 1; stroke: #000; stroke-width: .45px; filter: none; transition: none; }
+  .bp-map .ring { fill: none; stroke: #000; stroke-width: .6px; }
+  .bp-map .bp-leaders line { stroke: #000; stroke-width: .5px; vector-effect: non-scaling-stroke; }
+  .bp-map .bp-leaders circle { fill: #000; }
+  .bp-map .bl-pt rect { fill: #fff; stroke: #000; stroke-width: .7px; vector-effect: non-scaling-stroke; }
+  .bp-map .bl-pt text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; fill: #000; text-shadow: none; }
+  .bp-map .bl-pt.water-pt text { font-style: italic; }
+  .bp-map .bp-area rect { fill: none; stroke: #000; stroke-width: .8px; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+  .bp-map .bp-area text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; fill: #000; }
+  .bp-below { margin-top: 3mm; }
+  .bp-below.beside { display: flex; align-items: flex-start; gap: 5mm; }
+  .bp-below.beside .bp-lines { flex: 1; min-width: 0; margin-top: 0; }
+  .bp-insets { display: flex; gap: 4mm; break-inside: avoid; }
+  .bp-insets:not(:empty) { margin-bottom: 3mm; }
+  .bp-inset { position: relative; flex: none; }
+  .bp-inset svg { display: block; border: .6pt solid #000; }
+  .bp-inset > b { position: absolute; left: 0; top: 0; padding: .3mm 1.2mm; background: #fff; border: .6pt solid #000; font-size: 9pt; color: #000; text-shadow: none; }
+  .bp-lines { margin: 3mm 0 0; padding: 0 0 0 7mm; column-gap: 6mm; font-size: 10pt; }
+  .bp-lines li { height: 5.4mm; border-bottom: .5pt solid #000; break-inside: avoid; }
+  .bp-lines li::marker { font-weight: 700; }
+  .bp-key { break-before: page; }
+  .bp-key ol { margin: 2mm 0 0; padding-left: 7mm; column-gap: 8mm; font-size: 10.5pt; line-height: 1.55; }
+  .bp-key ol[data-cols="2"] { columns: 2; } .bp-key ol[data-cols="3"] { columns: 3; }
+  .bp-key li { break-inside: avoid; }
+}
+
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -990,7 +1213,7 @@ body.training #side { display: none; }
 <!-- End of a shared-world simulation -->
 <div id="nuke" hidden>
   <div class="nuke-flash"></div>
-  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button></div>
+  <div class="nuke-screen"><pre id="nuke-text"></pre><button id="nuke-go" hidden>Enter the next simulation</button><button id="nuke-replay" hidden></button></div>
 </div>
 
 <!-- Title screen -->
@@ -1027,8 +1250,11 @@ body.training #side { display: none; }
       <div class="title-side">
         <h2>Play with friends</h2>
         <button id="btn-join-open" class="wide">Join the shared world<small id="world-status">checking...</small></button>
+        <button id="btn-replay-last" class="wide" hidden>Replay of the last simulation<small id="replay-last-info"></small></button>
         <h2>Study</h2>
         <button id="btn-practice" class="wide">Practice test<small>The list, one place at a time, like the real thing</small></button>
+        <button id="btn-find" class="wide">Find it on the map<small>We give the name, you click the place</small></button>
+        <button id="btn-blank" class="wide">Blank map test<small>A numbered map to fill in, then hand in. Printable</small></button>
         <button id="btn-atlas2" class="wide">Atlas<small>Every place you've learned, and how well</small></button>
         <button id="btn-training" class="wide">Training<small>Simulation 00: a guided three-minute run</small></button>
         <h2>How it works</h2>
@@ -1099,6 +1325,89 @@ node server/server.js</pre>
   </div>
 </section>
 
+<!-- Find it on the map: setup (src/study.js) -->
+<section id="scr-find" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2>Find it on the map</h2>
+    <p class="lede small">We give the name of a place. Find it on the map and click it. Pan and zoom as you like. A place you miss comes back once at the end.</p>
+    <div class="choice" id="pick-find">
+      <button data-p="all" class="on">Everything<small>91 places</small></button>
+      <button data-p="americas">Americas<small>16</small></button>
+      <button data-p="europe">Europe<small>20</small></button>
+      <button data-p="asia">Asia<small>16</small></button>
+      <button data-p="africa">Africa<small>20</small></button>
+      <button data-p="oceania">Oceania<small>4</small></button>
+      <button data-p="waters">Bodies of water<small>15</small></button>
+      <button data-p="weak">My weak spots<small>most missed first</small></button>
+    </div>
+    <div class="row-btns">
+      <button id="btn-find-go" class="primary">Begin</button>
+      <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Blank map test: setup (src/study.js) -->
+<section id="scr-blank-setup" class="screen" hidden>
+  <div class="title-card narrow">
+    <h2>Blank map test</h2>
+    <p class="lede small">A map with numbers on it and a numbered answer sheet, like the printed test. Fill in the names, then hand it in to be marked. You can print it too.</p>
+    <div class="choice" id="pick-blank">
+      <button data-p="all">Everything<small>91 places</small></button>
+      <button data-p="americas">Americas<small>16</small></button>
+      <button data-p="europe">Europe<small>20</small></button>
+      <button data-p="asia">Asia<small>16</small></button>
+      <button data-p="africa">Africa<small>20</small></button>
+      <button data-p="oceania">Oceania<small>4</small></button>
+      <button data-p="waters">Bodies of water<small>15</small></button>
+      <button data-p="weak" class="on">My weak spots<small>20 places</small></button>
+    </div>
+    <div class="row-btns">
+      <button id="btn-blank-go" class="primary">Begin</button>
+      <button class="ghost" data-back>Back</button>
+    </div>
+  </div>
+</section>
+
+<!-- Blank map test (src/study.js) -->
+<section id="scr-blank" class="screen" hidden>
+  <div class="blank">
+    <div class="blank-head">
+      <h2>Blank map test</h2>
+      <p class="lede small" id="blank-score"></p>
+      <div class="blank-btns">
+        <button id="blank-hand" class="primary">Hand in</button>
+        <button id="blank-retry" class="primary" hidden>Try the missed ones again</button>
+        <button id="blank-print">Print</button>
+        <button class="ghost" data-back>Menu</button>
+      </div>
+    </div>
+    <div class="blank-body">
+      <div class="blank-mapbox">
+        <svg id="blank-map" aria-label="Numbered map without names. Click a number to go to its line."></svg>
+        <div class="blank-zoom">
+          <button data-bz="in" aria-label="Zoom in">+</button>
+          <button data-bz="out" aria-label="Zoom out">&minus;</button>
+          <button data-bz="reset" aria-label="Whole map">&#9711;</button>
+        </div>
+      </div>
+      <div id="blank-sheet" role="list"></div>
+    </div>
+    <div class="blank-print" aria-hidden="true">
+      <div class="bp-top"><b>Map test</b><span>Name ______________________</span><span>Date ____________</span></div>
+      <svg id="blank-print-map" class="bp-map"></svg>
+      <div class="bp-below" id="bp-below">
+        <div class="bp-insets" id="bp-insets"></div>
+        <ol class="bp-lines" id="bp-lines"></ol>
+      </div>
+      <div class="bp-key">
+        <div class="bp-top"><b>Answer key</b></div>
+        <ol id="bp-key"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- Atlas -->
 <section id="scr-atlas" class="screen" hidden>
   <div class="atlas">
@@ -1112,6 +1421,28 @@ node server/server.js</pre>
       <svg id="atlas-map" aria-label="Mastery map. Hover a place for its name."></svg>
       <div id="atlas-list"></div>
     </div>
+  </div>
+</section>
+
+<!-- Replay: the whole game sped up (src/replay.js) -->
+<section id="scr-replay" class="screen" hidden>
+  <div class="replay">
+    <div class="replay-head">
+      <h2 id="rp-title">Replay</h2>
+      <button id="rp-close" class="ghost">Close</button>
+    </div>
+    <p class="sub" id="rp-note" hidden></p>
+    <div class="replay-body">
+      <svg id="replay-map" aria-label="Replay map: who held each country over the game"></svg>
+      <div id="rp-legend" aria-live="off"></div>
+    </div>
+    <div class="replay-bar">
+      <button id="rp-play" class="primary">Play</button>
+      <div class="rp-speed" id="rp-speed" role="group" aria-label="Speed"><button data-s="1" class="on">1x</button><button data-s="2">2x</button><button data-s="4">4x</button></div>
+      <input type="range" id="rp-scrub" min="0" max="1000" step="1" value="0" aria-label="Time in the game">
+      <div id="rp-clock"></div>
+    </div>
+    <p class="sub rp-keys">Space plays and pauses. Esc closes.</p>
   </div>
 </section>
 
@@ -2036,6 +2367,144 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     nuke: { gold: 400, supplies: 120, names: 15, window: 60, cooldown: 300, silver: 2 },
   };
   window.TECH = T;
+})();
+
+</script>
+<script>
+// Spies: shared by the page (solo and the shared world) and the server (loaded with vm, like war.js and tech.js).
+// Pay gold and send a spy into a rival's country. The spy has to report the places around it: up to `names` of its
+// land neighbours, one at a time, filled up with its coast waters when it has fewer neighbours. A wrong name gets the
+// spy caught (the gold is lost, and the rival has to wait `caughtWait` s before trying that owner again). All right,
+// and a spy ring runs on that owner for `ringSecs`: you see their numbers, and you fight them more cheaply.
+(function () {
+  const SPY = {
+    gold: 40,          // what a spy costs, paid when it sets off
+    names: 3,          // places to name, at most
+    ringSecs: 180,     // how long a ring lasts (game seconds in solo, real seconds on the server)
+    caughtWait: 60,    // after a spy is caught: seconds before you can send another at that owner
+    cut: 0.8,          // Classic: claims and sieges on the owner's land cost 20% less
+    boost: 1.2,        // World War: your armies fight 20% harder in battles against the owner (aBoost)
+    soonSecs: 10,      // solo: a caught spy brings the rival's next attack on you to within about this many seconds
+    // the places a spy has to name for country k, in the order they're asked:
+    //   neighbours: k's land neighbours on the current map; coasts: k's coast waters on the current map;
+    //   more: anything else to fall back on (all its neighbours and coasts), so there's always at least one place
+    places(neighbours, coasts, more, rnd) {
+      const r = rnd || Math.random;
+      const mix = (a) => { const o = [...a]; for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return o; };
+      const out = mix(neighbours).slice(0, SPY.names);
+      if (out.length < SPY.names) out.push(...mix(coasts).slice(0, SPY.names - out.length));
+      if (!out.length) out.push(...mix(more).slice(0, 1));
+      return out;
+    },
+  };
+  window.SPY = SPY;
+})();
+
+</script>
+<script>
+// Regional wonders: one for each region. Shared by the page (solo and the shared world) and server/server.js.
+// To build one you hold enough of the region's countries, pay up front, then name every study-list country of the
+// region in turn (no hints, no Auto fill). One wrong name ends it: half the cost is lost and that wonder can't be
+// tried again for a minute. A built wonder belongs to the country it stands in, so whoever holds that country gets
+// its bonus. A nuke destroys it until the next game or simulation.
+(function () {
+  const WD = {
+    list: [
+      { key: "canal", name: "Grand Canal", region: "americas", need: 3 },
+      { key: "library", name: "Great Library", region: "europe", need: 3 },
+      { key: "citadel", name: "Sun Citadel", region: "africa", need: 3 },
+      { key: "exchange", name: "Silk Exchange", region: "asia", need: 3 },
+      { key: "lighthouse", name: "Southern Lighthouse", region: "oceania", need: 2 },
+    ],
+    cost: { gold: 300, supplies: 80 },
+    keep: 0.5,          // share of the cost given back when a name is wrong (the rest is lost)
+    retry: 60,          // seconds before the same wonder can be tried again after a wrong name
+    canalGold: 1.4,
+    citadelTroops: 1.4, // classic: troops; World War: garrison growth
+    exchangeSupplies: 1.6,
+    libraryHintEvery: 90, libraryResearch: 1.3,
+    libraryGold: 1.15,  // where there are no hint tokens (solo Hard), the library gives gold instead
+    lighthouseHappy: 10,
+    get(key) { return WD.list.find((w) => w.key === key) || null; },
+    ofRegion(region) { return WD.list.find((w) => w.region === region) || null; },
+    // the countries a wonder's challenge names: study-list countries of its region that are in play
+    //   keys: country keys in play; regionOf(k): its region; study(k): on the study list
+    sites(key, keys, regionOf, study) {
+      const w = WD.get(key);
+      return w ? [...keys].filter((k) => regionOf(k) === w.region && study(k)).sort() : [];
+    },
+    // the effects of every wonder in `held` (an array of keys). o.hints: false where there are no hint tokens
+    effects(held, o = {}) {
+      const has = (k) => (held || []).includes(k), hints = o.hints !== false;
+      return {
+        gold: (has("canal") ? WD.canalGold : 1) * (has("library") && !hints ? WD.libraryGold : 1),
+        troops: has("citadel") ? WD.citadelTroops : 1,
+        supplies: has("exchange") ? WD.exchangeSupplies : 1,
+        hintEvery: has("library") && hints ? WD.libraryHintEvery : 0,
+        research: has("library") ? WD.libraryResearch : 1,
+        happy: has("lighthouse") ? WD.lighthouseHappy : 0,
+        freeChart: has("lighthouse"),
+      };
+    },
+    // research time with the Great Library
+    researchSecs(secs, held) { return Math.round(secs / WD.effects(held).research); },
+    // what it does, in a line. o.war: World War rules; o.hints: false where there are no hint tokens
+    effectText(key, o = {}) {
+      const hints = o.hints !== false, pct = (m) => Math.round((m - 1) * 100) + "%";
+      if (key === "canal") return `+${pct(WD.canalGold)} gold`;
+      if (key === "citadel") return o.war ? `+${pct(WD.citadelTroops)} troop training in every country you hold` : `+${pct(WD.citadelTroops)} troops`;
+      if (key === "exchange") return `+${pct(WD.exchangeSupplies)} supplies`;
+      if (key === "lighthouse") return `Charting water costs no gold, and your land is ${WD.lighthouseHappy} happier`;
+      if (key === "library") {
+        const parts = [hints ? `A free hint token every ${WD.libraryHintEvery} s` : `+${pct(WD.libraryGold)} gold`];
+        if (o.war) parts.push(`research ${pct(WD.libraryResearch)} faster`);
+        return parts.join(", and ");
+      }
+      return "";
+    },
+
+    // ---- on the page only: the map markers ----
+    // built: [{ key, at }] for every wonder standing; focus: the country to point at during a challenge (or null)
+    draw(map, built, focus) {
+      const NS = "http://www.w3.org/2000/svg";
+      const mk = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const a in attrs) n.setAttribute(a, attrs[a]); if (parent) parent.appendChild(n); return n; };
+      let L = map._wonders;
+      if (!L) {
+        const g = mk("g", { class: "wonder-marks", "aria-hidden": "true" });
+        map.unitLayer.parentNode.insertBefore(g, map.unitLayer);
+        L = map._wonders = { g, sig: "", focusSig: "", focus: null };
+      }
+      const xy = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
+      const sig = (built || []).map((b) => b.key + "@" + b.at).join(",");
+      if (sig !== L.sig) {
+        L.sig = sig;
+        for (const n of [...L.g.querySelectorAll(".wonder-mark")]) n.remove();
+        for (const b of built || []) {
+          if (!map.countryKeys.includes(b.at)) continue;
+          const [x, y] = xy(b.at);
+          const g = mk("g", { class: "wonder-mark", transform: `translate(${x},${y})` }, L.g);
+          const s = mk("g", { class: "wm-s" }, g);
+          mk("title", {}, s).textContent = WD.get(b.key).name;
+          // a small temple: roof, four columns, a step
+          mk("path", { class: "wm-glyph", d: "M-6.5-3.2 0-7.6 6.5-3.2ZM-6-2.4h12v1.4H-6ZM-5.4-.6h1.6v5h-1.6ZM-2.2-.6h1.6v5h-1.6ZM.6-.6h1.6v5H.6ZM3.8-.6h1.6v5H3.8ZM-7 4.6h14V6.4H-7Z" }, s);
+        }
+      }
+      const fsig = focus || "";
+      if (fsig !== L.focusSig) {
+        L.focusSig = fsig;
+        if (L.focus) { L.focus.remove(); L.focus = null; }
+        if (focus && map.countryKeys.includes(focus)) {
+          const [x, y] = xy(focus);
+          L.focus = mk("g", { class: "wonder-focus", transform: `translate(${x},${y})` }, L.g);
+          const s = mk("g", { class: "wm-s" }, L.focus);
+          mk("circle", { r: 13, class: "wf-ring" }, s);
+          mk("circle", { r: 13, class: "wf-ring r2" }, s);
+        }
+      }
+    },
+    clear(map) { if (map._wonders) WD.draw(map, [], null); },
+  };
+  window.WONDERS = WD;
 })();
 
 </script>
@@ -3239,6 +3708,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       nextReview: 1e9, recent: [], queue: [], started: false, homeland: null, lakes: [], over: false, paused: false,
       supplies: ECON.startSupplies, morale: ECON.moraleStart, happy: {}, festCd: {}, revoltCd: {},
       stats: { right: 0, wrong: 0, claimed: 0, defended: 0, lost: 0, charted: 0 },
+      wonders: {}, wonderCd: {}, wonderRun: null, libClock: 0, // regional wonders (src/data/wonders.js)
     };
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
@@ -3251,7 +3721,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); strike = null; nukeRun = null;
+    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null;
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -3261,6 +3731,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     $("#s-waters-t").textContent = "/" + camp.waters.size;
     $("#s-troops").parentNode.title = S.war ? "Troops: every country trains its own and keeps them there. The total of your garrisons" : "Troops: spent to claim countries";
     order = null; moving = null;
+    if (!S.replay) S.replay = freshReplay();
     warSync();
     buildJump();
     paint();
@@ -3276,6 +3747,31 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   const mine = (k) => S.owner[k] === "p";
   const myLands = () => Object.keys(S.owner).filter((k) => S.owner[k] === "p");
+  // ---- the replay (src/replay.js): every change of hands is noted here, with real colours so it doesn't depend on
+  // the theme. S.replay = { t0, start: {country: owner}, owners: {id: {name, color}}, events: [[t, country, owner|null|"x"]] }
+  // Saves from before replays start theirs from the moment they're loaded.
+  const repNow = new WeakMap(); // replay -> who holds what as of its last event
+  function freshReplay() {
+    const rp = { t0: Math.round(S.t * 10) / 10, start: {}, owners: {}, events: [] };
+    for (const k in S.owner) { rp.start[k] = S.owner[k]; repWho(rp, S.owner[k]); }
+    for (const k in S.nuked || {}) if (S.nuked[k]) rp.start[k] = "x";
+    return rp;
+  }
+  function repWho(rp, o) {
+    if (o && o !== "x" && !rp.owners[o]) rp.owners[o] = { name: o === "p" ? "You" : rivalName(o), color: cssColor(o) || "#888" };
+  }
+  function note(k) {
+    const rp = S && S.replay;
+    if (!rp) return;
+    let cur = repNow.get(rp);
+    if (!cur) { cur = { ...rp.start }; for (const [, key, o] of rp.events) cur[key] = o; repNow.set(rp, cur); }
+    const o = nukedAt(k) ? "x" : S.owner[k] || null;
+    if ((cur[k] || null) === o) return;
+    cur[k] = o;
+    repWho(rp, o);
+    rp.events.push([Math.round(S.t * 10) / 10, k, o]);
+  }
+  let lastRun = null; // the replay of the campaign that just ended (its save is gone by then)
   const facOf = (k) => S.fac[k] || {};
   const lvOf = (k, type) => ECON.levelOf(facOf(k), type);
   const countFac = (type) => myLands().filter((k) => lvOf(k, type)).length;
@@ -3301,10 +3797,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     let c = 6 + Math.floor(myLands().length * 1.1);
     if (S.owner[key]) c = c * 2 + 4;
     if (how === "sea") c += 3;
+    c *= spyCut(S.owner[key]); // a spy ring on its owner
     return Math.ceil(c * ECON.costMult(S.morale));
   }
   const supplyCost = (key) => (S.started ? ECON.claimSupplies(myLands().length, !!S.owner[key] && !mine(key)) : 0);
-  const chartCost = () => 15 + 5 * chartedCount();
+  const chartCost = () => (wfx().freeChart ? 0 : 15 + 5 * chartedCount());
   // cost of the next level of a building in country k (level 1 = building it)
   // what a country is worth: its size, the campaign's seas it touches, its land neighbours (ECON.yieldOf)
   const geoOf = (k) => ({ area: (window.COUNTRY_AREA || {})[k], coasts: campCoasts(k).length, neighbours: [...LAND[k]].filter((n) => camp.countries.has(n)).length });
@@ -3335,8 +3832,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       troops += m * (y.troops + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
       land += m * y.supplies;
     }
+    const fx = wfx(); // wonders you hold
+    troops *= fx.troops;
     if (S.war) troops = lands.reduce((a, k) => a + (battleAt(k) ? 0 : warGrowth(k)), 0); // each country grows its own garrison
-    return { gold, troops, supplies: ECON.baseSupplies + land + sumLv("factory", ECON.factoryAt) - ECON.upkeep * lands.length };
+    return { gold: gold * fx.gold, troops, supplies: (ECON.baseSupplies + land + sumLv("factory", ECON.factoryAt)) * fx.supplies - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
@@ -3352,7 +3851,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (hopCache.home !== S.homeland) hopCache = { home: S.homeland, dist: ECON.hops(S.homeland, LAND) };
     return ECON.hopsOf(hopCache.dist, k);
   }
-  const happyTarget = (k, r) => ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over: overCap(), short: isShort(r) });
+  const happyTarget = (k, r) => Math.min(100, ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over: overCap(), short: isShort(r) }) + wfx().happy);
   const festCost = () => ECON.festivalCost(myLands().length);
   function moodOf(k) {
     if (!mine(k)) return false;
@@ -3361,10 +3860,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   }
   let moodShown = {};
   function happyTick(dt, r) {
-    const over = overCap(), short = isShort(r), step = ECON.happyDrift * dt;
+    const over = overCap(), short = isShort(r), step = ECON.happyDrift * dt, lift = wfx().happy;
     for (const k of myLands()) {
       const h = happyOf(k);
-      const t = ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over, short });
+      const t = Math.min(100, ECON.target({ plaza: lvOf(k, "plaza"), hops: hopsTo(k), over, short }) + lift);
       S.happy[k] = h < t ? Math.min(t, h + step) : Math.max(t, h - step);
       if (k !== S.homeland && S.happy[k] < ECON.revoltBelow && (S.revoltCd[k] || 0) <= S.t && !(event && event.key === k)) {
         if (queueEvent({ kind: "revolt", type: "country", key: k })) S.revoltCd[k] = S.t + REVOLT_GAP;
@@ -3391,7 +3890,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
           "data-state": st,
           "data-sel": sel && sel.type === "country" && sel.key === k,
           "data-src": !!(S.war && order && sel && sel.key === order.key && (order.from === k || order.extra.includes(k) || order.stops.includes(k))) || !!(S.war && moving && (moving.stops || []).includes(k)),
-          "data-flash": event && event.key === k ? event.kind : false,
+          "data-flash": event && event.key === k ? event.kind : wonderNow() === k ? "wonder" : false,
           "data-fort": mine(k) && facOf(k).fort ? "1" : false,
           "data-mood": (moodShown[k] = moodOf(k)),
         });
@@ -3404,6 +3903,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
           "data-flash": event && event.key === w.key ? event.kind : false,
         });
       }
+      spyMark(); // the place a spy has to name
+      WD.draw(map, wondersBuilt(), wonderNow());
     }
   }
 
@@ -3455,7 +3956,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     sel = null; bonus = false; fest = null; pend = null; moving = null;
     paint(); updatePanel();
   }
+  // Find it on the map (src/study.js) takes every map click while it runs
+  const studyClick = (type, k) => window.Study && window.Study.click(type, k);
   function onCountryClick(k, e) {
+    if (mode === "find") return studyClick("country", k);
     if (mode === "world") return WM().onCountry(k, e);
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
@@ -3475,11 +3979,13 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     select("country", k);
   }
   function onWaterClick(k) {
+    if (mode === "find") return studyClick("water", k);
     if (mode === "world") return WM().onWater(k);
     if (mode !== "campaign" || S.over || !camp.waters.has(k)) return;
     select("water", k);
   }
   function onWildClick(listedElsewhere) {
+    if (mode === "find") return studyClick("wild");
     if (mode === "world") return WM().onWild();
     if (mode !== "campaign") return;
     sel = null; paint(); updatePanel();
@@ -3513,6 +4019,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function currentPrompt() {
     if (nukeRun) return `<b>Launch codes:</b> type this country's name ${TECH.nuke.names} times. ${nukeRun.n} of ${TECH.nuke.names}, ${Math.max(0, Math.ceil(nukeRun.until - S.t))} s left. Esc to call it off.`;
     if (strike) return `<b>Air strike:</b> name this country to send the bombers (${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies). Esc to cancel.`;
+    if (spyRun && !event) return spyPrompt();
+    if (!event && S.wonderRun) return wonderPrompt();
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
     if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.${autoFillButton(pend.k)}`;
@@ -3553,13 +4061,13 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       // its name is the answer while it's in trouble, so it isn't shown then
       // (on the study map your own countries go unnamed too, because building there means naming them)
       const hidden = (event && event.key === k) || fest === k || (S.war && threatened(k));
-      const unnamed = hidden || nameToBuild();
+      const unnamed = hidden || nameToBuild() || !!S.wonderRun;
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
       h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)))}</p>`;
       if (S.war) h += warMineHTML(k);
-      h += moodHTML(k) + `<div class="facs">`;
+      h += moodHTML(k) + wonderCardHTML(k) + `<div class="facs">`;
       for (const type in FAC) {
         const def = FAC[type];
         if (def.coastal && !coasts) continue;
@@ -3573,11 +4081,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
-    if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "");
-    if (!how) return h + `<p class="sub">Out of reach.</p>`;
-    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? " Rival lands cost double." : ""}</p>`;
+    if (S.war) return h + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
+    if (!how) return h + `<p class="sub">Out of reach.</p>` + spyHTML(k) + wonderLineHTML(k);
+    h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? ` Rival lands cost double${spyOn(owner) ? ", less 20% for your spy ring" : ""}.` : ""}</p>`;
     if (S.scouted[k]) h += `<p class="sub">Scouted. You've seen its name.</p>`;
-    return h;
+    return h + spyHTML(k) + wonderLineHTML(k);
   }
 
   // one building card: build it, upgrade it (showing this level and the next), or a plain card at its top level.
@@ -3652,6 +4160,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   ui.panel.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b || mode !== "campaign") return;
+    if (b.dataset.wonder) return startWonder(sel.key, b.dataset.wonder);
+    if (S.wonderRun && (b.dataset.build || ["festival", "lakes", "strike", "nuke"].includes(b.dataset.act))) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
     if (b.dataset.act === "lakes") { bonus = true; fest = null; pend = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
@@ -3737,6 +4247,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (mode === "world") return WM().submit(text);
     if (mode !== "campaign" || S.over || S.paused) return;
     if (event) return eventAnswer(text);
+    if (spyRun) return spyAnswer(text);
+    if (S.wonderRun) return wonderAnswer(text);
     if (fest) return festAnswer(text);
     if (pend) return buildAnswer(text);
     if (nukeRun) return nukeAnswer(text);
@@ -3807,7 +4319,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     S.troops -= cost;
     S.supplies = Math.max(0, S.supplies - sup);
     S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
-    S.owner[k] = "p";
+    S.owner[k] = "p"; note(k);
     S.stats.claimed++;
     snd("claim");
     map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
@@ -3879,6 +4391,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   $("#btn-hint").addEventListener("click", () => {
     if (mode === "world") return WM().hint();
     if (mode !== "campaign" || S.over) return;
+    if (spyRun && !event) return feedback("Spies work without hints.", "info");
+    if (S.wonderRun && !event) return feedback("No hints while you build a wonder.", "info");
     const k = event ? event.key : fest ? fest : pend ? pend.k : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
       || (S.war && sel.type === "country" && battleAt(sel.key) && canRally(battleAt(sel.key)))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
@@ -3978,8 +4492,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     } else {
       delete S.fac[k];
       delete S.happy[k];
-      if (ev.kind === "invasion") { S.owner[k] = ev.rival; addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
-      else { delete S.owner[k]; if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
+      if (ev.kind === "invasion") { S.owner[k] = ev.rival; note(k); addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
+      else { delete S.owner[k]; note(k); if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
       S.stats.lost++;
       if (S.homeland === k) S.homeland = null;
     }
@@ -4038,6 +4552,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (S.training) { // one rival sitting to the north that never moves on its own
       S.owner.sudan = "r0"; S.owner.egypt = "r0";
       S.rivals = [{ id: "r0", ai: "drill", name: window.AI_DRILL.name, know: null, start: "sudan", alive: true, nextMove: 1e9, nextAttack: 1e9 }];
+      note("sudan"); note("egypt");
       return;
     }
     const n = CAMPAIGNS[S.campaign].rivals;
@@ -4071,6 +4586,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const wake = S.t + (P.wake || 0);
       S.rivals.push({ id, ai: ai.key, name: ai.name, know, start: k, alive: true, grudge: false, wake,
         nextMove: wake + D.rivalMove * P.speed * rand(0.7, 1.3), nextAttack: wake + 150 * Math.min(1, P.attack || 1) + D.rivalAttack * rand(0.6, 1.2) });
+      note(k); if (first) note(first);
       log(`${ai.name} (AI) joined. ${ai.blurb}`);
       if (ai.joinNote) snd("raid");
     }
@@ -4133,7 +4649,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!cands.length) return;
     const k = pickWeighted(r, cands);
     if (!aiNames(r, k)) return;
-    S.owner[k] = r.id;
+    S.owner[k] = r.id; note(k);
     if (sel && sel.key === k) sel = null;
     map.ping(map.centroid(k), "", "rival-" + r.id, 1600);
     paint(); updatePanel();
@@ -4142,7 +4658,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!awake(r) || attackGap(r) === Infinity || myLands().length < (aiOf(r).minLands ?? 4)) return;
     const targets = rivalNeighbours(r.id, (k) => mine(k) && k !== S.homeland && canTry(r, k));
     if (!targets.length) return;
-    const k = pickWeighted(r, targets);
+    const k = r.plan && targets.includes(r.plan) ? r.plan : pickWeighted(r, targets); // a plan your spies saw
+    r.plan = null;
     if (!aiNames(r, k)) return;
     queueEvent({ kind: "invasion", type: "country", key: k, rival: r.id });
   }
@@ -4187,12 +4704,12 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   // ---- garrisons grow ----
   function warGrowth(k) {
-    return TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
+    return wfx().troops * TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
   }
   function rivalHome(k) { const r = S.rivals.find((x) => x.start === k); return r && S.owner[k] === r.id ? r : null; }
   function rivalGrowth(k) {
     const D = DIFF[S.diff], home = !!rivalHome(k);
-    return D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
+    return wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
   }
   const capOf = (k) => garCap(mine(k) ? lvOf(k, "barracks") : rivalHome(k) ? DIFF[S.diff].rivalBarracks : 0);
   function growTick(dt) {
@@ -4420,7 +4937,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const def = S.owner[k] || null;
     const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k), fort: def === "p" ? lvOf(k, "fort") : 0,
       aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
-      aBoost: a.owner === "p" ? TECH.attackMult(techLv()) : 1, dBoost: def === "p" ? TECH.defendMult(techLv()) : 1 });
+      aBoost: a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1, dBoost: def === "p" ? TECH.defendMult(techLv()) : 1 });
     S.gar[k] = 0; // the garrison is in the fight now
     S.battles.push(b);
     if (def === "p") battleOnMine(k, b);
@@ -4448,7 +4965,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     paint(); updatePanel(); save();
   }
   function takeCountry(k, who, prev) {
-    S.owner[k] = who;
+    S.owner[k] = who; note(k);
     if (who === "p") {
       S.stats.claimed++;
       S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
@@ -4511,7 +5028,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     snd("raid");
     map.alarm(c.xy, "CLASH", 3000, { below: true });
     log(`Your ${whose} ran into ${rivalName(foe)}'s army on the way.`);
-    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into ${rivalName(foe)}'s army (about ${roughly(s === "a" ? c.d : c.a)}). ` +
+    feedback(`Your ${whose} (${Math.round(mineA.n)}) ran into ${rivalName(foe)}'s army (${aboutN(s === "a" ? c.d : c.a, foe)}). ` +
       `Name ${placeKind(c)} where they're fighting to rally your side. Click the alert to see it.`, "bad");
     updatePanel();
   }
@@ -4710,7 +5227,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const left = a.arr > S.t ? `in ${secsWord(a.arr - S.t)}` : "waiting for a battle to end";
       if (a.owner === "p" && a.from === k) rows.push(`${Math.round(a.n)} sent to ${placeWord(a.to)} ${VIA[a.via]}, arriving ${left}`);
       else if (a.owner === "p" && a.to === k) rows.push(`${Math.round(a.n)} of yours arriving ${left}`);
-      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: about ${roughly(a.n)} arriving ${left}</span>`);
+      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: ${aboutN(a.n, a.owner)} arriving ${left}</span>`);
     }
     return rows.length ? `<ul class="war-moves">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>` : "";
   }
@@ -4738,7 +5255,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   }
   function warTargetHTML(k) {
     const b = battleAt(k), owner = S.owner[k];
-    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? `about ${roughly(garOf(k))}` : Math.round(garOf(k))}.</p>`;
+    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}.</p>`;
     h += weaponsHTML(k);
     if (!reach(k)) return h + `<p class="sub">Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.</p>`;
     const p = planAttack(k);
@@ -4758,7 +5275,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.total, owner ? roughly(garOf(k)) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) });
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) });
       const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
       h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
     }
@@ -4789,10 +5306,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const lvl = techLv()[key] || 0, c = TECH.costOf(key, lvl);
     S.gar[S.homeland] = garOf(S.homeland) - c.troops;
     S.gold -= c.gold; S.supplies -= c.supplies;
-    S.tech.busy = { key, until: S.t + c.secs };
+    const secs = WD.researchSecs(c.secs, heldWonders());
+    S.tech.busy = { key, until: S.t + secs, secs };
     snd("claim");
     log(`Research started: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${lvl + 1}` : ""}.`);
-    feedback(`Researching ${TECH.get(key).name}. Done in ${secsWord(c.secs)}.`, "ok");
+    feedback(`Researching ${TECH.get(key).name}. Done in ${secsWord(secs)}.`, "ok");
     hud(true); save();
   }
   function techTick() {
@@ -4812,7 +5330,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     let h = `<div class="tech"><div class="wo-h">Research</div>`;
     if (T.busy) {
       const c = TECH.costOf(T.busy.key, lv[T.busy.key] || 0), left = Math.max(0, T.busy.until - S.t);
-      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${secsWord(Math.ceil(left))} left</span><i style="width:${100 - (100 * left) / c.secs}%"></i></div>`;
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${secsWord(Math.ceil(left))} left</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from this country, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
     for (const t of TECH.list) {
@@ -4822,7 +5340,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const why = researchWhyNot(t.key);
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${why ? "disabled" : ""} title="${why || ""}">` +
         `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small>` +
-        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${secsWord(c.secs)}`}</span></button>`;
+        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${secsWord(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${S.tech.strikeAt > S.t ? `reloading, ${Math.ceil(S.tech.strikeAt - S.t)} s` : "ready"}. Select a country to use it.</p>`;
@@ -4894,7 +5412,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     S.gold -= TECH.nuke.gold; S.supplies -= TECH.nuke.supplies;
     S.tech.nukeAt = S.t + TECH.nuke.cooldown;
     S.nuked[k] = true;
-    delete S.owner[k]; delete S.fac[k]; S.gar[k] = 0;
+    delete S.owner[k]; delete S.fac[k]; S.gar[k] = 0; note(k);
+    wonderNuked(k);
     const lost = S.armies.filter((a) => a.to === k);
     S.armies = S.armies.filter((a) => a.to !== k);
     S.battles = S.battles.filter((b) => b.country !== k);
@@ -4908,6 +5427,170 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     warSync(); paint(); hud(true); updatePanel(); save();
     checkWin();
   }
+
+  // ---------- spies (rules in src/data/spies.js) ----------
+  // Pay gold, then name up to three places around a rival's country, one at a time. All right: a spy ring on that
+  // rival for a while (its numbers, its next move, and a 20% edge against it). Wrong: the spy is caught, the gold is
+  // lost, and the rival comes for you sooner. S.spy = { ring: { rival: until }, caught: { rival: until } } (game seconds).
+  let spyRun = null; // { k, owner, list: [places to name], i }: a spy at work
+  const spyS = () => S.spy || (S.spy = { ring: {}, caught: {} });
+  const spyLeft = (o) => (S && o ? Math.max(0, (spyS().ring[o] || 0) - S.t) : 0);
+  const spyOn = (o) => !!o && o !== "p" && spyLeft(o) > 0;
+  const spyCut = (o) => (spyOn(o) ? SPY.cut : 1);     // Classic: claims on its land cost less
+  const spyBoost = (o) => (spyOn(o) ? SPY.boost : 1); // World War: your armies fight harder against it
+  const scout = (n, o) => (spyOn(o) ? Math.round(n) : roughly(n)); // a rival's army: exact with a ring, a guess without
+  const aboutN = (n, o) => (spyOn(o) ? `${Math.round(n)}` : `about ${roughly(n)}`);
+  // your own country, named only where the game names your land anyway (never on the study map, where building means naming it)
+  const ownWord = (k) => (nameToBuild() ? "one of your countries" : COUNTRIES[k].name);
+  function spyWhyNot(o) {
+    const rv = rivalOf(o);
+    if (!rv || !rv.alive) return "Nobody to spy on.";
+    if (spyRun) return "Your other spy is still at work.";
+    if (spyOn(o)) return `Your spy ring on ${rv.name} has ${mmss(spyLeft(o))} left.`;
+    const wait = Math.ceil((spyS().caught[o] || 0) - S.t);
+    if (wait > 0) return `${rv.name} caught your last spy. Try again in ${wait} s.`;
+    if (S.gold < SPY.gold) return `Needs ${SPY.gold} gold.`;
+    return null;
+  }
+  function spyPlaces(k) {
+    const n = [...LAND[k]].filter((x) => camp.countries.has(x) && !nukedAt(x));
+    const list = SPY.places(n, campCoasts(k), [...LAND[k], ...COAST[k]]);
+    return list.length ? list : [k];
+  }
+  function startSpy(k) {
+    const o = S.owner[k];
+    if (!o || o === "p") return;
+    if (event) return feedback("Deal with the alert first.", "bad");
+    if (S.wonderRun) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first.`, "bad");
+    const why = spyWhyNot(o);
+    if (why) return feedback(why, "bad");
+    S.gold -= SPY.gold;
+    spyRun = { k, owner: o, list: spyPlaces(k), i: 0 };
+    fest = null; pend = null; bonus = false; strike = null; nukeRun = null;
+    snd("launch");
+    feedback(`Your spy is in ${rivalName(o)}'s land. Name each highlighted place around it. No hints: a wrong name gets the spy caught.`, "info");
+    spyShow();
+    hud(true); updatePanel(); focusInput();
+  }
+  // light up the place the spy has to name now, and bring it into view
+  function spyShow() {
+    paint();
+    const at = spyRun && spyRun.list[spyRun.i];
+    if (!at) return;
+    if (WATERS[at]) map.ensureVisible(at, true);
+    else { map.focusCountry(at, { pad: 3, minZoom: 1.5, maxZoom: 5 }); map.raise(at); }
+  }
+  function spyMark() {
+    const at = spyRun && spyRun.list[spyRun.i];
+    if (!at || mode !== "campaign") return;
+    if (WATERS[at]) map.setWater(at, { "data-state": "target" }); else map.setCountry(at, { "data-state": "target" });
+  }
+  function spyPrompt() {
+    const n = spyRun.list.length, at = spyRun.list[spyRun.i];
+    return `<b>Spy in ${rivalName(spyRun.owner)}'s land:</b> name the highlighted ${WATERS[at] ? "water" : "neighbour"} (${spyRun.i + 1} of ${n}). Esc to call the spy home.`;
+  }
+  function spyAnswer(text) {
+    const run = spyRun, o = run.owner, rv = rivalOf(o), at = run.list[run.i];
+    if (S.owner[run.k] !== o || !rv || !rv.alive) { spyRun = null; paint(); updatePanel(); return feedback("The land changed hands. Your spy came home.", "info"); }
+    const res = Answer.check(INDEX, text, at);
+    Mastery.record(at, res.ok);
+    if (!res.ok) {
+      spyRun = null;
+      S.stats.wrong++;
+      spyS().caught[o] = S.t + SPY.caughtWait;
+      const attacks = attackGap(rv) !== Infinity;
+      if (attacks) rv.nextAttack = Math.min(rv.nextAttack, S.t + SPY.soonSecs * rand(0.6, 1)); // it comes for you soon
+      snd("lost");
+      map.ping(placeXY(at), PLACES[at].name, "reveal", 3500);
+      log(`${rv.name} caught your spy. The ${SPY.gold} gold is lost${attacks ? ", and it's coming for you sooner" : ""}.`, "bad");
+      feedback(`${wrongTyped(res)}It was ${PLACES[at].name}. ${rv.name} caught your spy and the ${SPY.gold} gold is lost.${attacks ? " Expect an attack soon." : ""} You can try again in ${SPY.caughtWait} s.`, "bad");
+      paint(); hud(true); updatePanel(); save();
+      return;
+    }
+    S.stats.right++;
+    run.i++;
+    const typo = res.typo ? ` (Spelling: ${PLACES[at].name})` : "";
+    if (run.i < run.list.length) {
+      snd("claim");
+      feedback(`${PLACES[at].name}. Right.${typo} ${run.list.length - run.i} to go.`, "ok");
+      spyShow(); updatePanel();
+      return;
+    }
+    spyRun = null;
+    spyS().ring[o] = S.t + SPY.ringSecs;
+    delete spyS().caught[o];
+    snd("held");
+    log(`Your spy ring on ${rv.name} is running for ${mmss(SPY.ringSecs)}.`, "ok");
+    feedback(`${PLACES[at].name}. Right.${typo} Your spy ring on ${rv.name} is running: click its land for the report. ${S.war ? "Your armies fight 20% harder against it" : "Claims on its land cost 20% less"} for ${mmss(SPY.ringSecs)}.`, "ok");
+    paint(); hud(true); updatePanel(); save();
+  }
+  function spyStop() {
+    spyRun = null;
+    feedback(`Your spy came home. The ${SPY.gold} gold is spent.`, "info");
+    paint(); updatePanel();
+  }
+  function spyTick() {
+    for (const o in spyS().ring) {
+      if (spyS().ring[o] > S.t) continue;
+      delete spyS().ring[o];
+      log(`Your spy ring on ${rivalName(o)} has ended.`);
+      if (sel && S.owner[sel.key] === o) updatePanel();
+    }
+  }
+  // Classic: the rival's next attack on you, worked out now so the spies can report it (rivalAttack keeps to it)
+  function spyPlan(rv) {
+    const P = aiOf(rv), name = rv.name;
+    if (!awake(rv)) return `${name} is asleep for about ${Math.ceil(rv.wake - S.t)} s more.`;
+    if (attackGap(rv) === Infinity) return `${name} isn't planning to attack you.`;
+    if (myLands().length < (P.minLands ?? 4)) return `${name} won't attack until you hold ${P.minLands ?? 4} countries.`;
+    const targets = rivalNeighbours(rv.id, (k) => mine(k) && k !== S.homeland && canTry(rv, k));
+    if (!targets.length) return `${name} can't reach any of your land it knows yet.`;
+    if (!targets.includes(rv.plan)) rv.plan = pickWeighted(rv, targets);
+    const secs = Math.max(5, Math.round(Math.max(0, rv.nextAttack - S.t) / 5) * 5);
+    return `${name} plans to attack ${ownWord(rv.plan)} in about ${secsWord(secs)}.`;
+  }
+  function spyReport(o) {
+    const rv = rivalOf(o), P = aiOf(rv), D = DIFF[S.diff], lands = rivalLands(o);
+    const out = [];
+    if (S.war) {
+      const held = lands.reduce((a, k) => a + (battleAt(k) && battleAt(k).def === o ? battleAt(k).d : garOf(k)), 0);
+      const away = S.armies.filter((a) => a.owner === o), onWay = away.reduce((a, x) => a + x.n, 0);
+      out.push(`It holds ${lands.length} ${lands.length === 1 ? "country" : "countries"} with ${Math.round(held)} troops in them.`);
+      out.push(away.length ? `${away.length} ${away.length === 1 ? "army" : "armies"} on the move, ${Math.round(onWay)} troops in all.` : "No armies on the move.");
+      const at = away.filter((a) => mine(a.to));
+      if (at.length) out.push(`${at.length === 1 ? "One is" : at.length + " are"} heading for your land.`);
+      else if (attackGap(rv) !== Infinity && awake(rv)) out.push(`It looks for a way to attack you again in about ${secsWord(Math.max(5, Math.round(Math.max(0, rv.nextAttack - S.t) / 5) * 5))}.`);
+      out.push("You see its exact numbers, and your armies fight 20% harder against it.");
+    } else {
+      const plan = spyPlan(rv);
+      out.push(plan);
+      if (rv.plan && plan.includes(" plans ")) out.push(`<button class="wide" data-act="spy-show">Show where it plans to attack</button>`);
+      out.push(`It holds ${lands.length} ${lands.length === 1 ? "country" : "countries"}, takes new land about every ${Math.round(D.rivalMove * P.speed)} s, and gets about ${Math.round((P.acc || 1) * 100)}% of the names it knows right.`);
+      out.push("Claims on its land cost 20% less.");
+    }
+    return out.map((t) => (t.startsWith("<") ? t : `<p class="sub">${t}</p>`)).join("");
+  }
+  // the spy card on a rival's country: send one, the spy at work, or the ring's report
+  function spyHTML(k) {
+    const o = S.owner[k];
+    if (!S.started || !o || o === "p" || !rivalOf(o)) return "";
+    const name = rivalName(o), left = spyLeft(o);
+    const h = `<div class="war-order"><div class="wo-h">Spies</div>`;
+    if (spyRun && spyRun.owner === o) return h + `<p class="sub">Your spy is in ${name}'s land: ${spyRun.i} of ${spyRun.list.length} places named.</p><button class="wide" data-act="spy-stop">Call the spy home<small>The ${SPY.gold} gold is spent either way</small></button></div>`;
+    if (left > 0) return h + `<div class="tech-busy"><span>Spy ring on ${name}: ${mmss(left)} left</span><i style="width:${(100 * left) / SPY.ringSecs}%"></i></div>` + spyReport(o) + `</div>`;
+    const why = spyWhyNot(o);
+    return h + `<button class="wide" data-act="spy" ${why ? "disabled" : ""}>Send a spy (${SPY.gold} gold)<small>${why || `Name up to ${SPY.names} places around this country, one at a time. All right: a spy ring on ${name} for ${mmss(SPY.ringSecs)}. One wrong: the spy is caught.`}</small></button></div>`;
+  }
+  ui.panel.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || mode !== "campaign" || !S || !sel) return;
+    if (b.dataset.act === "spy") startSpy(sel.key);
+    if (b.dataset.act === "spy-stop" && spyRun) spyStop();
+    if (b.dataset.act === "spy-show") {
+      const rv = rivalOf(S.owner[sel.key]), k = rv && rv.plan;
+      if (k && mine(k)) { map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(k); map.ping(map.centroid(k), "", "reveal", 2600); }
+    }
+  });
 
   // ---- rivals at war ----
   // instead of instant claims and invasion alerts, rivals build up garrisons and march on weaker neighbours
@@ -5040,10 +5723,165 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     } else {
       const a = t.a;
       $("#alert-kind").textContent = `Incoming: ${rivalName(a.owner)}`;
-      $("#alert-text").textContent = `About ${roughly(a.n)} troops ${VIA[a.via]}, arriving in ${secsWord(a.arr - S.t)}. Move troops in to hold the country.` + more + " Click here to see it.";
+      $("#alert-text").textContent = `${spyOn(a.owner) ? "" : "About "}${scout(a.n, a.owner)} troops ${VIA[a.via]}, arriving in ${secsWord(a.arr - S.t)}. Move troops in to hold the country.` + more + " Click here to see it.";
       $("#alert-bar").style.width = (100 * Math.max(0, a.arr - S.t)) / Math.max(0.1, a.arr - a.dep) + "%";
     }
   }
+
+  // ---------- regional wonders (rules in src/data/wonders.js) ----------
+  // S.wonders: key -> { at, holder } once built (it belongs to the country `at`, so whoever holds that country gets
+  // its bonus, rivals too), or { gone: true, at } once nuked. S.wonderCd: key -> game time it can be tried again.
+  // S.wonderRun: the challenge under way, { key, at, order, i }: name every study-list country of the region in turn.
+  // Rivals never build wonders. Of the bonuses, only the Sun Citadel's (troop training in World War) does anything for
+  // a rival, since rivals have no gold, supplies, hints or research.
+  const WD = window.WONDERS;
+  const onStudyList = (k) => !window.STUDY_KEYS || window.STUDY_KEYS.has(k);
+  const wonderSites = (key) => WD.sites(key, camp.countries, (k) => COUNTRIES[k].region, onStudyList);
+  const wonderHere = (key) => !!S && !S.training && wonderSites(key).length > 0; // this campaign offers it
+  const wonderAt = (key) => { const w = S && S.wonders && S.wonders[key]; return w && !w.gone ? w.at : null; };
+  const heldWonders = (who = "p") => WD.list.filter((w) => { const at = wonderAt(w.key); return at && S.owner[at] === who; }).map((w) => w.key);
+  const soloHints = () => DIFF[S.diff].hintMax > 0; // no hint tokens on Hard: the Great Library gives gold there
+  const wfx = (who = "p") => WD.effects(S && S.wonders ? heldWonders(who) : [], { hints: !!S && soloHints() });
+  const wondersBuilt = () => WD.list.filter((w) => wonderAt(w.key)).map((w) => ({ key: w.key, at: wonderAt(w.key) }));
+  const wonderNow = () => (S && S.wonderRun ? S.wonderRun.order[S.wonderRun.i] : null); // the highlighted country
+  const listWord = () => (window.MAPSET === "full" ? " on the study list" : "");
+  const holderWord = (o) => (o === "p" ? "you" : o ? rivalName(o) : null);
+
+  function wonderWhyNot(key, k) {
+    const w = WD.get(key), sites = wonderSites(key), C = WD.cost;
+    if (!w || !wonderHere(key)) return "There's no wonder to build here in this campaign.";
+    if (S.wonders[key]) return S.wonders[key].gone ? `The ${w.name} was destroyed.` : `The ${w.name} is already built.`;
+    if (S.wonderRun) return `Finish the ${WD.get(S.wonderRun.key).name} first.`;
+    if (!mine(k) || !sites.includes(k)) return `Build it in one of your countries in ${REGION_NAME[w.region]}${listWord()}.`;
+    const held = sites.filter(mine).length;
+    if (held < w.need) return `Hold ${w.need} countries in ${REGION_NAME[w.region]}${listWord()} first. You hold ${held}.`;
+    const cd = (S.wonderCd[key] || 0) - S.t;
+    if (cd > 0) return `The builders are regrouping. Try again in ${Math.ceil(cd)} s.`;
+    if (event || nukeRun || strike) return "Deal with the alert first.";
+    if (S.gold < C.gold) return `Needs ${C.gold} gold.`;
+    if (S.supplies < C.supplies) return `Needs ${C.supplies} supplies.`;
+    return null;
+  }
+  // the card on your own country in a wonder's region
+  function wonderCardHTML(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !wonderHere(w.key) || !onStudyList(k)) return "";
+    const fx = WD.effectText(w.key, { war: S.war, hints: soloHints() });
+    if (wonderAt(w.key) === k) return `<div class="facs wonders"><div class="fac built wonder"><b>${w.name}</b><small>${fx}.</small><span>Built here</span></div></div>`;
+    if (S.wonders[w.key]) return wonderLineHTML(k);
+    const run = S.wonderRun;
+    if (run && run.key === w.key) return `<div class="facs wonders"><div class="fac wonder"><b>${w.name}</b><small>Under way: ${run.i} of ${run.order.length} named.</small><span></span></div></div>`;
+    const sites = wonderSites(w.key), why = wonderWhyNot(w.key, k), C = WD.cost;
+    return `<div class="facs wonders"><button class="fac wonder" data-wonder="${w.key}" ${why ? "disabled" : ""}><b>Wonder: ${w.name}</b><small>${fx}.</small>` +
+      `<small>Needs ${w.need} of the ${sites.length} countries in ${REGION_NAME[w.region]}${listWord()} (you hold ${sites.filter(mine).length}). Then name all ${sites.length} in turn, with no hints. A wrong name ends it and loses half the cost.</small>` +
+      `${why ? `<small class="why">${why}</small>` : ""}<span>${C.gold} gold<br>${C.supplies} supplies</span></button></div>`;
+  }
+  // the region's wonder, in the panel of any country there (never names the country it stands in: the map marks it)
+  function wonderLineHTML(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !wonderHere(w.key)) return "";
+    const s = S.wonders[w.key];
+    let t;
+    if (!s) t = S.wonderRun && S.wonderRun.key === w.key ? "you're building it" : "not built yet";
+    else if (s.gone) t = "destroyed by a nuclear strike";
+    else t = S.owner[s.at] ? `held by ${holderWord(S.owner[s.at])}. The marker on the map shows where` : "it stands in unclaimed land. The marker on the map shows where";
+    return `<p class="sub wonder-line"><b>${w.name}</b>: ${t}.</p>`;
+  }
+  function wonderPrompt() {
+    const r = S.wonderRun;
+    return `<b>${WD.get(r.key).name}:</b> name the highlighted country (${r.i + 1} of ${r.order.length}). No hints. Esc twice to give up.`;
+  }
+  function startWonder(k, key) {
+    if (spyRun) return feedback("Your spy is still at work. Finish that first.", "bad");
+    const why = wonderWhyNot(key, k);
+    if (why) return feedback(why, "bad");
+    const w = WD.get(key), C = WD.cost;
+    S.gold -= C.gold; S.supplies -= C.supplies;
+    S.wonderRun = { key, at: k, order: shuffle(wonderSites(key)), i: 0 };
+    fest = null; pend = null; bonus = false; strike = null; sel = null; escAt = 0;
+    snd("claim");
+    const stage = $("#stage"), tall = stage.clientHeight > stage.clientWidth * 1.1;
+    map.fitBounds(map.boundsOf(S.wonderRun.order), { pad: 0.08, maxZoom: 5, minZoom: tall ? 1.8 : 1 });
+    log(`Building the ${w.name}.`);
+    feedback(`Building the ${w.name}: name each highlighted country. One wrong name ends it.`, "info");
+    paint(); hud(true); updatePanel(); save();
+    focusInput();
+  }
+  function wonderAnswer(text) {
+    const run = S.wonderRun, w = WD.get(run.key), k = run.order[run.i];
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      Mastery.record(k, false);
+      S.stats.wrong++;
+      map.ping(placeXY(k), COUNTRIES[k].name, "reveal", 4200);
+      return wonderFail(`${wrongTyped(res)}It was ${theName(k)}. `);
+    }
+    Mastery.record(k, true, false);
+    S.stats.right++;
+    run.i++;
+    if (run.i < run.order.length) {
+      snd("claim");
+      feedback(`${COUNTRIES[k].name}. ${run.i} of ${run.order.length}.`, "ok");
+      paint(); updatePanel();
+      return;
+    }
+    S.wonderRun = null;
+    S.wonders[run.key] = { at: run.at, holder: S.owner[run.at] || null };
+    snd("held");
+    map.ping(map.centroid(run.at), w.name, "claim", 3000);
+    log(`You built the ${w.name}.`, "ok");
+    feedback(`The ${w.name} is built. ${WD.effectText(run.key, { war: S.war, hints: soloHints() })}.`, "ok");
+    paint(); hud(true); updatePanel(); save();
+  }
+  // a wrong name or giving up: half the cost back, and a minute before the next try
+  function wonderFail(prefix) {
+    const run = S.wonderRun, w = WD.get(run.key), C = WD.cost;
+    const back = { gold: Math.floor(C.gold * WD.keep), supplies: Math.floor(C.supplies * WD.keep) };
+    S.wonderRun = null;
+    S.gold += back.gold; S.supplies += back.supplies;
+    S.wonderCd[run.key] = S.t + WD.retry;
+    snd("lost");
+    feedback(`${prefix}The ${w.name} wasn't built. ${back.gold} gold and ${back.supplies} supplies came back. Try again in ${WD.retry} s.`, "bad");
+    paint(); hud(true); updatePanel(); save();
+  }
+  let escAt = 0;
+  function wonderEsc() {
+    if (performance.now() - escAt < 3000) { escAt = 0; return wonderFail("You gave up. "); }
+    escAt = performance.now();
+    feedback(`Press Esc again to give up the ${WD.get(S.wonderRun.key).name}. You'd lose half the cost.`, "info");
+  }
+  function wonderNuked(k) {
+    for (const w of WD.list) {
+      if (wonderAt(w.key) !== k) continue;
+      S.wonders[w.key] = { gone: true, at: k };
+      log(`The ${w.name} was destroyed.`, "bad");
+    }
+  }
+  function wonderTick(dt) {
+    const run = S.wonderRun;
+    if (run && !mine(run.at)) { // the country it was going up in was lost: the builders fled, and the cost comes back
+      S.wonderRun = null;
+      S.gold += WD.cost.gold; S.supplies += WD.cost.supplies;
+      feedback(`You lost the country the ${WD.get(run.key).name} was going up in. The work stopped and the cost came back.`, "bad");
+      paint(); updatePanel();
+    }
+    // a wonder changes hands with its country
+    for (const w of WD.list) {
+      const s = S.wonders[w.key];
+      if (!s || s.gone) continue;
+      const o = S.owner[s.at] || null;
+      if (o === (s.holder || null)) continue;
+      s.holder = o;
+      log(o === "p" ? `You hold the ${w.name} now.` : o ? `${rivalName(o)} holds the ${w.name} now.` : `The ${w.name} stands in unclaimed land now.`, o === "p" ? "ok" : "bad");
+    }
+    // the Great Library's hint tokens
+    const every = wfx().hintEvery, D = DIFF[S.diff];
+    if (every) {
+      S.libClock = (S.libClock || 0) + dt;
+      if (S.libClock >= every) { S.libClock -= every; if (S.hints < D.hintMax) { S.hints++; log(`The ${WD.get("library").name} sent you a hint token.`); } }
+    }
+  }
+
 
   // ---------- win / lose ----------
   function checkWin() {
@@ -5068,9 +5906,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       <div><dt>Waters charted</dt><dd>${st.charted}</dd></div>
       <div><dt>Invasions held</dt><dd>${st.defended}</dd></div>
       <div><dt>Lands lost</dt><dd>${st.lost}</dd></div></dl>`;
-    $("#end-btns").innerHTML = `<button class="primary" data-go="title">New campaign</button><button data-go="practice">Practice test</button><button class="ghost" data-go="atlas">Atlas</button>`;
+    lastRun = S.replay ? { rep: S.replay, t1: S.t, area: [...camp.countries], title: `Replay: ${CAMPAIGNS[S.campaign].name}, ${DIFF[S.diff].name}${S.war ? ", World War" : ""}` } : null;
+    $("#end-btns").innerHTML = `<button class="primary" data-go="title">New campaign</button>${lastRun && window.Replay ? `<button data-go="replay">Watch the replay</button>` : ""}<button data-go="practice">Practice test</button><button class="ghost" data-go="atlas">Atlas</button>`;
     mode = "title";
     warOff();
+    WD.clear(map);
     show("scr-end");
   }
 
@@ -5100,12 +5940,14 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       S.hintClock += dt * offices;
       if (S.hintClock >= D.officeEvery) { S.hintClock -= D.officeEvery; if (S.hints < D.hintMax) { S.hints++; log("Your Map Office drew up a new hint."); } }
     }
+    wonderTick(dt);
     if (event) { if (S.t >= event.until) failEvent("Too slow. "); }
     else if (S.queue.length) {
       const ev = S.queue.shift();
       const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
       if (still) startEvent(ev);
     }
+    spyTick();
     if (S.t >= S.nextReview) { scheduleReview(); S.nextReview = S.t + rand(...D.review); }
     for (const rv of S.rivals) {
       if (!rv.alive) continue;
@@ -5143,6 +5985,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     for (const k in s.owner) if (s.owner[k] === "p" && s.happy[k] == null) s.happy[k] = ECON.happyStart;
     // saves from before World War are classic campaigns
     s.war = s.war === true;
+    s.wonders = s.wonders || {}; s.wonderCd = s.wonderCd || {}; s.wonderRun = s.wonderRun || null;
     if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; }
     return s;
   }
@@ -5151,9 +5994,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!$("#scr-atlas").hidden) return closeAtlas();
-      if (mode === "world") return WM().onEmpty();
+      if (mode === "world") return WM().escKey ? WM().escKey() : WM().onEmpty();
       if (mode === "campaign") {
-        if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
+        if (S && S.wonderRun && !event) { wonderEsc(); return; }
+        if (spyRun && !event) spyStop();
+        else if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
         else if (pend) { pend = null; updatePanel(); feedback("Building called off.", "info"); }
         else if (nukeRun) { nukeRun = null; updatePanel(); feedback("Launch called off.", "info"); }
         else if (strike) { strike = null; updatePanel(); feedback("Air strike called off.", "info"); }
@@ -5233,6 +6078,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     ui.hint.hidden = true;
     ui.skip.hidden = false;
     P = { queue: shuffle([...keys]), idx: 0, right: [], wrong: [], wait: false };
+    WD.clear(map);
     buildJump();
     for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", "data-sel": false, "data-src": false, "data-flash": false, "data-fort": false, "data-mood": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
@@ -5397,6 +6243,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (go === "practice") { document.body.classList.remove("practicing"); mode = "title"; show("scr-practice"); }
     if (go === "atlas") { atlasReturn = "scr-end"; openAtlas(); }
     if (go === "retry") startPractice(JSON.parse($("#end-btns").dataset.retry || "[]"));
+    if (go === "replay" && lastRun && window.Replay) {
+      window.Replay.open(lastRun.rep, { clock: "game", t1: lastRun.t1, area: lastRun.area, title: lastRun.title,
+        note: lastRun.rep.t0 > 0 ? "This game was saved before replays were recorded, so it starts from when the game was loaded." : "" });
+    }
   });
 
   // shared pieces for world.js (multiplayer)
@@ -5411,6 +6261,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       fest = null; pend = null;
       syncAutoFill(); // hidden until a prompt asks for it again
       warOff(); // the shared world draws its own armies
+      WD.clear(map); // and its own wonders
       for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
       $("#alert").hidden = true;
       $("#paused-veil").hidden = true;
@@ -5421,6 +6272,15 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       newCampaign("training", "easy");
       feedback("Training: follow the Simulation 00 box.", "info");
+    },
+    // study modes in src/study.js ("find"): the same clean slate the practice test starts from
+    practiceItems,
+    studyMode(m) {
+      if (mode === "world") WM().leave();
+      this.setMode(m);
+      event = null; bonus = false; sel = null; clearTrouble();
+      $("#players").hidden = true;
+      ui.panel.hidden = true;
     },
     quitTraining() {
       if (!S || !S.training) return toTitle();
@@ -5453,7 +6313,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   } else { toTitle(); window.Training && window.Training.offer(); }
 
   // test hook for automated checks (no effect on play)
-  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
+  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, get spy() { return spyRun; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
     // World War: the state, and ways to force things for testing
     get war() { return S && S.war ? { armies: S.armies, battles: S.battles, gar: S.gar, order, moving } : null; },
     garOf: (k) => garOf(k),
@@ -5471,6 +6331,283 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     // run the game forward by `secs` game seconds in 0.2 s ticks, as if unpaused
     advance(secs) { for (let t = 0; t < secs && S && !S.over; t += 0.2) step(0.2); },
   };
+})();
+
+</script>
+<script>
+// The end-of-game replay: who held which country over the whole game, played back in about 25 seconds.
+// Solo campaigns record into S.replay (src/game.js); the shared world's server records each simulation and
+// serves it at GET /api/replay (the last finished one) and GET /api/replay?live=1 (the one going on now).
+//
+// A replay is { start: {country: owner}, owners: {id: {name, color}}, events: [[time, country, owner|null|"x"]] },
+// where "x" is land wiped out by a nuke. Solo times are game seconds; the server's are milliseconds after t0.
+(function () {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const N = () => window.NC;
+  const pad = (n) => String(n).padStart(2, "0");
+  const mmss = (s) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+  const WHOLE = 25; // real seconds for the whole game at 1x (a very short game plays at its own speed, 4 s at least)
+  const WASTE = "#1d1a16"; // nuked land, as on the game map
+  const LEGEND_MAX = 12; // rows before the rest are summed up
+
+  let rmap = null; // the replay's own WorldMap, made the first time it opens
+  let R = null;    // the replay being shown
+  let raf = 0, lastFrame = 0, back = null;
+
+  const el = {
+    get scr() { return $("#scr-replay"); }, get title() { return $("#rp-title"); }, get play() { return $("#rp-play"); },
+    get scrub() { return $("#rp-scrub"); }, get clock() { return $("#rp-clock"); }, get legend() { return $("#rp-legend"); },
+    get note() { return $("#rp-note"); }, get speeds() { return $("#rp-speed"); },
+  };
+
+  // ---------- building the timeline ----------
+  // Long quiet stretches (a paused class, a lunch break) are squeezed to `gap`, so the replay spends its time on
+  // the fighting. The clock still shows the real time.
+  function prepare(rep, opts) {
+    const keys = new Set(rmap.countryKeys);
+    const area = opts.area ? new Set(opts.area.filter((k) => keys.has(k))) : keys;
+    const day = opts.clock === "day";
+    const rel = (t) => Math.max(0, day ? t / 1000 : t - (rep.t0 || 0));
+    const evs = (rep.events || []).filter((e) => area.has(e[1])).map(([t, k, o], i) => ({ r: rel(t), k, o: o || null, i }))
+      .sort((a, b) => a.r - b.r || a.i - b.i);
+    const end = rep.t1 != null ? Math.max(0, day ? (rep.t1 - rep.t0) / 1000 : rep.t1 - (rep.t0 || 0)) : 0;
+    const total = Math.max(end, evs.length ? evs[evs.length - 1].r : 0);
+    const gap = Math.max(60, total / 10);
+    // knots: play time -> real time, straight lines between them
+    const KP = [0], KR = [0];
+    let p = 0, r = 0;
+    for (const e of evs) {
+      p += Math.min(e.r - r, gap); r = e.r;
+      e.p = p;
+      if (KR[KR.length - 1] !== r) { KP.push(p); KR.push(r); }
+    }
+    p += Math.min(total - r, gap);
+    if (KR[KR.length - 1] !== total) { KP.push(p); KR.push(total); }
+    const D = evs.length ? Math.max(p, 1) : 0;
+    const start = {};
+    for (const k in rep.start || {}) if (area.has(k) && rep.start[k]) start[k] = rep.start[k];
+    return { rep, opts, area, evs, D, KP, KR, total, start, day, t0: rep.t0 || 0, len: Math.min(WHOLE, Math.max(4, D)),
+      pos: 0, idx: 0, cur: new Map(), counts: new Map(), dirty: new Set(), legendDirty: true, legendAt: 0,
+      playing: false, speed: 1, dragging: false, resumeAfterDrag: false };
+  }
+  function realAt(pos) {
+    const { KP, KR } = R;
+    if (KP.length < 2) return KR[0] || 0;
+    let lo = 0, hi = KP.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (KP[mid] <= pos) lo = mid; else hi = mid; }
+    const span = KP[hi] - KP[lo];
+    return span > 0 ? KR[lo] + (KR[hi] - KR[lo]) * Math.min(1, Math.max(0, (pos - KP[lo]) / span)) : KR[hi];
+  }
+
+  // ---------- state at a point in time ----------
+  function count(o, d) { if (o) R.counts.set(o, (R.counts.get(o) || 0) + d); }
+  function rewind() {
+    R.cur = new Map(); R.counts = new Map(); R.idx = 0;
+    for (const k of R.area) R.dirty.add(k);
+    for (const k in R.start) { R.cur.set(k, R.start[k]); count(R.start[k], 1); }
+    R.legendDirty = true;
+  }
+  function apply(e) {
+    const was = R.cur.get(e.k) || null;
+    if (was === e.o) return;
+    count(was, -1); count(e.o, 1);
+    if (e.o) R.cur.set(e.k, e.o); else R.cur.delete(e.k);
+    R.dirty.add(e.k);
+    R.legendDirty = true;
+  }
+  function seek(pos) {
+    pos = Math.max(0, Math.min(R.D, pos));
+    if (R.idx > 0 && R.evs[R.idx - 1].p > pos) rewind();
+    while (R.idx < R.evs.length && R.evs[R.idx].p <= pos) apply(R.evs[R.idx++]);
+    R.pos = pos;
+  }
+
+  // ---------- drawing ----------
+  const who = (o) => (R.rep.owners || {})[o] || { name: "Unknown", color: "#888" };
+  function paintMap() {
+    for (const k of R.dirty) {
+      const o = R.cur.get(k) || null;
+      rmap.setCountry(k, {
+        "data-rp": o === "x" ? "x" : o ? "own" : "free",
+        style: o === "x" ? `fill:${WASTE}` : o ? `fill:${who(o).color || "#888"}` : null,
+      });
+    }
+    R.dirty.clear();
+  }
+  function paintLegend(force) {
+    const now = performance.now();
+    if (!R.legendDirty || (!force && now - R.legendAt < 120)) return;
+    R.legendDirty = false; R.legendAt = now;
+    const ids = Object.keys(R.rep.owners || {}).filter((id) => id !== "x");
+    for (const id of R.counts.keys()) if (id !== "x" && !ids.includes(id)) ids.push(id);
+    const rows = ids.map((id) => ({ id, n: R.counts.get(id) || 0, ...who(id) }))
+      .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const shown = rows.slice(0, LEGEND_MAX), rest = rows.slice(LEGEND_MAX);
+    const waste = R.counts.get("x") || 0;
+    const row = (color, name, n, cls = "") => `<div class="rp-row${n ? "" : " off"}${cls}"><i style="background:${esc(color)}"></i><span class="rp-n">${esc(name)}</span><b>${n}</b></div>`;
+    el.legend.innerHTML = `<div class="rp-lh">Countries held</div>`
+      + (rows.length ? shown.map((r) => row(r.color || "#888", r.name, r.n)).join("") : `<p class="sub">Nobody held any land.</p>`)
+      + (rest.length ? `<div class="rp-row rp-more"><span class="rp-n">${rest.length} more</span><b>${rest.reduce((a, r) => a + r.n, 0)}</b></div>` : "")
+      + (waste ? row(WASTE, "Wasteland", waste, " rp-waste") : "");
+  }
+  function paintBar() {
+    const real = realAt(R.pos);
+    let text;
+    if (R.day) {
+      const at = (s) => new Date(R.t0 + s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+      text = `${at(real)}<small>${at(0)} to ${at(R.total)}</small>`;
+    } else {
+      text = `${mmss(R.t0 + real)}<small>game time, of ${mmss(R.t0 + R.total)}</small>`;
+    }
+    el.clock.innerHTML = text;
+    if (!R.dragging) el.scrub.value = R.D ? Math.round((1000 * R.pos) / R.D) : 1000;
+    el.play.textContent = R.playing ? "Pause" : R.D && R.pos >= R.D ? "Play again" : "Play";
+  }
+  function paint(force) { paintMap(); paintLegend(force); paintBar(); }
+
+  // ---------- playing ----------
+  function frame(now) {
+    raf = 0;
+    if (!R) return;
+    const dt = Math.min(1, (now - lastFrame) / 1000); // slow devices still finish in about the same time
+    lastFrame = now;
+    if (R.playing && !R.dragging) {
+      seek(R.pos + (dt * R.D * R.speed) / R.len);
+      if (R.pos >= R.D) R.playing = false;
+    }
+    paint();
+    if (R.playing) loop();
+  }
+  function loop() { if (!raf) { lastFrame = performance.now(); raf = requestAnimationFrame(frame); } }
+  function setPlaying(on) {
+    if (!R || !R.D) return;
+    if (on && R.pos >= R.D) { rewind(); seek(0); }
+    R.playing = on;
+    if (on) loop(); else paint(true);
+  }
+  function setSpeed(s) {
+    if (!R) return;
+    R.speed = s;
+    for (const b of el.speeds.querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.s) === s);
+  }
+
+  // ---------- open and close ----------
+  function ensureMap() {
+    if (rmap) return;
+    rmap = WorldMap($("#replay-map"), { waters: false });
+    for (const k of rmap.countryKeys) rmap.setCountry(k, { "data-rp": "free" });
+  }
+  // rep: the replay; opts: { title, clock: "game" | "day", area: [countries in play] or null, t1 }
+  function open(rep, opts = {}) {
+    if (!rep) return;
+    ensureMap();
+    stop();
+    rep = { ...rep, t1: opts.t1 ?? rep.t1 };
+    R = prepare(rep, opts);
+    for (const k of rmap.countryKeys) if (!R.area.has(k)) rmap.setCountry(k, { "data-rp": "out", style: null });
+    el.title.textContent = opts.title || "Replay";
+    const notes = [];
+    if (!R.evs.length) notes.push("Nothing changed hands, so there is nothing to play.");
+    if (opts.note) notes.push(opts.note);
+    if (rep.cut) notes.push("The recording stopped at 20,000 changes of hands, so the end of the game is missing.");
+    el.note.textContent = notes.join(" ");
+    el.note.hidden = !notes.length;
+    el.play.disabled = !R.D; el.scrub.disabled = !R.D;
+    for (const b of el.speeds.querySelectorAll("button")) b.disabled = !R.D;
+    setSpeed(1);
+    rewind();
+    seek(R.D ? 0 : R.D);
+    const vis = [...document.querySelectorAll(".screen")].find((s) => !s.hidden && s.id !== "scr-replay");
+    back = vis ? vis.id : null;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    N().show("scr-replay");
+    if (opts.area && R.area.size) rmap.fitBounds(rmap.boundsOf([...R.area]), { pad: 0.08, maxZoom: 5 });
+    else rmap.reset();
+    paint(true);
+    if (R.D) setTimeout(() => R && R.rep === rep && setPlaying(true), 500); // a moment to see where it starts
+  }
+  function stop() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    if (R) R.playing = false;
+  }
+  function close() {
+    if (!R) return;
+    stop();
+    R = null;
+    N().show(back);
+    back = null;
+  }
+  const isOpen = () => !!R && !el.scr.hidden;
+
+  // ---------- the shared world ----------
+  async function openServer(live, btn) {
+    const label = btn && btn.innerHTML;
+    if (btn) { btn.disabled = true; btn.firstChild.textContent = "Loading the replay..."; }
+    let d = null;
+    try { d = await (await fetch("/api/replay" + (live ? "?live=1" : ""), { cache: "no-store" })).json(); } catch { d = null; }
+    if (btn) { btn.disabled = false; btn.innerHTML = label; }
+    if (!d || !d.ok) { // say so on the button itself: the game's message line is hidden behind these screens
+      const msg = d && d.msg ? d.msg : "Can't reach the world server for the replay.";
+      if (btn) { btn.firstChild.textContent = msg; setTimeout(() => { btn.innerHTML = label; }, 3500); }
+      else if (N().feedback) N().feedback(msg, "bad");
+      return;
+    }
+    const rp = d.replay;
+    const other = d.map && d.map !== window.MAPSET;
+    open(rp, {
+      clock: "day",
+      title: live ? `Simulation ${pad(rp.sim)} so far` : `Replay of simulation ${pad(rp.sim)}`,
+      note: other ? "This simulation was played on the other map, so some countries aren't shown." : "",
+    });
+  }
+  // the title screen's link to the last finished simulation (called by world.js after it asks the server)
+  function offerLast(sim) {
+    const b = $("#btn-replay-last");
+    if (!b) return;
+    b.hidden = !sim;
+    if (sim) $("#replay-last-info").textContent = `Simulation ${pad(sim)}, sped up`;
+  }
+
+  // ---------- controls ----------
+  document.addEventListener("DOMContentLoaded", wire);
+  if (document.readyState !== "loading") wire();
+  let wired = false;
+  function wire() {
+    if (wired || !el.scr) return;
+    wired = true;
+    el.play.addEventListener("click", () => R && setPlaying(!R.playing));
+    el.speeds.addEventListener("click", (e) => { const b = e.target.closest("button[data-s]"); if (b) setSpeed(Number(b.dataset.s)); });
+    $("#rp-close").addEventListener("click", close);
+    const scrub = el.scrub;
+    scrub.addEventListener("pointerdown", () => { if (!R) return; R.dragging = true; });
+    const release = () => { if (!R || !R.dragging) return; R.dragging = false; paint(true); if (R.playing) loop(); };
+    scrub.addEventListener("pointerup", release);
+    scrub.addEventListener("pointercancel", release);
+    scrub.addEventListener("change", release);
+    scrub.addEventListener("input", () => {
+      if (!R || !R.D) return;
+      seek((Number(scrub.value) / 1000) * R.D);
+      if (R.pos >= R.D && R.playing && !R.dragging) R.playing = false;
+      paint(true);
+    });
+    $("#btn-replay-last")?.addEventListener("click", (e) => openServer(false, e.currentTarget));
+  }
+  // Space plays and pauses, Esc closes; this runs before the game's own keys
+  window.addEventListener("keydown", (e) => {
+    if (!isOpen()) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); close(); }
+    else if (e.key === " " || e.code === "Space") {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) setPlaying(!R.playing);
+    }
+  }, true);
+  // a button focused by a click would also take the Space as a click of its own
+  window.addEventListener("keyup", (e) => { if (isOpen() && (e.key === " " || e.code === "Space")) e.preventDefault(); }, true);
+
+  window.Replay = { open, close, openServer, offerLast, isOpen, get state() { return R; } }; // state: for tests
 })();
 
 </script>
@@ -5539,6 +6676,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const r = await fetch("/api/hello", { cache: "no-store", signal: ctl.signal });
       const d = await r.json();
       st.textContent = d.ok ? `${d.online} online` : "needs a host";
+      if (window.Replay) window.Replay.offerLast(d.ok && d.lastReplay); // the title's link to the last simulation's replay
       return d.ok ? d : null;
     } catch {
       st.textContent = "needs a host";
@@ -5601,6 +6739,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     $("#s-waters-t").textContent = "/" + Object.keys(N.WATERS).length;
     sel = null; pub = null; mySieges = {}; shownSiege = null; lastLogT = Date.now() - 60e3; troubles = {}; clearTrouble();
     pendingFrom = null; myBattles = {}; myArmies = {}; seenArmies = new Set(); seenFights = new Set(); alertKey = null;
+    spyAtShown = null; spyNoteT = Date.now() - 60e3; spyRingsSeen = new Map();
     N.buildJump();
     map.reset();
     feedback(`Welcome, ${r.name}.`, "info");
@@ -5639,8 +6778,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     $("#btn-ally").hidden = true;
     $("#doom").hidden = true;
     $("#nuke").hidden = true;
+    tradeClear();
     document.body.classList.remove("doom");
     if (warView) warView.clear();
+    WONDERS.clear(map);
     warBadge.hidden = true;
     warBadge.title = soloTitle;
     document.body.classList.remove("war");
@@ -5910,7 +7051,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const b = battleAt(k);
       if (b && b.att === myId) h += `<p class="sub">They'll join your battle there.</p>`;
       else {
-        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) });
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) });
         h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
@@ -5944,7 +7085,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
-      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
@@ -5953,7 +7094,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital needs ${need} troops.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}</p>`;
       }
       h += battleHTML(k) + armiesHTML(k);
-      h += moodHTML(k, p);
+      h += moodHTML(k, p) + wonderCardW(k);
       h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
         : `<button class="wide" data-movefrom="${k}" ${g >= 2 && !battleAt(k) ? "" : "disabled"}>Move troops from here</button>`;
       if (p && p.home === k) h += techHTMLW(k);
@@ -5977,7 +7118,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>`;
+      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>` + spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "If it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
@@ -6008,7 +7149,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
-        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${c.secs} s`}</span></button>`;
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${WONDERS.researchSecs(c.secs, myWonders())} s`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;
@@ -6042,6 +7183,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const oc = !sel && myClashes().find(canRallyClash);
     if (oc) return `<b>Clash:</b> your troops met ${player(clashSide(oc) === "a" ? oc.def : oc.att)?.name || "an enemy"}'s on the way. Name ${clashPlace(oc)} where they're fighting to rally them.`;
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (spyRunW()) return spyPromptW();
+    if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -6055,6 +7198,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const p = myPlayer(), g = pub.garrison[p.home] || 0;
       return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and bring troops in, or rebellions will spread.`;
     }
+    if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
     if (!sel || sel.type === "alliance") return "World War: click a lit country to send an army there, or one of yours to move troops.";
     const k = sel.key;
     if (sel.type === "water") {
@@ -6172,11 +7316,13 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         "data-sel": sel && sel.type === "country" && sel.key === k,
         "data-src": !!(war() && sel && sel.type === "country" && sel.key !== k && (sel.src === k || (sel.extra || []).includes(k) || (sel.stops || []).includes(k)) && mine(k)),
         "data-siege": s || battleAt(k) ? "1" : false,
-        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : false,
+        "data-flash": (def && def.country === k) || (wb && wb.country === k) || (!wb && inc && inc.to === k) ? "siege" : rv && rv.country === k ? "unrest" : wRun() && wRun().now === k ? "wonder" : false,
         "data-fort": o && fac(k).fort ? "1" : false,
         "data-mood": o !== myId ? false : rv && rv.country === k ? "revolt" : happy(k) < 30 ? "angry" : false,
       });
     }
+    WONDERS.draw(map, WONDERS.list.filter((w) => wonderAtW(w.key)).map((w) => ({ key: w.key, at: wonderAtW(w.key) })), wRun() ? wRun().now : null);
+    wonderWatch();
     for (const w of window.WATER_ROWS) {
       map.setWater(w.key, {
         "data-state": charted().includes(w.key) ? "charted" : canChart(w.key) ? "chartable" : "unknown",
@@ -6229,10 +7375,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (meRow && !shown.includes(meRow)) shown = [...shown.slice(0, 11), meRow];
     const more = total - shown.length;
     $("#players").innerHTML = `<div class="pl-h">Players ${onlineN} online, ${total} in all</div>` + shown.map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}" data-pid="${r.id}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span>${tradeRowBtn(r)}<span class="pc">${r.lands}</span></div>`).join("") +
       (more > 0 ? `<div class="pl-more">and ${more} more</div>` : "") +
       `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
       `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
+    spyDraw();
 
     // log
     for (const e of pub.log) if (e.t > lastLogT) { lastLogT = e.t; N.log(e.text); }
@@ -6372,6 +7519,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     ui.prompt.innerHTML = prompt();
     N.syncAutoFill();
     panel();
+    tradeDraw();
   }
   setInterval(() => { if (active && pub) render(); }, 400);
 
@@ -6381,6 +7529,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const def = defending();
     if (def) return def.defender === myId ? "<b>Siege:</b> name the flashing country." : "<b>Ally under siege:</b> name the flashing country to help.";
     if (myRevolt()) return `<b>${myRevolt().rebellion ? "Rebellion" : "Revolt"}:</b> name the flashing country before it breaks away.`;
+    if (spyRunW()) return spyPromptW();
+    if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
     if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
@@ -6389,6 +7539,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         ? `${lead}Type this country's name to start your empire here.`
         : `${lead}Pick a starting country: click any unclaimed one.`;
     }
+    if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
     if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
       const p = myPlayer(), g = pub.garrison[p.home] || 0;
       return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and move troops in, or rebellions will spread.`;
@@ -6408,7 +7559,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k])} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
+      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k] * spyCutW(pub.owner[k]))} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
     }
     return armyBlock() || `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).${armyRisk()}`;
   }
@@ -6422,7 +7573,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   function panel() {
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     if (panelHeld && !ui.panel.hidden && panelSig) return;
-    const html = panelHTML();
+    const html = panelHTML() + tradeLink() + wonderExtraW();
     if (html !== panelSig) {
       const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
       panelSig = html;
@@ -6433,6 +7584,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     ui.panel.hidden = false;
   }
   function panelHTML() {
+    if (sel.trade && tradeForm) return tradeHTML();
     if (sel.type === "alliance") return allianceHTML();
     const k = sel.key;
     if (sel.type === "water") {
@@ -6445,13 +7597,13 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       const d = defending(), rv = myRevolt();
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
-      let h = `<h3>${hide || nameToBuild() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       if (p && p.home === k && me) {
         const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
         h += `<p class="sub${weakCap ? " warn" : ""}">Capital garrison ${g} of ${need} needed.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}${p.lands >= ECON.capitalOpenAt ? " Others can besiege your capital now. If it falls, far-off land breaks away." : ""}</p>`;
       }
-      h += moodHTML(k, p);
+      h += moodHTML(k, p) + wonderCardW(k);
       h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
       for (const t in FAC) {
@@ -6477,9 +7629,10 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops${spyRingW(o) ? ", less 20% for your spy ring" : ""}.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
       if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
+      h += spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
@@ -6495,7 +7648,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
     const weak = me && me.capitalWeak;
     const pl = ECON.levelOf(fac(k), "plaza");
-    const t = ECON.target({ plaza: pl, hops, over, short, weak });
+    const t = Math.min(100, ECON.target({ plaza: pl, hops, over, short, weak }) + WONDERS.effects(myWonders()).happy);
     const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", pl > 1 ? `a level ${pl} Plaza` : pl ? "a Plaza" : "",
       over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
@@ -6512,6 +7665,9 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!active || !sel) return;
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.wonder) return wonderStartW(b.dataset.wonder);
+    if (b.dataset.wonderStop !== undefined) return wonderGiveUp();
+    if (wRun() && (b.dataset.build || b.dataset.act === "festival" || b.dataset.weapon)) return feedback(`Finish the ${WONDERS.get(wRun().key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build && nameToBuild()) { // study map: building takes the country's name too
       sel = { type: "country", key: sel.key, build: b.dataset.build };
       feedback(`Type the country's name to ${buildWord(sel.key, sel.build)}.`, "info");
@@ -6537,6 +7693,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
       r = await move("allyLeave");
     }
     else if (d.tech) r = await move("research", { tech: d.tech });
+    else if (d.spy) { r = await move("spyStart", { country: d.spy }); if (r.ok) { snd("launch"); if (!N.coarse) ui.input.focus(); } }
+    else if (d.spyStop !== undefined) r = await move("spyStop");
     else if (d.weapon === "strike") { sel = { type: "country", key: sel.key, strike: true }; feedback("Name the country to send the bombers.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
     else if (d.weapon === "nuke") { nukeCount = 0; r = await move("nukeStart", { country: sel.key, silver: Mastery.level(sel.key) >= TECH.nuke.silver }); if (r.ok) { snd("raid"); if (!N.coarse) ui.input.focus(); } }
     else if (d.weapon === "stop") r = await move("nukeStop");
@@ -6590,6 +7748,94 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   ui.panel.addEventListener("submit", (e) => { // Enter in the alliance name box
     e.preventDefault();
     ui.panel.querySelector("[data-create]")?.click();
+  });
+
+  // ---------- spies (rules in src/data/spies.js, checked by the server) ----------
+  // Send a spy into another player's land (not an ally's) and name the places around it that the server asks for,
+  // one at a time. All right: a spy ring with their numbers in a Spy report, and a 20% edge against them.
+  const SPY = window.SPY;
+  const spyRunW = () => (me && me.spy && me.spy.run) || null;
+  const spyRingW = (pid) => (me && me.spy && pid ? me.spy.rings.find((r) => r.id === pid && r.until > now()) : null) || null;
+  const spyCutW = (pid) => (spyRingW(pid) ? SPY.cut : 1);
+  const spyBoostW = (pid) => (spyRingW(pid) ? SPY.boost : 1);
+  let spyAtShown = null, spyNoteT = Date.now(), spyRingsSeen = new Map(); // what's been shown already
+  function spyReportHTML(pid) {
+    const r = spyRingW(pid), d = player(pid);
+    if (!r) return "";
+    const left = Math.max(0, (r.until - now()) / 1000), R = r.report;
+    let h = `<div class="tech-busy"><span>Spy ring: ${fmtS(Math.ceil(left))} left</span><i style="width:${(100 * left) / SPY.ringSecs}%"></i></div>` +
+      `<p class="sub"><b>Spy report on ${esc(d?.name || "?")}:</b> ${R.gold} gold, ${R.troops} troops, ${R.supplies} supplies, morale ${R.morale}, ${R.lands} ${R.lands === 1 ? "country" : "countries"}.</p>`;
+    if (R.tech) {
+      const done = TECH.list.filter((t) => R.tech[t.key]).map((t) => `${t.name}${t.max > 1 ? " " + R.tech[t.key] : ""}`);
+      h += `<p class="sub">Research: ${done.length ? done.join(", ") : "nothing yet"}${R.busy ? `. Working on ${TECH.get(R.busy).name}` : ""}.</p>`;
+    }
+    return h + `<p class="sub">${war() ? "Your armies fight 20% harder against them." : "Sieges on their land cost 20% less."}</p>`;
+  }
+  // the spy card on another player's land: send one, the spy at work, or the report
+  function spyHTMLW(k) {
+    const o = pub.owner[k], d = player(o);
+    if (!o || o === myId || isAlly(o) || !myLands().length || !me || !me.spy) return "";
+    const run = spyRunW(), h = `<div class="war-order"><div class="wo-h">Spies</div>`;
+    if (run && run.owner === o) return h + `<p class="sub">Your spy is in ${esc(d?.name || "their")}'s land: ${run.i} of ${run.n} places named.</p><button class="wide" data-spy-stop>Call the spy home<small>The ${SPY.gold} gold is spent either way</small></button></div>`;
+    if (spyRingW(o)) return h + spyReportHTML(o) + `</div>`;
+    const caught = me.spy.caught[o] ? Math.ceil((me.spy.caught[o] - now()) / 1000) : 0, p = myPlayer();
+    const why = run ? "Your other spy is still at work." : caught > 0 ? `${esc(d?.name || "They")} caught your last spy. Try again in ${caught} s.` : p && p.gold < SPY.gold ? `Needs ${SPY.gold} gold.` : "";
+    return h + `<button class="wide" data-spy="${k}" ${why ? "disabled" : ""}>Send a spy (${SPY.gold} gold)<small>${why || `Name up to ${SPY.names} places around this country, one at a time. All right: a spy ring on ${esc(d?.name || "them")} for ${SPY.ringSecs / 60} minutes. One wrong: the spy is caught and they're told.`}</small></button></div>`;
+  }
+  function spyPromptW() {
+    const run = spyRunW();
+    if (!run) return null;
+    return `<b>Spy in ${esc(player(run.owner)?.name || "their")}'s land:</b> name the highlighted ${WATERS[run.at] ? "water" : "neighbour"} (${run.i + 1} of ${run.n}). No hints.`;
+  }
+  async function spySubmit(text) {
+    const r = await move("spyName", { answer: text });
+    if (r.grade) handleGrade(r.grade);
+    if (r.grade && r.grade.typed && PLACES[r.grade.typed]) map.ping(N.placeXY(r.grade.typed), `${PLACES[r.grade.typed].name} is here`, "other", 3000);
+    if (r.caught && r.at) { snd("lost"); map.ping(N.placeXY(r.at), PLACES[r.at].name, "reveal", 3500); }
+    else snd(r.ring ? "held" : r.ok ? "claim" : "wrong");
+    if (r.ring) N.log(`Your spy ring on ${player(r.ring)?.name || "them"} is running.`, "ok");
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    render();
+  }
+  // each update: light up the place the spy has to name, tell me about spies caught in my land, and rings that end
+  function spyDraw() {
+    const run = spyRunW(), at = run ? run.at : null;
+    if (at) { if (WATERS[at]) map.setWater(at, { "data-state": "target" }); else map.setCountry(at, { "data-state": "target" }); }
+    if (at !== spyAtShown) {
+      spyAtShown = at;
+      if (at && WATERS[at]) map.ensureVisible(at, true);
+      else if (at) { map.focusCountry(at, { pad: 3, minZoom: 1.5, maxZoom: 5 }); map.raise(at); }
+    }
+    if (!me || !me.spy) return;
+    for (const n of me.spy.notes) {
+      if (n.t <= spyNoteT) continue;
+      spyNoteT = n.t;
+      const where = !COUNTRIES[n.k] ? "your land" : mine(n.k) && !nameToBuild() ? COUNTRIES[n.k].name : "your land";
+      N.log(`A spy from ${n.from} was caught in ${where}.`, "bad");
+      feedback(`A spy from ${esc(n.from)} was caught in ${where}.`, "bad");
+      if (COUNTRIES[n.k]) map.ping(N.placeXY(n.k), "", "reveal", 2600);
+    }
+    const live = new Map(me.spy.rings.filter((r) => r.until > now()).map((r) => [r.id, r]));
+    for (const [id] of spyRingsSeen) if (!live.has(id)) N.log(`Your spy ring on ${player(id)?.name || "a player"} has ended.`);
+    spyRingsSeen = live;
+    // the players list: spied players get a mark, and clicking them shows their land with the report
+    for (const row of document.querySelectorAll("#players .pl[data-pid]")) {
+      const r = live.get(row.dataset.pid);
+      if (!r) continue;
+      row.dataset.spied = "1";
+      row.style.cursor = "pointer";
+      row.title = "Spy report: click to see it";
+      row.querySelector(".pn")?.insertAdjacentHTML("beforeend", `<small class="pa">spied ${fmtS(Math.ceil((r.until - now()) / 1000))}</small>`);
+    }
+  }
+  $("#players").addEventListener("click", (e) => {
+    const row = active && !e.target.closest("[data-trade-with]") && e.target.closest(".pl[data-spied]");
+    if (!row || !pub) return;
+    const pid = row.dataset.pid, d = player(pid);
+    const k = d && d.home && pub.owner[d.home] === pid ? d.home : Object.keys(pub.owner).find((c) => pub.owner[c] === pid);
+    if (!k) return;
+    map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    select("country", k);
   });
 
   // ---------- alliances ----------
@@ -6665,8 +7911,9 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     markSeen(e.at);
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     myBattles = {}; myArmies = {}; pendingFrom = null;
-    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go");
+    const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go"), rp = $("#nuke-replay");
     box.hidden = false; go.hidden = true; out.textContent = "";
+    rp.hidden = true; rp.textContent = `Watch the replay of simulation ${pad(e.sim)}`;
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
@@ -6690,9 +7937,11 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
         await new Promise((r) => setTimeout(r, l ? 170 : 90));
       }
       go.hidden = false;
+      rp.hidden = !window.Replay;
       if (!N.coarse) go.focus();
     })();
   }
+  $("#nuke-replay").addEventListener("click", (e) => window.Replay && window.Replay.openServer(false, e.currentTarget));
   $("#nuke-go").addEventListener("click", () => {
     typing++;
     $("#nuke").hidden = true;
@@ -6712,6 +7961,119 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (!N.coarse) ui.input.focus();
   });
 
+  // ---------- regional wonders (rules in src/data/wonders.js; the server owns the challenge and checks each name) ----------
+  // pub.wonders: key -> { at } once built, { gone: true } once nuked. me.wonderRun: my challenge under way
+  // { key, at, now (the country to name), i, total }. me.wonders: the wonders I hold now.
+  const WD = window.WONDERS;
+  const onStudyList = (k) => !window.STUDY_KEYS || window.STUDY_KEYS.has(k);
+  const wonderSites = (key) => WD.sites(key, Object.keys(COUNTRIES), (k) => COUNTRIES[k].region, onStudyList);
+  const wonderAtW = (key) => { const w = pub && pub.wonders && pub.wonders[key]; return w && !w.gone ? w.at : null; };
+  const wRun = () => (me && me.wonderRun) || null;
+  const myWonders = () => (me && me.wonders) || [];
+  const wListWord = () => (window.MAPSET === "full" ? " on the study list" : "");
+  const regionName = (r) => (window.REGIONS.find((x) => x.key === r) || {}).name || r;
+  let runSeen = null, runAnswered = false, giveUpAt = 0;
+  function wonderWhyNotW(key, k) {
+    const w = WD.get(key), C = WD.cost, sites = wonderSites(key), s = pub.wonders && pub.wonders[key], p = myPlayer();
+    if (s) return s.gone ? `The ${w.name} was destroyed this simulation.` : `The ${w.name} is already built.`;
+    if (wRun()) return `Finish the ${WD.get(wRun().key).name} first.`;
+    if ((pub.wonderBusy || []).includes(key)) return `Someone else is building the ${w.name} right now.`;
+    const held = sites.filter(mine).length;
+    if (held < w.need) return `Hold ${w.need} countries in ${regionName(w.region)}${wListWord()} first. You hold ${held}.`;
+    const cd = me && me.wonderCd && me.wonderCd[key] ? Math.ceil((me.wonderCd[key] - now()) / 1000) : 0;
+    if (cd > 0) return `The builders are regrouping. Try again in ${cd} s.`;
+    if (!p || p.gold < C.gold) return `Needs ${C.gold} gold.`;
+    if (!me || me.supplies < C.supplies) return `Needs ${C.supplies} supplies.`;
+    return null;
+  }
+  // the card on my own country in a wonder's region
+  function wonderCardW(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !onStudyList(k) || !pub) return "";
+    const sites = wonderSites(w.key);
+    if (!sites.length) return "";
+    const fx = WD.effectText(w.key, { war: war() });
+    if (wonderAtW(w.key) === k) return `<div class="facs wonders"><div class="fac built wonder"><b>${w.name}</b><small>${fx}.</small><span>Built here</span></div></div>`;
+    if (pub.wonders && pub.wonders[w.key]) return wonderLineW(k);
+    const run = wRun();
+    if (run && run.key === w.key) return `<div class="facs wonders"><div class="fac wonder"><b>${w.name}</b><small>Under way: ${run.i} of ${run.total} named.</small><span></span></div><button class="wide" data-wonder-stop>Give up (half the cost is lost)</button></div>`;
+    const why = wonderWhyNotW(w.key, k), C = WD.cost;
+    return `<div class="facs wonders"><button class="fac wonder" data-wonder="${w.key}" ${why ? "disabled" : ""}><b>Wonder: ${w.name}</b><small>${fx}.</small>` +
+      `<small>Needs ${w.need} of the ${sites.length} countries in ${regionName(w.region)}${wListWord()} (you hold ${sites.filter(mine).length}). Then name all ${sites.length} in turn, with no hints. A wrong name ends it and loses half the cost.</small>` +
+      `${why ? `<small class="why">${why}</small>` : ""}<span>${C.gold} gold<br>${C.supplies} supplies</span></button></div>`;
+  }
+  // the region's wonder, under the panel of any other country there (never names the country it stands in)
+  function wonderLineW(k) {
+    const w = COUNTRIES[k] && WD.ofRegion(COUNTRIES[k].region);
+    if (!w || !pub || !wonderSites(w.key).length) return "";
+    const s = pub.wonders && pub.wonders[w.key];
+    let t;
+    if (!s) t = wRun() && wRun().key === w.key ? "you're building it" : (pub.wonderBusy || []).includes(w.key) ? "someone is building it now" : "not built yet";
+    else if (s.gone) t = "destroyed by a nuclear strike";
+    else {
+      const o = pub.owner[s.at];
+      t = o === myId ? "held by you" : o ? `held by ${esc(player(o)?.name || "someone")}` : "it stands in unclaimed land";
+      t += ". The marker on the map shows where";
+    }
+    return `<p class="sub wonder-line"><b>${w.name}</b>: ${t}.</p>`;
+  }
+  // what goes under the panel: the wonder line for any country that isn't mine (mine show the card instead)
+  const wonderExtraW = () => (sel && sel.type === "country" && !mine(sel.key) && !nukedW(sel.key) ? wonderLineW(sel.key) : "");
+  function wonderPromptW() {
+    const r = wRun();
+    return `<b>${WD.get(r.key).name}:</b> name the highlighted country (${r.i + 1} of ${r.total}). No hints. Esc twice to give up.`;
+  }
+  async function wonderStartW(key) {
+    const k = sel.key;
+    const r = await move("wonderStart", { wonder: key, country: k });
+    feedback(r.msg, r.ok ? "info" : "bad");
+    if (r.ok) {
+      snd("claim");
+      runAnswered = false; giveUpAt = 0;
+      sel = null;
+      const stage = $("#stage"), tall = stage.clientHeight > stage.clientWidth * 1.1;
+      map.fitBounds(map.boundsOf(wonderSites(key)), { pad: 0.08, maxZoom: 5, minZoom: tall ? 1.8 : 1 });
+      if (!N.coarse) ui.input.focus();
+    }
+    render();
+  }
+  async function wonderSubmit(text) {
+    const r = await move("wonderName", { answer: text });
+    if (r.grade) {
+      handleGrade(r.grade);
+      if (r.grade.typed && PLACES[r.grade.typed]) map.ping(N.placeXY(r.grade.typed), `${PLACES[r.grade.typed].name} is here`, "other", 3000);
+    }
+    if (r.revealKey) map.ping(N.placeXY(r.revealKey), r.reveal, "reveal", 4200);
+    if (r.wonderEnd || r.built) runAnswered = true;
+    if (r.ok && r.next && me && me.wonderRun) { me.wonderRun.now = r.next; me.wonderRun.i = r.count; } // don't wait for the next update
+    if (r.built) { me.wonderRun = null; snd("held"); }
+    else snd(r.ok ? "claim" : "lost");
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    render();
+  }
+  async function wonderGiveUp() {
+    const r = await move("wonderStop");
+    runAnswered = true;
+    if (r.ok === false && r.wonderEnd) snd("lost");
+    feedback(r.msg, r.wonderEnd ? "bad" : "info");
+    render();
+  }
+  // a challenge that ended without an answer of mine (the country was lost, or I was away too long)
+  function wonderWatch() {
+    const r = wRun();
+    if (r) { runSeen = r.key; return; }
+    if (runSeen && !runAnswered) feedback(`The ${WD.get(runSeen).name} challenge ended.`, "bad");
+    runSeen = null; runAnswered = false;
+  }
+  // Esc: twice to give up a challenge, otherwise deselect
+  function escKey() {
+    if (!active) return;
+    if (!wRun()) return onEmpty();
+    if (Date.now() - giveUpAt < 3000) { giveUpAt = 0; return wonderGiveUp(); }
+    giveUpAt = Date.now();
+    feedback(`Press Esc again to give up the ${WD.get(wRun().key).name}. You'd lose half the cost.`, "info");
+  }
+
   // ---------- input ----------
   function select(type, key) {
     sel = { type, key };
@@ -6724,6 +8086,7 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   }
   function onCountry(k, e) {
     if (!active) return;
+    if (sel && sel.trade && tradeForm) return tradePick(k); // the trade form is open: pick a country for it
     if (war() && sel && sel.type === "country" && sel.planning) { // planning a route
       if (k === sel.key) { sel.planning = false; feedback(guarded(k) ? "Route set. Press Send." : "Route set. Type its name to send them.", "info"); return render(); }
       if (mine(k)) return addStop(k);
@@ -6771,6 +8134,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (def) return handle(await move("defend", { country: def.country, answer: text }), def.country, true);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (spyRunW()) return spySubmit(text);
+    if (wRun()) return wonderSubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -6824,6 +8189,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     if (oc) return handle(await move("rally", { clash: oc.id, answer: text }), oc.place);
     const rv = myRevolt();
     if (rv) return handle(await move("calm", { country: rv.country, answer: text }), rv.country, true);
+    if (spyRunW()) return spySubmit(text);
+    if (wRun()) return wonderSubmit(text);
     if (sel && sel.fest) {
       const k = sel.key;
       sel = { type: "country", key: k };
@@ -6857,6 +8224,8 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
 
   async function hint() {
     const def = defending() || (war() && rallyBattle());
+    if (!def && !myRevolt() && spyRunW()) return feedback("Spies work without hints.", "info");
+    if (wRun() && !def) return feedback("No hints while you build a wonder.", "info");
     const k = def ? def.country : sel && sel.type !== "alliance" && (sel.type === "water" ? (canChart(sel.key) ? sel.key : null) : !mine(sel.key) && reach(sel.key) ? sel.key : null);
     if (!k) return feedback("Select something you're trying to name first.", "info");
     const r = await move("hint", { key: k });
@@ -6864,7 +8233,279 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
     feedback(r.msg, r.ok ? "info" : "bad");
   }
 
+  // ---------- trading between players ----------
+  // "Trade with Ana" (her country panel, or her row in the players list) opens a form in the panel: gold, troops,
+  // supplies and one country each way. The server keeps the offer until she answers or it runs out (server.js,
+  // tradeOffer). While the form is open, clicking a country picks it: yours to give, hers to ask for. Countries are
+  // never named here (naming them is the game): the form numbers them west to east and marks them on the map.
+  // The form rides on the "alliance" kind of selection, which nothing on the map treats as a target to name.
+  let tradeForm = null;      // { with, give: { gold, troops, supplies, country }, ask: { ... } }, amounts as typed
+  let tradeMarked = {};      // country -> "give" | "ask", as drawn on the map
+  let tradeSig = "", tradeSeenOffers = new Set(), tradeArmed = false;
+  const TRADE_RES = ["gold", "troops", "supplies"];
+  const tradeOpenSel = () => !!(sel && sel.trade && tradeForm);
+  const regionOf = (k) => ((window.REGIONS || []).find((r) => r.key === (COUNTRIES[k] || {}).region) || {}).name || "the world";
+  const tradeSeenKey = () => "nameclaim.world.tradeSeen." + myId;
+  function tradeWords(s) { // "50 gold, 1 troop and a country in Europe" (same as the server's)
+    const bits = TRADE_RES.filter((x) => s[x]).map((x) => `${s[x]} ${x === "troops" && Number(s[x]) === 1 ? "troop" : x}`);
+    if (s.country) bits.push(`a country in ${regionOf(s.country)}`);
+    return !bits.length ? "nothing" : bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(", ")} and ${bits[bits.length - 1]}`;
+  }
+  function tradeTerms(out, inn) { // "You give 50 gold. You get 20 troops." (as the server words it)
+    const has = (s) => TRADE_RES.some((x) => Number(s[x]) > 0) || !!s.country;
+    if (!has(inn)) return `You give ${tradeWords(out)} as a gift.`;
+    if (!has(out)) return `You get ${tradeWords(inn)} and give nothing for it.`;
+    return `You give ${tradeWords(out)}. You get ${tradeWords(inn)}.`;
+  }
+  // why a country can't change hands now (the server checks the same things), or null
+  function tradeLandWhy(k, pid) {
+    const o = player(pid);
+    if (!pub || pub.owner[k] !== pid) return "it has changed hands";
+    if (o && o.home === k) return "capitals can't be traded";
+    if (siegeOn(k)) return "it's under siege";
+    if (battleAt(k)) return "it's fighting a battle";
+    if ((pub.revolts || []).some((v) => v.country === k)) return "it's in revolt";
+    if (armiesList().some((a) => a.to === k) || (war() && (pub.clashes || []).some((c) => c.aTo === k || c.dTo === k))) return "an army is on its way to it";
+    return null;
+  }
+  const tradeOffers = () => (me && me.trades) || [];
+  const tradeOpenWith = (pid) => tradeOffers().find((o) => o.from === pid || o.to === pid);
+  // a player I could trade with: someone else with land, while I have land too
+  const tradeable = (pid) => !!pub && pid && pid !== myId && myLands().length > 0 && (player(pid)?.lands || 0) > 0;
+  function tradeRowBtn(r) { // in the players list
+    return tradeable(r.id) ? `<button class="pt" data-trade-with="${r.id}" title="Trade with ${esc(r.name)}" aria-label="Trade with ${esc(r.name)}">Trade</button>` : "";
+  }
+  function tradeLink() { // under another player's country panel
+    if (!sel || sel.type !== "country" || !pub) return "";
+    const o = pub.owner[sel.key];
+    return tradeable(o) ? `<button class="wide" data-trade-open="${o}">Trade with ${esc(player(o)?.name || "them")}</button>` : "";
+  }
+  function openTrade(pid) {
+    if (!tradeable(pid)) return feedback(myLands().length ? "They hold no land to trade from." : "Found your empire first.", "info");
+    const blank = () => ({ gold: "", troops: "", supplies: "", country: "" });
+    if (!tradeForm || tradeForm.with !== pid) tradeForm = { with: pid, give: blank(), ask: blank() };
+    sel = { type: "alliance", trade: true };
+    pendingFrom = null;
+    feedback(`Trade with ${player(pid)?.name || "them"}: fill in both sides. Click a country on the map to add it.`, "info");
+    render();
+  }
+  function tradeClose() { tradeForm = null; if (sel && sel.trade) sel = null; render(); }
+  // a map click while the form is open: one of mine to give, one of theirs to ask for (click again to take it out)
+  function tradePick(k) {
+    const f = tradeForm, them = player(f.with);
+    const side = mine(k) ? "give" : pub.owner[k] === f.with ? "ask" : null;
+    if (!side) return feedback(`Pick one of your countries or one of ${them?.name || "theirs"}.`, "info");
+    if (f[side].country === k) { f[side].country = ""; return render(); }
+    const why = tradeLandWhy(k, side === "give" ? myId : f.with);
+    if (why) return feedback(`That one can't be traded: ${why}.`, "bad");
+    f[side].country = k;
+    feedback(side === "give" ? "Marked: you'd give this country." : `Marked: you'd ask for this country of ${them?.name || "theirs"}.`, "info");
+    render();
+  }
+  // the countries a player could put in a trade, west to east, with the one picked kept even if it can't go now
+  function tradeChoices(pid, picked) {
+    return Object.keys(pub.owner).filter((k) => pub.owner[k] === pid && !nukedW(k) && (k === picked || !tradeLandWhy(k, pid)))
+      .sort((a, b) => xyOf(a)[0] - xyOf(b)[0]);
+  }
+  function tradeLabel(k) {
+    const names = { ...FAC, airfield: WAR.airfield.name, depot: WAR.depot.name }, f = fac(k);
+    const b = Object.keys(f).filter((t) => names[t] && ECON.levelOf(f, t)).map((t) => names[t] + (ECON.levelOf(f, t) > 1 ? " " + ECON.levelOf(f, t) : ""));
+    return regionOf(k) + (b.length ? ": " + b.join(", ") : "");
+  }
+  function tradeHTML() {
+    const f = tradeForm, d = player(f.with);
+    if (!d) return `<h3>Trade</h3><p class="sub">That player isn't on the map any more.</p><button class="wide ghost" data-tr-act="close">Close</button>`;
+    const field = (side, x) => `<label class="tr-f"><span>${x[0].toUpperCase() + x.slice(1)}</span><input id="tr-${side}-${x}" data-tr="${side}.${x}" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="0" value="${esc(f[side][x])}"></label>`;
+    const land = (side, pid) => {
+      const list = tradeChoices(pid, f[side].country);
+      if (!list.length) return `<p class="sub">${side === "give" ? "None of your countries can be traded right now (never your capital)." : `None of ${esc(d.name)}'s countries can be traded right now (never a capital).`}</p>`;
+      return `<select id="tr-${side}-country" data-tr="${side}.country" class="tr-sel"><option value="">No country</option>` +
+        list.map((k, i) => `<option value="${k}"${f[side].country === k ? " selected" : ""}>${i + 1}. ${esc(tradeLabel(k))}${tradeLandWhy(k, pid) ? " (can't be traded now)" : ""}</option>`).join("") + `</select>` +
+        `<p class="sub" data-tr-land="${side}"></p>`;
+    };
+    const empty = ![...TRADE_RES.map((x) => Number(f.give[x]) || 0), ...TRADE_RES.map((x) => Number(f.ask[x]) || 0)].some((v) => v > 0) && !f.give.country && !f.ask.country;
+    const open = tradeOpenWith(f.with), mineOut = tradeOffers().filter((o) => o.from === myId).length, max = (me && me.tradeMax) || 3;
+    const num = (s) => Object.fromEntries([...TRADE_RES.map((x) => [x, Number(s[x]) || 0]), ["country", s.country]]);
+    let h = `<h3><i class="sw" style="background:${d.color}"></i>Trade with ${esc(d.name)}</h3>` +
+      `<p class="sub">Nothing moves until ${esc(d.name)} accepts. Then both sides move at once, or nothing does. Offers last ${tradeMinutes()}.</p>` +
+      `<div class="tr-side"><div class="wo-h">You give</div><div class="tr-res">${TRADE_RES.map((x) => field("give", x)).join("")}</div><p class="sub" data-tr-have="give"></p>${land("give", myId)}</div>` +
+      `<div class="tr-side"><div class="wo-h">You ask for</div><div class="tr-res">${TRADE_RES.map((x) => field("ask", x)).join("")}</div><p class="sub" data-tr-have="ask"></p>${land("ask", f.with)}</div>` +
+      `<p class="sub">Or click a country on the map: one of yours to give, one of ${esc(d.name)}'s to ask for. The picked ones are outlined.</p>`;
+    if (!empty) h += `<p class="sub tr-sum">${esc(tradeTerms(num(f.give), num(f.ask)))}</p>`;
+    if (open) h += `<p class="sub warn">There's already an open offer between you and ${esc(d.name)}. It has to be answered, cancelled or run out first.</p>`;
+    else if (mineOut >= max) h += `<p class="sub warn">You have ${max} offers waiting, the most you can. Cancel one or wait for answers.</p>`;
+    return h + `<div class="row tr-btns"><button data-tr-act="send" ${empty || open || mineOut >= max ? "disabled" : ""}>Send offer</button><button class="ghost" data-tr-act="close">Close</button></div>`;
+  }
+  const tradeMinutes = () => { const ms = (me && me.tradeMs) || 120e3; return ms >= 120e3 ? `${ms / 60e3} minutes` : `${ms / 1000} seconds`; };
+  // numbers that change every second go into the form without redrawing it (a redraw would close an open list)
+  function tradeLive() {
+    if (!tradeOpenSel() || ui.panel.hidden) return;
+    const f = tradeForm, d = player(f.with), p = myPlayer(), set = (q, t) => { const e = ui.panel.querySelector(q); if (e && e.textContent !== t) e.textContent = t; };
+    if (!d || !p || !me) return;
+    if (war()) {
+      const g = p.home && mine(p.home) ? pub.garrison[p.home] || 0 : 0, spare = Math.max(0, g - me.capitalNeed);
+      set('[data-tr-have="give"]', `You have ${p.gold} gold and ${me.supplies} supplies. Troops leave from your capital, which can spare ${spare} (it keeps ${me.capitalNeed}).`);
+      const dg = d.home && pub.owner[d.home] === d.id ? pub.garrison[d.home] || 0 : 0;
+      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold. Troops come from their capital, which has ${dg}.`);
+    } else {
+      set('[data-tr-have="give"]', `You have ${p.gold} gold, ${p.troops} troops and ${me.supplies} supplies.`);
+      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold and ${d.troops} troops.`);
+    }
+    for (const side of ["give", "ask"]) {
+      const k = f[side].country, why = k && tradeLandWhy(k, side === "give" ? myId : f.with), g = k ? pub.garrison[k] || 0 : 0;
+      set(`[data-tr-land="${side}"]`, !k ? "" : why ? `Can't be traded now: ${why}.` : `Outlined on the map. ${g} ${g === 1 ? "troop" : "troops"} there, and they go with it.`);
+    }
+  }
+  // offers to me and from me, at the top of the left column
+  const tradeBox = document.createElement("div");
+  tradeBox.id = "trades";
+  tradeBox.hidden = true;
+  $("#side").insertBefore(tradeBox, $("#players"));
+  function tradeBoxHTML(list) {
+    const show = (o) => (o.give.country || o.ask.country ? `<button class="ghost" data-tr-show="${o.id}">Show</button>` : "");
+    return `<div class="pl-h">Trade offers</div>` + list.map((o) => {
+      const inn = o.to === myId, other = inn ? o.from : o.to, c = player(other)?.color || "#888";
+      if (inn) return `<div class="tr-o in"><div class="tr-h"><i class="sw" style="background:${c}"></i><span><b>${esc(o.fromName)}</b> offers you a trade</span><span class="tr-t" data-tr-until="${o.until}"></span></div>` +
+        `<div class="tr-l">${esc(tradeTerms(o.ask, o.give))}</div>` +
+        `<div class="row"><button data-tr-acc="${o.id}">Accept</button><button class="ghost" data-tr-dec="${o.id}">Decline</button>${show(o)}</div></div>`;
+      return `<div class="tr-o"><div class="tr-h"><i class="sw" style="background:${c}"></i><span>Your offer to <b>${esc(o.toName)}</b></span><span class="tr-t" data-tr-until="${o.until}"></span></div>` +
+        `<div class="tr-l">${esc(tradeTerms(o.give, o.ask))}</div>` +
+        `<div class="row"><button class="ghost" data-tr-can="${o.id}">Cancel offer</button>${show(o)}</div></div>`;
+    }).join("");
+  }
+  // called at the end of every draw
+  function tradeDraw() {
+    if (!active || !pub || !me) return;
+    if (tradeForm && !tradeOpenSel()) tradeForm = null; // the form was closed by picking something else
+    // the offers box: redrawn only when the offers change, so the buttons keep their clicks
+    const list = tradeOffers().slice().sort((a, b) => (a.to === myId ? 0 : 1) - (b.to === myId ? 0 : 1) || a.until - b.until);
+    const html = list.length ? tradeBoxHTML(list) : "";
+    if (html !== tradeSig) { tradeSig = html; tradeBox.innerHTML = html; }
+    tradeBox.hidden = !list.length;
+    tradeBox.classList.toggle("has-in", list.some((o) => o.to === myId)); // phones hide the players list meanwhile
+    for (const e of tradeBox.querySelectorAll("[data-tr-until]")) {
+      const t = fmtS(Math.max(0, Math.ceil((Number(e.dataset.trUntil) - now()) / 1000)));
+      if (e.textContent !== t) e.textContent = t;
+    }
+    for (const o of list) {
+      if (o.to !== myId || tradeSeenOffers.has(o.id)) continue;
+      tradeSeenOffers.add(o.id);
+      snd("beep");
+      feedback(`${o.fromName} offers you a trade. Answer it in the Trade offers box at the top.`, "info");
+    }
+    // answers to my offers, each shown once (even after a reload)
+    let seen = Number(store.get(tradeSeenKey())) || 0;
+    for (const n of (me.tradeNews || []).slice().sort((a, b) => a.t - b.t)) {
+      if (n.t <= seen) continue;
+      seen = n.t;
+      const good = n.keys && n.keys.length || /accepted/.test(n.text);
+      N.log(n.text, good ? "ok" : "");
+      feedback(n.text, good ? "ok" : "info");
+      if (good) { snd("held"); tradePing(n.keys, "Traded"); }
+    }
+    if (seen) store.set(tradeSeenKey(), String(seen));
+    // the countries picked in the form, outlined on the map
+    const want = {};
+    if (tradeOpenSel()) for (const side of ["give", "ask"]) { const k = tradeForm[side].country; if (k && COUNTRIES[k]) want[k] = side; }
+    for (const k in tradeMarked) if (!want[k]) map.setCountry(k, { "data-trade": false });
+    for (const k in want) if (tradeMarked[k] !== want[k]) { map.setCountry(k, { "data-trade": want[k] }); map.raise(k); } // on top, so the outline shows whole
+    tradeMarked = want;
+    tradeLive();
+  }
+  function tradePing(keys, label) {
+    for (const k of keys || []) if (COUNTRIES[k]) map.ping(N.placeXY(k), label, "claim", 4000);
+  }
+  function tradeClear() { // leaving the world
+    tradeForm = null; tradeSig = ""; tradeBox.innerHTML = ""; tradeBox.hidden = true;
+    for (const k in tradeMarked) map.setCountry(k, { "data-trade": false });
+    tradeMarked = {};
+  }
+  // show where the countries in an offer are
+  function tradeShow(o) {
+    const ks = [o.give.country, o.ask.country].filter((k) => k && COUNTRIES[k]);
+    if (!ks.length) return;
+    if (sel && !sel.trade) { sel = null; render(); } // a country's panel would cover the map on a phone
+    if (ks.length === 1) map.focusCountry(ks[0], { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    else map.fitBounds(map.boundsOf(ks), { pad: 1.6, maxZoom: 4 });
+    const inn = o.to === myId;
+    if (o.give.country) map.ping(N.placeXY(o.give.country), inn ? "You'd get this" : "You'd give this", "claim", 4500);
+    if (o.ask.country) map.ping(N.placeXY(o.ask.country), inn ? "You'd give this" : "You'd get this", "claim", 4500);
+  }
+  tradeBox.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b || !active || tradeArmed) return;
+    const d = b.dataset, o = tradeOffers().find((x) => x.id === (d.trAcc || d.trDec || d.trCan || d.trShow));
+    if (d.trShow) return o && tradeShow(o);
+    let r;
+    tradeArmed = true; // one answer at a time
+    try {
+      if (d.trAcc) r = await move("tradeAccept", { id: d.trAcc });
+      else if (d.trDec) r = await move("tradeDecline", { id: d.trDec });
+      else if (d.trCan) r = await move("tradeCancel", { id: d.trCan });
+    } finally { tradeArmed = false; }
+    if (!r) return;
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    if (r.ok && me) me.trades = tradeOffers().filter((x) => x.id !== (d.trAcc || d.trDec || d.trCan)); // gone at once, not at the next update
+    if (r.ok && d.trAcc) { snd("held"); tradePing(r.keys, "Traded"); N.log(r.msg, "ok"); }
+    else if (!r.ok) snd("wrong");
+    render();
+  });
+  // the players list is redrawn every update, so its Trade buttons act on the press, not the click
+  let tradeRowAt = 0;
+  $("#players").addEventListener("pointerdown", (e) => {
+    const b = e.target.closest("[data-trade-with]");
+    if (!b || !active) return;
+    e.preventDefault();
+    tradeRowAt = Date.now();
+    openTrade(b.dataset.tradeWith);
+  });
+  $("#players").addEventListener("click", (e) => { // the keyboard
+    const b = e.target.closest("[data-trade-with]");
+    if (b && active && Date.now() - tradeRowAt > 600) openTrade(b.dataset.tradeWith);
+  });
+  ui.panel.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b || !active) return;
+    if (b.dataset.tradeOpen) return openTrade(b.dataset.tradeOpen);
+    const act = b.dataset.trAct;
+    if (!act || !tradeForm) return;
+    if (act === "close") return tradeClose();
+    if (act === "send" && !tradeArmed) {
+      const f = tradeForm, side = (s) => ({ ...Object.fromEntries(TRADE_RES.map((x) => [x, s[x] === "" ? 0 : Number(s[x])])), country: s.country || null });
+      tradeArmed = true;
+      let r;
+      try { r = await move("tradeOffer", { player: f.with, give: side(f.give), ask: side(f.ask) }); } finally { tradeArmed = false; }
+      feedback(r.msg, r.ok ? "ok" : "bad");
+      if (r.ok) { tradeForm = null; if (sel && sel.trade) sel = null; }
+      render();
+    }
+  });
+  ui.panel.addEventListener("input", (e) => {
+    const t = e.target.dataset && e.target.dataset.tr;
+    if (!t || !tradeForm) return;
+    const [side, x] = t.split(".");
+    if (x === "country") return; // a list: see "change"
+    const clean = e.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 7);
+    if (clean !== e.target.value) e.target.value = clean;
+    tradeForm[side][x] = clean;
+    render();
+  });
+  ui.panel.addEventListener("change", (e) => {
+    const t = e.target.dataset && e.target.dataset.tr;
+    if (!t || !tradeForm || !t.endsWith(".country")) return;
+    const side = t.split(".")[0], k = e.target.value;
+    tradeForm[side].country = k;
+    if (k && COUNTRIES[k]) map.ensureVisible(k);
+    render();
+  });
+  ui.panel.addEventListener("keydown", (e) => { // Enter in an amount sends the offer
+    if (e.key !== "Enter" || !(e.target.dataset && e.target.dataset.tr) || !tradeForm) return;
+    e.preventDefault();
+    ui.panel.querySelector('[data-tr-act="send"]:not(:disabled)')?.click();
+  });
+
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
+  window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint, escKey };
   probe();
 })();
 
@@ -7090,6 +8731,523 @@ window.WATER_XY = {"atlantic":[[372.6,170.4],[413.8,330.3]],"pacific":[[109.7,23
   $("#train-done-ok").addEventListener("click", () => { $("#train-done").hidden = true; });
 
   window.Training = { offer, start, get active() { return step >= 0; } };
+})();
+
+</script>
+<script>
+// Two more study modes on top of game.js (window.NC):
+// - Find it on the map: we give the name, you click the place. Its own record ("nameclaim.find.v1"), no Atlas medals.
+// - Blank map test: a numbered map and an answer sheet, marked all at once like the printed test, and printable.
+(function () {
+  "use strict";
+  const NC = window.NC;
+  if (!NC || !window.WorldMap) return;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const { map, ui, feedback, show, PLACES, COUNTRIES, WATERS, INDEX, Mastery } = NC;
+  const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const onList = (k) => !!WATERS[k] || !window.STUDY_KEYS || window.STUDY_KEYS.has(k);
+  const pct = (r, n) => Math.round((100 * r) / n);
+  const nameOf = (k) => PLACES[k].name;
+  const store = {
+    get(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
+  };
+  function picker(boxSel, cb) {
+    $(boxSel).addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      $$(boxSel + " button").forEach((x) => x.classList.toggle("on", x === b));
+      cb(b.dataset.p);
+    });
+  }
+
+  // ======================= Find it on the map =======================
+  const FIND_KEY = "nameclaim.find.v1";
+  const findStats = store.get(FIND_KEY) || {}; // key -> { c: found, m: missed }
+  function findRecord(k, ok) {
+    const r = findStats[k] || { c: 0, m: 0 };
+    if (ok) r.c++; else r.m++;
+    findStats[k] = r;
+    store.set(FIND_KEY, findStats);
+  }
+  // weak spots here come from this mode's own record: most missed first, places never tried after those
+  function findItems(filter) {
+    if (filter !== "weak") return NC.practiceItems(filter);
+    const score = (k) => { const r = findStats[k] || { c: 0, m: 0 }; return (r.c + 1) / (r.c + r.m + 2); };
+    return shuffle(NC.practiceItems("all")).sort((a, b) => score(a) - score(b)).slice(0, 20);
+  }
+
+  let findFilter = "all";
+  let F = null; // { queue, idx, total, right, missed, again, wait, timer }
+  let findRetry = [];
+  picker("#pick-find", (v) => (findFilter = v));
+  $("#btn-find").addEventListener("click", () => show("scr-find"));
+  $("#btn-find-go").addEventListener("click", () => startFind(findItems(findFilter)));
+
+  const setState = (k, st) => (WATERS[k] ? map.setWater(k, { "data-state": st }) : map.setCountry(k, { "data-state": st }));
+
+  function startFind(keys) {
+    if (!keys.length) return;
+    stopFind();
+    NC.studyMode("find");
+    document.body.classList.add("practicing", "finding");
+    show(null);
+    ui.skip.hidden = false;
+    F = { queue: shuffle([...keys]), idx: 0, total: keys.length, right: [], missed: [], again: new Set(), wait: false, timer: 0 };
+    NC.buildJump();
+    for (const k of map.countryKeys) {
+      map.setCountry(k, { "data-state": onList(k) ? "plain" : "out", "data-sel": false, "data-src": false, "data-flash": false, "data-fort": false, "data-mood": false });
+    }
+    for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
+    feedback("Pan and zoom the map yourself, then click the place.", "info");
+    // a set from one region starts on that region; anything else starts on the whole map
+    const cs = keys.filter((k) => COUNTRIES[k]);
+    const regions = new Set(cs.map((k) => COUNTRIES[k].region));
+    if (cs.length === keys.length && regions.size === 1) map.fitBounds(map.boundsOf(cs), { pad: 0.06, maxZoom: 6 });
+    else map.reset();
+    findShow();
+  }
+  function findShow() {
+    const k = F.queue[F.idx];
+    setState(k, "plain"); // a place coming round again must not stand out
+    const n = F.idx < F.total ? `${F.idx + 1} of ${F.total}` : "Second try";
+    ui.prompt.innerHTML = `${WATERS[k] ? "Find the body of water" : "Find"}: <b class="find-name">${esc(nameOf(k))}</b>`
+      + ` <span class="find-n">${n}, ${F.right.length} right so far</span>`;
+    F.wait = false;
+  }
+  // every map click while Find it runs comes here (game.js sends them on while mode is "find")
+  function click(type, k) {
+    if (!F || NC.mode !== "find" || F.wait) return;
+    const t = F.queue[F.idx];
+    if (type !== "wild" && k === t) return findRight(t);
+    if (type === "wild" || !PLACES[k] || !onList(k)) return findMiss(t, "That one isn't on the list.");
+    map.ping(NC.placeXY(k), nameOf(k), "other", 2600);
+    findMiss(t, `That's ${NC.theName(k)}.`);
+  }
+  function findRight(k) {
+    F.wait = true;
+    findRecord(k, true);
+    if (F.idx < F.total) F.right.push(k); // only a first-time find counts towards the score
+    setState(k, "done-ok");
+    map.ping(NC.placeXY(k), nameOf(k), "", 1200);
+    feedback(`Right: ${nameOf(k)}.`, "ok");
+    findNext(700);
+  }
+  function findMiss(k, why) {
+    F.wait = true;
+    findRecord(k, false);
+    if (!F.missed.includes(k)) F.missed.push(k);
+    if (!F.again.has(k)) { F.again.add(k); F.queue.push(k); } // comes back once more at the end
+    const xy = NC.placeXY(k);
+    setState(k, "target");
+    if (!WATERS[k]) map.raise(k);
+    map.ensureVisible(k, !!WATERS[k]);
+    map.ping(xy, nameOf(k), "reveal", 2600);
+    feedback(`${why} ${nameOf(k)} is here.`, "bad");
+    findNext(2400, () => setState(k, "done-miss"));
+  }
+  function findNext(ms, before) {
+    const run = F;
+    run.timer = setTimeout(() => {
+      if (F !== run || NC.mode !== "find") return;
+      if (before) before();
+      F.idx++;
+      if (F.idx >= F.queue.length) return findEnd();
+      findShow();
+    }, ms);
+  }
+  ui.skip.addEventListener("click", () => {
+    if (F && NC.mode === "find" && !F.wait) findMiss(F.queue[F.idx], "Skipped.");
+  });
+  function stopFind() {
+    if (F) clearTimeout(F.timer);
+    F = null;
+    document.body.classList.remove("finding", "practicing");
+  }
+  function findEnd() {
+    const n = F.total, r = F.right.length, missed = F.missed.slice();
+    stopFind();
+    NC.setMode("title");
+    $("#end-title").textContent = `Find it: ${r} of ${n} (${pct(r, n)}%)`;
+    $("#end-body").innerHTML = missed.length
+      ? `<p class="sub">Missed:</p><ul class="missed">${missed.map((k) => `<li>${esc(nameOf(k))}</li>`).join("")}</ul>`
+      : `<p class="sub">Every place found first time.</p>`;
+    $("#end-btns").innerHTML = (missed.length ? `<button class="primary" data-go="find-retry">Retry the ${missed.length} I missed</button>` : "")
+      + `<button data-go="find-menu">Find it menu</button><button class="ghost" data-go="title">Title</button>`;
+    findRetry = missed;
+    show("scr-end");
+  }
+  // game.js's Menu handler runs first and goes to the title; this tidies up after it
+  $("#btn-menu").addEventListener("click", () => { if (F) stopFind(); });
+  document.addEventListener("click", (e) => {
+    const g = e.target.closest("[data-go]");
+    if (!g) return;
+    if (g.dataset.go === "find-retry") startFind(findRetry);
+    if (g.dataset.go === "find-menu") show("scr-find");
+  });
+
+  // ======================= Blank map test =======================
+  const NS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs, parent) => {
+    const n = document.createElementNS(NS, tag);
+    for (const a in attrs) n.setAttribute(a, attrs[a]);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  let blankFilter = "weak";
+  let B = null; // { rows: [{ k, n, lab, row, input, res }], handed, missed, cur, quiet }
+  let bmap = null, pmap = null;
+  const ptOf = {}; // where each place's number goes: the country's centroid, or the water's first marker
+  picker("#pick-blank", (v) => (blankFilter = v));
+  $("#btn-blank").addEventListener("click", () => show("scr-blank-setup"));
+  $("#btn-blank-go").addEventListener("click", () => {
+    // leave a campaign or the shared world the way the practice test does
+    if (NC.mode === "world" && window.WorldMode) window.WorldMode.leave();
+    if (NC.mode === "campaign" || NC.mode === "world") NC.setMode("title");
+    startBlank(NC.practiceItems(blankFilter));
+  });
+
+  function ensureMaps() {
+    if (bmap) return;
+    bmap = WorldMap($("#blank-map"), {
+      onCountry: (k) => { const r = B && B.rows.find((x) => x.k === k); if (r) r.input.focus(); },
+    });
+    pmap = WorldMap($("#blank-print-map"), { waters: false });
+    for (const k of bmap.countryKeys) ptOf[k] = bmap.centroid(k);
+    for (const w of window.WATER_ROWS) {
+      const m = /translate\(([-\d.e]+),([-\d.e]+)\)/.exec($(`#blank-map [data-water="${w.key}"]`).getAttribute("transform"));
+      ptOf[w.key] = [+m[1], +m[2]];
+    }
+    for (const w of window.WATER_ROWS) bmap.setWater(w.key, { "data-state": "out" }); // the numbers mark the waters
+  }
+  function paintPlain(m) {
+    for (const k of m.countryKeys) m.setCountry(k, { "data-state": onList(k) ? "plain" : "out", "data-sel": false });
+  }
+  // a box around every numbered place, with a little room for the numbers
+  function boundsFor(keys) {
+    const cs = keys.filter((k) => COUNTRIES[k]);
+    let [[x0, y0], [x1, y1]] = cs.length ? bmap.boundsOf(cs) : [[Infinity, Infinity], [-Infinity, -Infinity]];
+    for (const k of keys) { const [x, y] = ptOf[k]; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const w = Math.max(x1 - x0, 60), h = Math.max(y1 - y0, 40);
+    return [[cx - w / 2, cy - h / 2], [cx + w / 2, cy + h / 2]];
+  }
+  // a number label: an outer group placed on the map, an inner one scaled so the label keeps its size
+  function label(parent, n, xy, water, size) {
+    const g = svgEl("g", { class: "bl-pt" + (water ? " water-pt" : ""), transform: `translate(${xy[0]},${xy[1]})` }, parent);
+    const inner = svgEl("g", { class: "bl-lab" }, g);
+    const h = size.h, w = size.pad + size.digit * String(n).length;
+    const rect = svgEl("rect", { x: -w / 2, y: -h / 2, width: w, height: h, rx: water ? h / 2 : size.r }, inner);
+    const t = svgEl("text", { x: 0, y: size.base, "text-anchor": "middle" }, inner);
+    t.textContent = n;
+    return { g, inner, rect, w, h };
+  }
+  const SCREEN_LABEL = { h: 16, pad: 8, digit: 7.5, r: 1.5, base: 4.3 }; // in screen pixels
+
+  function startBlank(keys) {
+    if (!keys.length) return;
+    ensureMaps();
+    show("scr-blank");
+    buildSheet(keys);
+  }
+  function buildSheet(keys) {
+    // numbered from west to east, so each number sits near the ones before and after it
+    const order = keys.slice().sort((a, b) => ptOf[a][0] - ptOf[b][0] || ptOf[a][1] - ptOf[b][1]);
+    B = { rows: [], handed: false, missed: [], cur: null, quiet: false };
+    paintPlain(bmap);
+    bmap.unitLayer.innerHTML = "";
+    const sheet = $("#blank-sheet");
+    sheet.innerHTML = "";
+    order.forEach((k, i) => {
+      const n = i + 1;
+      const lab = label(bmap.unitLayer, n, ptOf[k], !!WATERS[k], SCREEN_LABEL);
+      lab.g.setAttribute("data-pick", "");
+      const row = document.createElement("div");
+      row.className = "bl-row";
+      row.setAttribute("role", "listitem");
+      row.innerHTML = `<label class="bl-n" for="bl-in-${n}">${n}</label>`
+        + `<input id="bl-in-${n}" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next">`
+        + `<div class="bl-res"></div>`;
+      sheet.appendChild(row);
+      const r = { k, n, lab, row, input: row.querySelector("input"), res: row.querySelector(".bl-res") };
+      lab.g._pick = () => r.input.focus();
+      r.input.addEventListener("focus", () => markRow(r));
+      r.input.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const nx = B.rows[i + 1];
+        if (nx) nx.input.focus();
+        else if (!B.handed) $("#blank-hand").focus();
+      });
+      B.rows.push(r);
+    });
+    labelScale = 0;
+    bmap.fitBounds(boundsFor(order), { pad: 0.06, maxZoom: 6 });
+    $("#blank-score").textContent = `${order.length} ${order.length === 1 ? "place" : "places"}. Type the name of each numbered place. `
+      + "Click a number on the map to go to its line. Zoom in where the numbers crowd together.";
+    $("#blank-score").classList.remove("score");
+    $("#blank-hand").hidden = false;
+    $("#blank-retry").hidden = true;
+    buildPrint(order);
+    sheet.scrollTop = 0;
+    if (!NC.coarse) { B.quiet = true; B.rows[0].input.focus({ preventScroll: true }); B.quiet = false; }
+    if (!raf) raf = requestAnimationFrame(tick);
+  }
+  // focusing a line lights up its number (and its country) on the map, and brings it into view if it's off screen
+  function markRow(r) {
+    if (!B) return;
+    if (B.cur && B.cur !== r) {
+      B.cur.lab.g.classList.remove("on");
+      if (COUNTRIES[B.cur.k]) bmap.setCountry(B.cur.k, { "data-sel": false });
+    }
+    B.cur = r;
+    r.lab.g.classList.add("on");
+    r.lab.g.parentNode.appendChild(r.lab.g); // above its neighbours
+    if (COUNTRIES[r.k]) { bmap.setCountry(r.k, { "data-sel": true }); bmap.raise(r.k); }
+    if (B.quiet) return;
+    const box = $("#blank-map").getBoundingClientRect(), lb = r.lab.g.getBoundingClientRect();
+    const cx = (lb.left + lb.right) / 2, cy = (lb.top + lb.bottom) / 2, m = 16;
+    if (cx < box.left + m || cx > box.right - m || cy < box.top + m || cy > box.bottom - m) bmap.focusPoint(ptOf[r.k], bmap.zoom);
+  }
+  // labels keep the same size on screen at any zoom
+  let raf = 0, labelScale = 0;
+  function tick() {
+    raf = 0;
+    if (!B || $("#scr-blank").hidden) return;
+    const svg = $("#blank-map");
+    const ppu = Math.min(svg.clientWidth / 1000, svg.clientHeight / 520) || 1; // screen pixels per map unit at zoom 1
+    const s = (svg.clientWidth < 520 ? 0.85 : 1) / (ppu * bmap.zoom);
+    if (Math.abs(s - labelScale) > 1e-6) {
+      labelScale = s;
+      for (const r of B.rows) r.lab.inner.setAttribute("transform", `scale(${s})`);
+    }
+    raf = requestAnimationFrame(tick);
+  }
+  $(".blank-zoom").addEventListener("click", (e) => {
+    const z = e.target.closest("button")?.dataset.bz;
+    if (!bmap || !z) return;
+    if (z === "in") bmap.zoomBy(1.6);
+    else if (z === "out") bmap.zoomBy(1 / 1.6);
+    else bmap.reset();
+  });
+
+  // hand in: every line is marked at once and goes into the Atlas
+  $("#blank-hand").addEventListener("click", () => {
+    if (!B || B.handed) return;
+    B.handed = true;
+    if (B.cur) { // let the marks show
+      B.cur.lab.g.classList.remove("on");
+      if (COUNTRIES[B.cur.k]) bmap.setCountry(B.cur.k, { "data-sel": false });
+      B.cur = null;
+    }
+    let right = 0;
+    for (const r of B.rows) {
+      const text = r.input.value;
+      const res = Answer.check(INDEX, text, r.k);
+      Mastery.record(r.k, res.ok);
+      r.input.readOnly = true;
+      r.row.classList.add(res.ok ? "ok" : "miss");
+      r.lab.g.classList.add(res.ok ? "ok" : "miss");
+      if (COUNTRIES[r.k]) bmap.setCountry(r.k, { "data-state": res.ok ? "done-ok" : "done-miss" });
+      if (res.ok) {
+        right++;
+        r.res.textContent = res.typo ? `Right. Check the spelling: ${nameOf(r.k)}` : "Right";
+      } else {
+        B.missed.push(r.k);
+        const other = res.exactKey && res.exactKey !== r.k && PLACES[res.exactKey] ? `Not ${nameOf(res.exactKey)}. ` : "";
+        r.res.textContent = text.trim() ? `${other}It's ${nameOf(r.k)}.` : `Left blank. It's ${nameOf(r.k)}.`;
+      }
+    }
+    const n = B.rows.length;
+    $("#blank-score").textContent = `Blank map: ${right} of ${n} (${pct(right, n)}%)`;
+    $("#blank-score").classList.add("score");
+    $("#blank-hand").hidden = true;
+    $("#blank-retry").hidden = !B.missed.length;
+    $("#blank-retry").textContent = `Try the ${B.missed.length} missed ${B.missed.length === 1 ? "one" : "ones"} again`;
+    if (B.missed.length && !NC.coarse) $("#blank-retry").focus();
+  });
+  $("#blank-retry").addEventListener("click", () => { if (B && B.missed.length) buildSheet(B.missed); });
+  $("#blank-print").addEventListener("click", () => window.print());
+
+  // ---- the printed copy: a still map cut to the places on the test, an empty answer list, then the answer key ----
+  const PAGE_MM = 186; // printable width of an A4 page with 12 mm margins (Letter is a little wider)
+  const labelSize = (u) => ({ h: 3.4 * u, pad: 1.6 * u, digit: 1.55 * u, r: 0.3 * u, base: 0.95 * u, font: 2.4 * u, dot: 0.45 * u });
+  const smallLabelSize = (u) => labelSize(u * 0.8); // close-ups: a little smaller, still easy to read
+  const placeLabels = (list, size) => list.map(({ k, n }) => {
+    const a = ptOf[k];
+    return { k, n, a, x: a[0], y: a[1], w: size.pad + size.digit * String(n).length, h: size.h };
+  });
+  function drawLabels(layer, labs, size) {
+    const lines = svgEl("g", { class: "bp-leaders" }, layer);
+    for (const l of labs) {
+      if (Math.hypot(l.x - l.a[0], l.y - l.a[1]) > l.h * 0.55) { // moved off its place: a line back to it
+        svgEl("line", { x1: l.a[0], y1: l.a[1], x2: l.x, y2: l.y }, lines);
+        svgEl("circle", { cx: l.a[0], cy: l.a[1], r: size.dot }, lines);
+      }
+      const lab = label(layer, l.n, [l.x, l.y], !!WATERS[l.k], size);
+      lab.inner.querySelector("text").style.fontSize = size.font + "px";
+    }
+  }
+  function buildPrint(order) {
+    paintPlain(pmap);
+    const svg = $("#blank-print-map");
+    pmap.unitLayer.innerHTML = "";
+    let [[x0, y0], [x1, y1]] = boundsFor(order);
+    let w = (x1 - x0) * 1.1 + 30, h = (y1 - y0) * 1.1 + 24;
+    const minRatio = PAGE_MM / 120; // keeps the map under 120 mm tall
+    if (w / h < minRatio) w = h * minRatio;
+    w = Math.min(w, 1000); h = Math.min(h, 520);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const vx = w >= 1000 ? 0 : cx - w / 2, vy = h >= 520 ? 0 : cy - h / 2;
+    svg.setAttribute("viewBox", `${vx} ${vy} ${w} ${h}`);
+    const base = svg.cloneNode(true); // the bare map, for close-ups
+    // label sizes in map units: u units to a printed millimetre
+    const u = w / PAGE_MM, size = labelSize(u);
+    const items = order.map((k, i) => ({ k, n: i + 1 }));
+    const labs = placeLabels(items, size);
+    spread(labs, 0.5 * u);
+    // where the numbers had to be pushed far from their places, print a close-up underneath instead
+    const insets = findInsets(labs, order.length);
+    const boxed = new Set(insets.flatMap((b) => b.keys));
+    const main = placeLabels(items.filter((it) => !boxed.has(it.k)), size);
+    spread(main, 0.5 * u, { x0: vx, y0: vy, x1: vx + w, y1: vy + h });
+    insets.forEach((b, i) => {
+      const g = svgEl("g", { class: "bp-area" }, pmap.unitLayer);
+      svgEl("rect", { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0 }, g);
+      const t = svgEl("text", { x: b.x0 + 0.8 * u, y: b.y0 + 3 * u }, g);
+      t.textContent = "ABC"[i];
+      t.style.fontSize = 2.8 * u + "px";
+    });
+    drawLabels(pmap.unitLayer, main, size);
+    const row = $("#bp-insets");
+    row.innerHTML = "";
+    let insetsW = 0;
+    if (insets.length) {
+      const gap = 4, maxH = 60;
+      const ratios = insets.map((b) => (b.x1 - b.x0) / (b.y1 - b.y0));
+      const H = Math.min(maxH, (PAGE_MM - gap * (insets.length - 1)) / ratios.reduce((x, y) => x + y, 0));
+      insets.forEach((b, i) => {
+        const wmm = H * ratios[i];
+        insetsW += wmm + (i ? gap : 0);
+        const box = document.createElement("div");
+        box.className = "bp-inset";
+        box.style.width = wmm + "mm";
+        box.innerHTML = `<b>${"ABC"[i]}</b>`;
+        const s2 = base.cloneNode(true);
+        s2.removeAttribute("id");
+        s2.querySelector("defs")?.remove();
+        s2.setAttribute("viewBox", `${b.x0} ${b.y0} ${b.x1 - b.x0} ${b.y1 - b.y0}`);
+        s2.style.width = wmm + "mm";
+        s2.style.height = H + "mm";
+        box.appendChild(s2);
+        row.appendChild(box);
+        const ui2 = (b.x1 - b.x0) / wmm, size2 = smallLabelSize(ui2);
+        const l2 = placeLabels(items.filter((it) => b.keys.includes(it.k)), size2);
+        spread(l2, 0.5 * ui2, b);
+        drawLabels(s2.querySelector(".units"), l2, size2);
+      });
+    }
+    const ol = $("#bp-lines");
+    ol.innerHTML = order.map(() => "<li></li>").join("");
+    // the answer lines go beside the close-ups when there's room, otherwise underneath
+    const beside = insets.length > 0 && insetsW <= 110;
+    $("#bp-below").classList.toggle("beside", beside);
+    const cols = order.length <= 12 ? 2 : order.length <= 39 ? 3 : order.length <= 60 ? 4 : 5;
+    ol.style.columnCount = beside ? Math.max(1, Math.min(cols, Math.floor((PAGE_MM - insetsW - 5) / 31))) : cols;
+    const key = $("#bp-key");
+    key.innerHTML = order.map((k) => `<li>${esc(nameOf(k))}</li>`).join("");
+    key.dataset.cols = order.length <= 12 ? 2 : 3;
+  }
+  // groups of numbers that were pushed well away from their places: up to three boxes, biggest first
+  function findInsets(labs) {
+    if (labs.length < 6) return [];
+    const h = labs[0].h;
+    const far = labs.filter((l) => Math.hypot(l.x - l.a[0], l.y - l.a[1]) > 1.2 * h);
+    if (far.length < 3) return [];
+    const group = far.map((_, i) => i);
+    const root = (i) => (group[i] === i ? i : (group[i] = root(group[i])));
+    for (let i = 0; i < far.length; i++) for (let j = i + 1; j < far.length; j++) {
+      if (Math.hypot(far[i].a[0] - far[j].a[0], far[i].a[1] - far[j].a[1]) < 5 * h) group[root(i)] = root(j);
+    }
+    const sets = {};
+    far.forEach((l, i) => (sets[root(i)] = sets[root(i)] || []).push(l));
+    let boxes = Object.values(sets).filter((c) => c.length >= 3).map((c) => {
+      const xs = c.map((l) => l.a[0]), ys = c.map((l) => l.a[1]);
+      return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+    });
+    // take in every place inside a box, merge boxes that touch, then pad them and keep their shape reasonable
+    for (let pass = 0; pass < 3; pass++) {
+      for (const b of boxes) {
+        const pad = 0.6 * h;
+        for (const l of labs) {
+          if (l.a[0] >= b.x0 - pad && l.a[0] <= b.x1 + pad && l.a[1] >= b.y0 - pad && l.a[1] <= b.y1 + pad) {
+            b.x0 = Math.min(b.x0, l.a[0]); b.x1 = Math.max(b.x1, l.a[0]); b.y0 = Math.min(b.y0, l.a[1]); b.y1 = Math.max(b.y1, l.a[1]);
+          }
+        }
+      }
+      const merged = [];
+      for (const b of boxes) {
+        const m = merged.find((o) => b.x0 <= o.x1 + h && b.x1 >= o.x0 - h && b.y0 <= o.y1 + h && b.y1 >= o.y0 - h);
+        if (m) Object.assign(m, { x0: Math.min(m.x0, b.x0), y0: Math.min(m.y0, b.y0), x1: Math.max(m.x1, b.x1), y1: Math.max(m.y1, b.y1) });
+        else merged.push({ ...b });
+      }
+      boxes = merged;
+    }
+    boxes = boxes.map((b) => {
+      let bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+      const px = bw * 0.1 + 1.2 * h, py = bh * 0.1 + 1 * h;
+      let r = { x0: b.x0 - px, y0: b.y0 - py, x1: b.x1 + px, y1: b.y1 + py };
+      bw = r.x1 - r.x0; bh = r.y1 - r.y0;
+      if (bw / bh < 0.75) { const d = (bh * 0.75 - bw) / 2; r.x0 -= d; r.x1 += d; }
+      if (bw / bh > 2) { const d = (bw / 2 - bh) / 2; r.y0 -= d; r.y1 += d; }
+      r.keys = labs.filter((l) => l.a[0] >= r.x0 && l.a[0] <= r.x1 && l.a[1] >= r.y0 && l.a[1] <= r.y1).map((l) => l.k);
+      return r;
+    });
+    // a place inside two boxes belongs to the first
+    const taken = new Set();
+    for (const b of boxes) { b.keys = b.keys.filter((k) => !taken.has(k)); b.keys.forEach((k) => taken.add(k)); }
+    return boxes.sort((a, b) => b.keys.length - a.keys.length).slice(0, 3);
+  }
+  // push overlapping labels apart, each pulled gently back towards its own place (and kept inside box, if given)
+  function spread(labs, gap, box) {
+    const keepIn = () => {
+      if (box) for (const l of labs) {
+        l.x = Math.min(Math.max(l.x, box.x0 + l.w / 2 + gap), box.x1 - l.w / 2 - gap);
+        l.y = Math.min(Math.max(l.y, box.y0 + l.h / 2 + gap), box.y1 - l.h / 2 - gap);
+      }
+    };
+    keepIn();
+    for (let it = 0; it < 400; it++) {
+      if (it) for (const l of labs) { l.x += (l.a[0] - l.x) * 0.03; l.y += (l.a[1] - l.y) * 0.03; }
+      let moved = false;
+      for (let i = 0; i < labs.length; i++) {
+        for (let j = i + 1; j < labs.length; j++) {
+          const a = labs[i], b = labs[j];
+          let dx = b.x - a.x, dy = b.y - a.y;
+          const ox = (a.w + b.w) / 2 + gap - Math.abs(dx), oy = (a.h + b.h) / 2 + gap - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          moved = true;
+          if (!dx && !dy) dy = j % 2 ? 1 : -1;
+          if (ox < oy) { const s = (dx < 0 ? -1 : 1) * ox / 2; a.x -= s; b.x += s; }
+          else { const s = (dy < 0 ? -1 : 1) * oy / 2; a.y -= s; b.y += s; }
+        }
+      }
+      keepIn();
+      if (!moved) break;
+    }
+  }
+
+  // the print rules only apply while the test is on screen
+  new MutationObserver(() => {
+    const open = !$("#scr-blank").hidden;
+    document.body.classList.toggle("blank-open", open);
+    document.documentElement.classList.toggle("blank-open", open);
+    if (open && B && !raf) raf = requestAnimationFrame(tick);
+  }).observe($("#scr-blank"), { attributes: true, attributeFilter: ["hidden"] });
+
+  window.Study = { click };
 })();
 
 </script>
