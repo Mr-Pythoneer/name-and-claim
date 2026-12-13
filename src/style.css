@@ -403,3 +403,33 @@ body:not(.world) #btn-ally { display: none; }
 
 /* study map: fill in a learned country's name when building */
 #btn-autofill { border-color: var(--focus); color: var(--focus); white-space: nowrap; }
+
+/* shared world: trading between players (world.js, "trading between players") */
+#trades { pointer-events: auto; background: var(--sim-panel, rgba(10, 24, 35, .9)); border: 1px solid var(--me); border-radius: 2px; padding: 8px 10px; font-size: 13px; min-width: 190px; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+#trades .pl-h { color: var(--me-soft); }
+.tr-o { padding: 6px 0 2px; border-top: 1px solid var(--line); }
+.tr-o:first-of-type { border-top: 0; }
+.tr-o.in .tr-h b { color: #fff; }
+.tr-h { display: flex; align-items: center; gap: 7px; }
+.tr-h > span:first-of-type { flex: 1; min-width: 0; }
+.tr-h .sw { width: 10px; height: 10px; flex: none; }
+.tr-t { font: 12px var(--mono, ui-monospace, monospace); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tr-l { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 0 17px; }
+#trades .row { display: flex; gap: 6px; margin: 6px 0 2px 17px; }
+#trades .row button { padding: 3px 10px; font-size: 12.5px; }
+#trades .row button:not(.ghost) { border-color: var(--me); }
+.pl button.pt { pointer-events: auto; padding: 0 6px; font-size: 11px; line-height: 1.6; border-radius: 2px; }
+#panel .tr-side { margin-top: 10px; }
+#panel .tr-res { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+#panel .tr-f { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-2); }
+#panel .tr-f input, #panel .tr-sel { width: 100%; min-width: 0; padding: 5px 6px; font: 13px var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums;
+  color: inherit; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .18); border-radius: 3px; }
+#panel .tr-sel { margin-top: 6px; font-family: var(--body); }
+#panel .tr-sel option { background: var(--panel); }
+#panel .tr-f input:focus, #panel .tr-sel:focus { outline: none; border-color: var(--sim, var(--focus)); }
+#panel .tr-sum { color: var(--ink); }
+#panel .tr-btns { margin-top: 10px; }
+#map .land[data-trade="give"] { stroke: var(--focus); stroke-width: 2.4; stroke-dasharray: 4 2; } /* picked in the trade form */
+#map .land[data-trade="ask"] { stroke: #fff; stroke-width: 2.4; stroke-dasharray: 2 2; }
+@media (max-width: 760px) { #panel .tr-f input, #panel .tr-sel { font-size: 16px; } } /* no zoom-in on phones */
+@media (max-width: 760px) { #side:has(> #trades.has-in) #players { display: none; } } /* an offer to answer comes first; the list is back once it is */

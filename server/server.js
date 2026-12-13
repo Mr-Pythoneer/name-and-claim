@@ -295,6 +295,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.armies = {}; W.battles = {}; W.clashes = {};
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
+  W.trades = {}; // open trade offers don't carry over
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
   const names = best.map((r) => r.name);
@@ -1073,6 +1074,202 @@ const moves = {
   },
 };
 
+// ---------- trading between players ----------
+// An offer waits for the other player, like an alliance invite: gold, troops, supplies and at most one country each
+// way. Nothing moves until it's accepted; then everything is checked again and moves at once, or nothing does.
+// Offers live in W.trades (id -> offer) and are saved with the world. Answers come back to the sender as notes in
+// p.tradeNews, which the page shows once. Countries are never named here: naming them is the game.
+const TRADE_MS = FAST ? 30e3 : 2 * 60e3;   // an offer runs out after 2 minutes
+const TRADE_OPEN_MAX = 3;                  // open offers one player can have out at once
+const TRADE_NEWS_MS = 10 * 60e3;           // how long an answer waits for its sender to come back and see it
+const TRADE_MAX = 1e7;
+const TRADE_RES = ["gold", "troops", "supplies"];
+const trades = () => W.trades || (W.trades = {});
+const tradeTime = () => (TRADE_MS >= 120e3 ? `${TRADE_MS / 60e3} minutes` : `${TRADE_MS / 1000} seconds`);
+const regionName = (k) => ((D.REGIONS || []).find((r) => r.key === (COUNTRIES[k] || {}).region) || {}).name || "the world";
+// one side of an offer from the page: { gold, troops, supplies, country }, every amount a whole number from 0
+function tradeSide(raw) {
+  const r = raw && typeof raw === "object" ? raw : {}, s = {};
+  for (const x of TRADE_RES) {
+    if (r[x] == null || r[x] === "") continue;
+    const v = typeof r[x] === "number" || typeof r[x] === "string" ? Number(r[x]) : NaN;
+    if (!Number.isInteger(v) || v < 0 || v > TRADE_MAX) return { err: "Amounts have to be whole numbers, 0 or more." };
+    if (v) s[x] = v;
+  }
+  if (r.country != null && r.country !== "") {
+    if (typeof r.country !== "string" || !COUNTRIES[r.country]) return { err: "Pick a country on the map." };
+    s.country = r.country;
+  }
+  return { s };
+}
+// "50 gold, 1 troop and a country in Europe"
+function tradeWords(s) {
+  const bits = TRADE_RES.filter((x) => s[x]).map((x) => `${s[x]} ${x === "troops" && s[x] === 1 ? "troop" : x}`);
+  if (s.country) bits.push(`a country in ${regionName(s.country)}`);
+  return !bits.length ? "nothing" : bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(", ")} and ${bits[bits.length - 1]}`;
+}
+// "You gave 50 gold. You got a country in Europe." out: what this player hands over, inn: what they receive
+function tradeTerms(out, inn, past) {
+  const has = (s) => TRADE_RES.some((x) => s[x]) || !!s.country, [g, t] = past ? ["gave", "got"] : ["give", "get"];
+  if (!has(inn)) return `You ${g} ${tradeWords(out)} as a gift.`;
+  if (!has(out)) return past ? `You got ${tradeWords(inn)} as a gift.` : `You ${t} ${tradeWords(inn)} and give nothing for it.`;
+  return `You ${g} ${tradeWords(out)}. You ${t} ${tradeWords(inn)}.`;
+}
+// why a player's country can't change hands right now (null if it can). A capital never can, and nothing can leave a
+// fight: a siege, a battle, a revolt, or an army on its way there (it would land on the new owner)
+function tradeLandWhy(pid, k) {
+  if (!COUNTRIES[k] || W.owner[k] !== pid) return "has changed hands";
+  const p = W.players[pid];
+  if (p && p.home === k) return "is a capital, and capitals can't be traded";
+  if (W.sieges[k]) return "is under siege";
+  if (W.battles[k]) return "is fighting a battle";
+  if (W.revolts[k]) return "is in revolt";
+  if (Object.values(W.armies || {}).some((a) => a.to === k) || Object.values(W.clashes || {}).some((c) => c.armyA.to === k || c.armyB.to === k)) return "has an army on its way to it";
+  return null;
+}
+// can p hand over side s? World War troops come out of the capital, which has to keep what it needs (counting the
+// land p holds after the trade). you: the message is for p. hidden: don't check p's supplies (they're private)
+function tradePayWhy(p, s, you, landsAfter, hidden) {
+  const who = you ? "You" : p.name, lacks = (n, x) => (you ? `You have only ${n} ${x}.` : hidden ? `${p.name} doesn't have ${s[x]} ${x}.` : `${p.name} doesn't have the ${s[x]} ${x} in the offer any more.`);
+  if ((s.gold || 0) > Math.floor(p.gold)) return lacks(Math.floor(p.gold), "gold");
+  if (!hidden && (s.supplies || 0) > Math.floor(p.supplies)) return lacks(Math.floor(p.supplies), "supplies");
+  if (!s.troops) return null;
+  if (!warOn()) return s.troops > Math.floor(p.troops) ? lacks(Math.floor(p.troops), "troops") : null;
+  const h = p.home;
+  if (!h || W.owner[h] !== p.id) return you ? "In World War traded troops leave from your capital, and you don't hold one." : `${p.name} has no capital to send troops from.`;
+  if (W.battles[h]) return `${who === "You" ? "Your" : `${p.name}'s`} capital is fighting a battle. Its troops can't leave.`;
+  const need = E.capitalNeed(landsAfter), g = Math.floor(W.garrison[h] || 0);
+  if (g - s.troops < need) return you ? `In World War traded troops leave from your capital. It has ${g} and has to keep ${need}.` : `${p.name}'s capital can't spare ${s.troops} troops${hidden ? "" : " any more"}.`;
+  return null;
+}
+function tradeTakeWhy(p, s, you) { // World War troops arrive in the receiver's capital
+  if (!s.troops || !warOn()) return null;
+  const h = p.home;
+  if (!h || W.owner[h] !== p.id) return you ? "In World War traded troops arrive in your capital, and you don't hold one." : `${p.name} has no capital for the troops to arrive in.`;
+  if (W.battles[h]) return you ? "Your capital is fighting a battle. Troops can't arrive there now." : `${p.name}'s capital is fighting a battle.`;
+  return null;
+}
+// everything an offer needs, checked when it's made and again when it's accepted; worded for `viewer`
+function tradeWhy(o, viewer, offering) {
+  const a = W.players[o.from], b = W.players[o.to], now = Date.now();
+  if (!a || !b) return "That player has left the world.";
+  if (!offering && o.until <= now) return "That offer has run out.";
+  for (const p of [a, b]) {
+    const me = p.id === viewer;
+    if (!landsOf(p.id).length) return me ? "You need an empire to trade. Found one first." : `${p.name} holds no land right now.`;
+    // a new empire's protection: nobody can park land in it, and a fresh start can't be handed on again and again
+    const left = Math.ceil(((p.shieldUntil || 0) - now) / 60e3);
+    if (left > 0) return me ? `You're protected as a new empire for ${left} more min. You can trade once that ends.` : `${p.name} is new here and protected for ${left} more min. You can trade with them once that ends.`;
+  }
+  const after = (p, out, inn) => landsOf(p.id).length - (out.country ? 1 : 0) + (inn.country ? 1 : 0);
+  for (const [s, what] of [[o.give, "offered"], [o.ask, "asked for"]]) {
+    const holder = s === o.give ? a : b;
+    if (offering && s.country && W.owner[s.country] !== holder.id) return `That country isn't ${holder.id === viewer ? "yours" : `${holder.name}'s`}.`;
+    const why = s.country && tradeLandWhy(holder.id, s.country);
+    if (why) return `The country ${a.id === viewer ? "you" : a.name} ${what} ${why}.`;
+  }
+  return tradePayWhy(a, o.give, a.id === viewer, after(a, o.give, o.ask)) || tradePayWhy(b, o.ask, b.id === viewer, after(b, o.ask, o.give), offering) ||
+    tradeTakeWhy(b, o.give, b.id === viewer) || tradeTakeWhy(a, o.ask, a.id === viewer);
+}
+function tradeNote(p, text, keys) {
+  if (!p) return;
+  const t = Date.now();
+  p.tradeNews = [...(p.tradeNews || []).filter((n) => t - n.t < TRADE_NEWS_MS), { id: crypto.randomBytes(3).toString("hex"), t, text, keys: keys || [] }].slice(-6);
+}
+// move one side from one player to the other. Countries keep their garrison and buildings; their people start no
+// happier than on land you've just settled (E.happyStart), and an unhappy country stays as unhappy as it was
+function tradeMove(from, to, s) {
+  for (const x of ["gold", "supplies"]) if (s[x]) { from[x] -= s[x]; to[x] += s[x]; }
+  if (s.troops) {
+    if (warOn()) { W.garrison[from.home] -= s.troops; W.garrison[to.home] = (W.garrison[to.home] || 0) + s.troops; }
+    else { from.troops -= s.troops; to.troops += s.troops; }
+  }
+  if (s.country) {
+    const k = s.country;
+    setOwner(k, to.id);
+    W.happy[k] = Math.min(happyOf(k), E.happyStart);
+    delete W.revolts[k]; delete W.sieges[k];
+    // W.changed is left alone on purpose: a trade never makes a country safe from attack for a while
+  }
+}
+Object.assign(moves, {
+  tradeOffer(p, { player, give, ask }) {
+    const t = W.players[player];
+    if (!t) return { ok: false, msg: "Pick a player to trade with." };
+    if (t.id === p.id) return { ok: false, msg: "You can't trade with yourself." };
+    const g = tradeSide(give), k = tradeSide(ask);
+    if (g.err || k.err) return { ok: false, msg: g.err || k.err };
+    if (!Object.keys(g.s).length && !Object.keys(k.s).length) return { ok: false, msg: "The offer is empty. Put something in it." };
+    const open = Object.values(trades());
+    if (open.some((o) => pairKey(o.from, o.to) === pairKey(p.id, t.id))) return { ok: false, msg: `There's already an open offer between you and ${t.name}. Wait for the answer, or cancel yours.` };
+    if (open.filter((o) => o.from === p.id).length >= TRADE_OPEN_MAX) return { ok: false, msg: `You have ${TRADE_OPEN_MAX} offers waiting already. Cancel one or wait for answers.` };
+    const now = Date.now(), o = { id: crypto.randomBytes(4).toString("hex"), from: p.id, to: t.id, give: g.s, ask: k.s, made: now, until: now + TRADE_MS };
+    const why = tradeWhy(o, p.id, true);
+    if (why) return { ok: false, msg: why };
+    trades()[o.id] = o;
+    return { ok: true, msg: `Offer sent to ${t.name}. ${tradeTerms(o.give, o.ask)} It lasts ${tradeTime()}.${online(t.id) ? "" : ` ${t.name} is offline, so it may run out.`}` };
+  },
+  tradeAccept(p, { id }) {
+    const o = trades()[id];
+    if (!o || o.to !== p.id) return { ok: false, msg: "That offer is gone." };
+    const a = W.players[o.from];
+    const why = tradeWhy(o, p.id);
+    if (why) {
+      if (!a || o.until <= Date.now()) return { ok: false, msg: why }; // the clock clears it and tells the sender
+      if (!o.warned) { o.warned = true; tradeNote(a, `${p.name} tried to accept your trade, but it couldn't go through: ${tradeWhy(o, a.id)}`); }
+      return { ok: false, msg: `${why} The trade didn't happen. The offer stays open until it runs out, or you can decline it.` };
+    }
+    delete trades()[id];
+    tradeMove(a, p, o.give);
+    tradeMove(p, a, o.ask);
+    log(`${a.name} and ${p.name} made a trade.`);
+    const keys = [o.give.country, o.ask.country].filter(Boolean);
+    tradeNote(a, `${p.name} accepted your trade. ${tradeTerms(o.give, o.ask, true)}`, keys);
+    return { ok: true, msg: `Trade done with ${a.name}. ${tradeTerms(o.ask, o.give, true)}`, keys };
+  },
+  tradeDecline(p, { id }) {
+    const o = trades()[id];
+    if (!o || o.to !== p.id) return { ok: false, msg: "That offer is gone." };
+    delete trades()[id];
+    const a = W.players[o.from];
+    tradeNote(a, `${p.name} declined your trade offer (you'd have given ${tradeWords(o.give)} for ${tradeWords(o.ask)}).`);
+    return { ok: true, msg: `Declined ${a ? a.name : "their"}'s offer.` };
+  },
+  tradeCancel(p, { id }) {
+    const o = trades()[id];
+    if (!o || o.from !== p.id) return { ok: false, msg: "That offer is gone." };
+    delete trades()[id];
+    const b = W.players[o.to];
+    tradeNote(b, `${p.name} withdrew their trade offer.`);
+    return { ok: true, msg: `Offer to ${b ? b.name : "them"} cancelled.` };
+  },
+});
+// offers run out (the clock stops while the host has paused the world); offers to or from someone who left go too
+setInterval(() => {
+  if (W.admin.paused || !W.trades) return;
+  const now = Date.now();
+  let changed = false;
+  for (const o of Object.values(W.trades)) {
+    const a = W.players[o.from], b = W.players[o.to];
+    if (a && b && o.until > now) continue;
+    delete W.trades[o.id];
+    changed = true;
+    if (a) tradeNote(a, b ? `Your trade offer to ${b.name} ran out. Nobody answered it.` : "Your trade offer was dropped: the other player has left the world.");
+  }
+  if (changed) { broadcastSoon(); save(); }
+}, 1000);
+// the offers a player is part of, and the answers waiting for them (in privateState)
+function tradeView(pid) {
+  const p = W.players[pid], now = Date.now();
+  const name = (id) => (W.players[id] || {}).name || "?";
+  return {
+    trades: Object.values(W.trades || {}).filter((o) => o.from === pid || o.to === pid)
+      .map((o) => ({ id: o.id, from: o.from, to: o.to, fromName: name(o.from), toName: name(o.to), give: o.give, ask: o.ask, until: o.until })),
+    tradeNews: (p.tradeNews || []).filter((n) => now - n.t < TRADE_NEWS_MS),
+    tradeMax: TRADE_OPEN_MAX, tradeMs: TRADE_MS,
+  };
+}
+
 // ---------- clock ----------
 let lastTick = Date.now();
 setInterval(() => {
@@ -1223,6 +1420,7 @@ function privateState(pid) {
     facCost: Object.fromEntries(Object.keys(FAC).map((t) => [t, facCost(pid, t)])), // new buildings
     upCost: Object.fromEntries(landsOf(pid).filter((k) => W.fac[k]).map((k) => [k, Object.fromEntries(Object.keys(W.fac[k]).filter((t) => FAC[t] && lvOf(k, t)).map((t) => [t, facCost(pid, t, k)]))])), // next levels
     cooldown: Object.fromEntries(Object.keys(cooldown).filter((k) => k.startsWith(pid + ":") && cooldown[k] > Date.now()).map((k) => [k.split(":")[1], cooldown[k]])),
+    ...tradeView(pid), // trade offers I'm part of, and answers to mine
     // World War: what each of my countries trains a second, and up to how many
     ...(warOn() ? { tech: techView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
@@ -1442,6 +1640,7 @@ function shiftTimers(since, d) {
   for (const k in W.changed) if (W.changed[k] + R.recaptureMs > since) W.changed[k] += d;
   for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);
   for (const inv of Object.values(W.invites)) for (const v of Object.values(inv)) v.until = later(v.until);
+  for (const o of Object.values(W.trades || {})) o.until = later(o.until);
   W.admin.peaceUntil = later(W.admin.peaceUntil || 0);
 }
 // the words before the last one, and the last one (for "garrison south africa 20")

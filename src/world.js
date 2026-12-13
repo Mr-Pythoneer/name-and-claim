@@ -162,6 +162,7 @@
     $("#btn-ally").hidden = true;
     $("#doom").hidden = true;
     $("#nuke").hidden = true;
+    tradeClear();
     document.body.classList.remove("doom");
     if (warView) warView.clear();
     warBadge.hidden = true;
@@ -578,6 +579,7 @@
       const p = myPlayer(), g = pub.garrison[p.home] || 0;
       return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and bring troops in, or rebellions will spread.`;
     }
+    if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
     if (!sel || sel.type === "alliance") return "World War: click a lit country to send an army there, or one of yours to move troops.";
     const k = sel.key;
     if (sel.type === "water") {
@@ -752,7 +754,7 @@
     if (meRow && !shown.includes(meRow)) shown = [...shown.slice(0, 11), meRow];
     const more = total - shown.length;
     $("#players").innerHTML = `<div class="pl-h">Players ${onlineN} online, ${total} in all</div>` + shown.map((r) =>
-      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span><span class="pc">${r.lands}</span></div>`).join("") +
+      `<div class="pl${r.id === myId ? " me" : ""}${isAlly(r.id) ? " al" : ""}${r.online ? "" : " off"}"><i style="background:${r.color}"></i><span class="pn">${esc(r.name)}${r.id === myId ? " (you)" : ""}${allianceOfP(r.id) ? `<small class="pa">${esc(allianceOfP(r.id).name)}</small>` : ""}${r.wins ? `<small class="pw" title="Simulations won">${r.wins} won</small>` : ""}</span>${tradeRowBtn(r)}<span class="pc">${r.lands}</span></div>`).join("") +
       (more > 0 ? `<div class="pl-more">and ${more} more</div>` : "") +
       `<div class="pl-w"><span>World claimed ${claimed}/${pub.total}</span><span>war at ${pub.endAt}</span></div>` +
       `<div class="pl-bar"><i style="width:${(100 * claimed) / pub.total}%"></i><b style="left:${(100 * pub.endAt) / pub.total}%"></b></div>`;
@@ -895,6 +897,7 @@
     ui.prompt.innerHTML = prompt();
     N.syncAutoFill();
     panel();
+    tradeDraw();
   }
   setInterval(() => { if (active && pub) render(); }, 400);
 
@@ -912,6 +915,7 @@
         ? `${lead}Type this country's name to start your empire here.`
         : `${lead}Pick a starting country: click any unclaimed one.`;
     }
+    if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
     if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
       const p = myPlayer(), g = pub.garrison[p.home] || 0;
       return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and move troops in, or rebellions will spread.`;
@@ -945,7 +949,7 @@
   function panel() {
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     if (panelHeld && !ui.panel.hidden && panelSig) return;
-    const html = panelHTML();
+    const html = panelHTML() + tradeLink();
     if (html !== panelSig) {
       const f = document.activeElement, keep = f && f.id && ui.panel.contains(f) ? [f.id, f.value, f.selectionStart] : null;
       panelSig = html;
@@ -956,6 +960,7 @@
     ui.panel.hidden = false;
   }
   function panelHTML() {
+    if (sel.trade && tradeForm) return tradeHTML();
     if (sel.type === "alliance") return allianceHTML();
     const k = sel.key;
     if (sel.type === "water") {
@@ -1247,6 +1252,7 @@
   }
   function onCountry(k, e) {
     if (!active) return;
+    if (sel && sel.trade && tradeForm) return tradePick(k); // the trade form is open: pick a country for it
     if (war() && sel && sel.type === "country" && sel.planning) { // planning a route
       if (k === sel.key) { sel.planning = false; feedback(guarded(k) ? "Route set. Press Send." : "Route set. Type its name to send them.", "info"); return render(); }
       if (mine(k)) return addStop(k);
@@ -1386,6 +1392,277 @@
     if (r.ok) assisted.add(k);
     feedback(r.msg, r.ok ? "info" : "bad");
   }
+
+  // ---------- trading between players ----------
+  // "Trade with Ana" (her country panel, or her row in the players list) opens a form in the panel: gold, troops,
+  // supplies and one country each way. The server keeps the offer until she answers or it runs out (server.js,
+  // tradeOffer). While the form is open, clicking a country picks it: yours to give, hers to ask for. Countries are
+  // never named here (naming them is the game): the form numbers them west to east and marks them on the map.
+  // The form rides on the "alliance" kind of selection, which nothing on the map treats as a target to name.
+  let tradeForm = null;      // { with, give: { gold, troops, supplies, country }, ask: { ... } }, amounts as typed
+  let tradeMarked = {};      // country -> "give" | "ask", as drawn on the map
+  let tradeSig = "", tradeSeenOffers = new Set(), tradeArmed = false;
+  const TRADE_RES = ["gold", "troops", "supplies"];
+  const tradeOpenSel = () => !!(sel && sel.trade && tradeForm);
+  const regionOf = (k) => ((window.REGIONS || []).find((r) => r.key === (COUNTRIES[k] || {}).region) || {}).name || "the world";
+  const tradeSeenKey = () => "nameclaim.world.tradeSeen." + myId;
+  function tradeWords(s) { // "50 gold, 1 troop and a country in Europe" (same as the server's)
+    const bits = TRADE_RES.filter((x) => s[x]).map((x) => `${s[x]} ${x === "troops" && Number(s[x]) === 1 ? "troop" : x}`);
+    if (s.country) bits.push(`a country in ${regionOf(s.country)}`);
+    return !bits.length ? "nothing" : bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(", ")} and ${bits[bits.length - 1]}`;
+  }
+  function tradeTerms(out, inn) { // "You give 50 gold. You get 20 troops." (as the server words it)
+    const has = (s) => TRADE_RES.some((x) => Number(s[x]) > 0) || !!s.country;
+    if (!has(inn)) return `You give ${tradeWords(out)} as a gift.`;
+    if (!has(out)) return `You get ${tradeWords(inn)} and give nothing for it.`;
+    return `You give ${tradeWords(out)}. You get ${tradeWords(inn)}.`;
+  }
+  // why a country can't change hands now (the server checks the same things), or null
+  function tradeLandWhy(k, pid) {
+    const o = player(pid);
+    if (!pub || pub.owner[k] !== pid) return "it has changed hands";
+    if (o && o.home === k) return "capitals can't be traded";
+    if (siegeOn(k)) return "it's under siege";
+    if (battleAt(k)) return "it's fighting a battle";
+    if ((pub.revolts || []).some((v) => v.country === k)) return "it's in revolt";
+    if (armiesList().some((a) => a.to === k) || (war() && (pub.clashes || []).some((c) => c.aTo === k || c.dTo === k))) return "an army is on its way to it";
+    return null;
+  }
+  const tradeOffers = () => (me && me.trades) || [];
+  const tradeOpenWith = (pid) => tradeOffers().find((o) => o.from === pid || o.to === pid);
+  // a player I could trade with: someone else with land, while I have land too
+  const tradeable = (pid) => !!pub && pid && pid !== myId && myLands().length > 0 && (player(pid)?.lands || 0) > 0;
+  function tradeRowBtn(r) { // in the players list
+    return tradeable(r.id) ? `<button class="pt" data-trade-with="${r.id}" title="Trade with ${esc(r.name)}" aria-label="Trade with ${esc(r.name)}">Trade</button>` : "";
+  }
+  function tradeLink() { // under another player's country panel
+    if (!sel || sel.type !== "country" || !pub) return "";
+    const o = pub.owner[sel.key];
+    return tradeable(o) ? `<button class="wide" data-trade-open="${o}">Trade with ${esc(player(o)?.name || "them")}</button>` : "";
+  }
+  function openTrade(pid) {
+    if (!tradeable(pid)) return feedback(myLands().length ? "They hold no land to trade from." : "Found your empire first.", "info");
+    const blank = () => ({ gold: "", troops: "", supplies: "", country: "" });
+    if (!tradeForm || tradeForm.with !== pid) tradeForm = { with: pid, give: blank(), ask: blank() };
+    sel = { type: "alliance", trade: true };
+    pendingFrom = null;
+    feedback(`Trade with ${player(pid)?.name || "them"}: fill in both sides. Click a country on the map to add it.`, "info");
+    render();
+  }
+  function tradeClose() { tradeForm = null; if (sel && sel.trade) sel = null; render(); }
+  // a map click while the form is open: one of mine to give, one of theirs to ask for (click again to take it out)
+  function tradePick(k) {
+    const f = tradeForm, them = player(f.with);
+    const side = mine(k) ? "give" : pub.owner[k] === f.with ? "ask" : null;
+    if (!side) return feedback(`Pick one of your countries or one of ${them?.name || "theirs"}.`, "info");
+    if (f[side].country === k) { f[side].country = ""; return render(); }
+    const why = tradeLandWhy(k, side === "give" ? myId : f.with);
+    if (why) return feedback(`That one can't be traded: ${why}.`, "bad");
+    f[side].country = k;
+    feedback(side === "give" ? "Marked: you'd give this country." : `Marked: you'd ask for this country of ${them?.name || "theirs"}.`, "info");
+    render();
+  }
+  // the countries a player could put in a trade, west to east, with the one picked kept even if it can't go now
+  function tradeChoices(pid, picked) {
+    return Object.keys(pub.owner).filter((k) => pub.owner[k] === pid && !nukedW(k) && (k === picked || !tradeLandWhy(k, pid)))
+      .sort((a, b) => xyOf(a)[0] - xyOf(b)[0]);
+  }
+  function tradeLabel(k) {
+    const names = { ...FAC, airfield: WAR.airfield.name, depot: WAR.depot.name }, f = fac(k);
+    const b = Object.keys(f).filter((t) => names[t] && ECON.levelOf(f, t)).map((t) => names[t] + (ECON.levelOf(f, t) > 1 ? " " + ECON.levelOf(f, t) : ""));
+    return regionOf(k) + (b.length ? ": " + b.join(", ") : "");
+  }
+  function tradeHTML() {
+    const f = tradeForm, d = player(f.with);
+    if (!d) return `<h3>Trade</h3><p class="sub">That player isn't on the map any more.</p><button class="wide ghost" data-tr-act="close">Close</button>`;
+    const field = (side, x) => `<label class="tr-f"><span>${x[0].toUpperCase() + x.slice(1)}</span><input id="tr-${side}-${x}" data-tr="${side}.${x}" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="0" value="${esc(f[side][x])}"></label>`;
+    const land = (side, pid) => {
+      const list = tradeChoices(pid, f[side].country);
+      if (!list.length) return `<p class="sub">${side === "give" ? "None of your countries can be traded right now (never your capital)." : `None of ${esc(d.name)}'s countries can be traded right now (never a capital).`}</p>`;
+      return `<select id="tr-${side}-country" data-tr="${side}.country" class="tr-sel"><option value="">No country</option>` +
+        list.map((k, i) => `<option value="${k}"${f[side].country === k ? " selected" : ""}>${i + 1}. ${esc(tradeLabel(k))}${tradeLandWhy(k, pid) ? " (can't be traded now)" : ""}</option>`).join("") + `</select>` +
+        `<p class="sub" data-tr-land="${side}"></p>`;
+    };
+    const empty = ![...TRADE_RES.map((x) => Number(f.give[x]) || 0), ...TRADE_RES.map((x) => Number(f.ask[x]) || 0)].some((v) => v > 0) && !f.give.country && !f.ask.country;
+    const open = tradeOpenWith(f.with), mineOut = tradeOffers().filter((o) => o.from === myId).length, max = (me && me.tradeMax) || 3;
+    const num = (s) => Object.fromEntries([...TRADE_RES.map((x) => [x, Number(s[x]) || 0]), ["country", s.country]]);
+    let h = `<h3><i class="sw" style="background:${d.color}"></i>Trade with ${esc(d.name)}</h3>` +
+      `<p class="sub">Nothing moves until ${esc(d.name)} accepts. Then both sides move at once, or nothing does. Offers last ${tradeMinutes()}.</p>` +
+      `<div class="tr-side"><div class="wo-h">You give</div><div class="tr-res">${TRADE_RES.map((x) => field("give", x)).join("")}</div><p class="sub" data-tr-have="give"></p>${land("give", myId)}</div>` +
+      `<div class="tr-side"><div class="wo-h">You ask for</div><div class="tr-res">${TRADE_RES.map((x) => field("ask", x)).join("")}</div><p class="sub" data-tr-have="ask"></p>${land("ask", f.with)}</div>` +
+      `<p class="sub">Or click a country on the map: one of yours to give, one of ${esc(d.name)}'s to ask for. The picked ones are outlined.</p>`;
+    if (!empty) h += `<p class="sub tr-sum">${esc(tradeTerms(num(f.give), num(f.ask)))}</p>`;
+    if (open) h += `<p class="sub warn">There's already an open offer between you and ${esc(d.name)}. It has to be answered, cancelled or run out first.</p>`;
+    else if (mineOut >= max) h += `<p class="sub warn">You have ${max} offers waiting, the most you can. Cancel one or wait for answers.</p>`;
+    return h + `<div class="row tr-btns"><button data-tr-act="send" ${empty || open || mineOut >= max ? "disabled" : ""}>Send offer</button><button class="ghost" data-tr-act="close">Close</button></div>`;
+  }
+  const tradeMinutes = () => { const ms = (me && me.tradeMs) || 120e3; return ms >= 120e3 ? `${ms / 60e3} minutes` : `${ms / 1000} seconds`; };
+  // numbers that change every second go into the form without redrawing it (a redraw would close an open list)
+  function tradeLive() {
+    if (!tradeOpenSel() || ui.panel.hidden) return;
+    const f = tradeForm, d = player(f.with), p = myPlayer(), set = (q, t) => { const e = ui.panel.querySelector(q); if (e && e.textContent !== t) e.textContent = t; };
+    if (!d || !p || !me) return;
+    if (war()) {
+      const g = p.home && mine(p.home) ? pub.garrison[p.home] || 0 : 0, spare = Math.max(0, g - me.capitalNeed);
+      set('[data-tr-have="give"]', `You have ${p.gold} gold and ${me.supplies} supplies. Troops leave from your capital, which can spare ${spare} (it keeps ${me.capitalNeed}).`);
+      const dg = d.home && pub.owner[d.home] === d.id ? pub.garrison[d.home] || 0 : 0;
+      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold. Troops come from their capital, which has ${dg}.`);
+    } else {
+      set('[data-tr-have="give"]', `You have ${p.gold} gold, ${p.troops} troops and ${me.supplies} supplies.`);
+      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold and ${d.troops} troops.`);
+    }
+    for (const side of ["give", "ask"]) {
+      const k = f[side].country, why = k && tradeLandWhy(k, side === "give" ? myId : f.with), g = k ? pub.garrison[k] || 0 : 0;
+      set(`[data-tr-land="${side}"]`, !k ? "" : why ? `Can't be traded now: ${why}.` : `Outlined on the map. ${g} ${g === 1 ? "troop" : "troops"} there, and they go with it.`);
+    }
+  }
+  // offers to me and from me, at the top of the left column
+  const tradeBox = document.createElement("div");
+  tradeBox.id = "trades";
+  tradeBox.hidden = true;
+  $("#side").insertBefore(tradeBox, $("#players"));
+  function tradeBoxHTML(list) {
+    const show = (o) => (o.give.country || o.ask.country ? `<button class="ghost" data-tr-show="${o.id}">Show</button>` : "");
+    return `<div class="pl-h">Trade offers</div>` + list.map((o) => {
+      const inn = o.to === myId, other = inn ? o.from : o.to, c = player(other)?.color || "#888";
+      if (inn) return `<div class="tr-o in"><div class="tr-h"><i class="sw" style="background:${c}"></i><span><b>${esc(o.fromName)}</b> offers you a trade</span><span class="tr-t" data-tr-until="${o.until}"></span></div>` +
+        `<div class="tr-l">${esc(tradeTerms(o.ask, o.give))}</div>` +
+        `<div class="row"><button data-tr-acc="${o.id}">Accept</button><button class="ghost" data-tr-dec="${o.id}">Decline</button>${show(o)}</div></div>`;
+      return `<div class="tr-o"><div class="tr-h"><i class="sw" style="background:${c}"></i><span>Your offer to <b>${esc(o.toName)}</b></span><span class="tr-t" data-tr-until="${o.until}"></span></div>` +
+        `<div class="tr-l">${esc(tradeTerms(o.give, o.ask))}</div>` +
+        `<div class="row"><button class="ghost" data-tr-can="${o.id}">Cancel offer</button>${show(o)}</div></div>`;
+    }).join("");
+  }
+  // called at the end of every draw
+  function tradeDraw() {
+    if (!active || !pub || !me) return;
+    if (tradeForm && !tradeOpenSel()) tradeForm = null; // the form was closed by picking something else
+    // the offers box: redrawn only when the offers change, so the buttons keep their clicks
+    const list = tradeOffers().slice().sort((a, b) => (a.to === myId ? 0 : 1) - (b.to === myId ? 0 : 1) || a.until - b.until);
+    const html = list.length ? tradeBoxHTML(list) : "";
+    if (html !== tradeSig) { tradeSig = html; tradeBox.innerHTML = html; }
+    tradeBox.hidden = !list.length;
+    tradeBox.classList.toggle("has-in", list.some((o) => o.to === myId)); // phones hide the players list meanwhile
+    for (const e of tradeBox.querySelectorAll("[data-tr-until]")) {
+      const t = fmtS(Math.max(0, Math.ceil((Number(e.dataset.trUntil) - now()) / 1000)));
+      if (e.textContent !== t) e.textContent = t;
+    }
+    for (const o of list) {
+      if (o.to !== myId || tradeSeenOffers.has(o.id)) continue;
+      tradeSeenOffers.add(o.id);
+      snd("beep");
+      feedback(`${o.fromName} offers you a trade. Answer it in the Trade offers box at the top.`, "info");
+    }
+    // answers to my offers, each shown once (even after a reload)
+    let seen = Number(store.get(tradeSeenKey())) || 0;
+    for (const n of (me.tradeNews || []).slice().sort((a, b) => a.t - b.t)) {
+      if (n.t <= seen) continue;
+      seen = n.t;
+      const good = n.keys && n.keys.length || /accepted/.test(n.text);
+      N.log(n.text, good ? "ok" : "");
+      feedback(n.text, good ? "ok" : "info");
+      if (good) { snd("held"); tradePing(n.keys, "Traded"); }
+    }
+    if (seen) store.set(tradeSeenKey(), String(seen));
+    // the countries picked in the form, outlined on the map
+    const want = {};
+    if (tradeOpenSel()) for (const side of ["give", "ask"]) { const k = tradeForm[side].country; if (k && COUNTRIES[k]) want[k] = side; }
+    for (const k in tradeMarked) if (!want[k]) map.setCountry(k, { "data-trade": false });
+    for (const k in want) if (tradeMarked[k] !== want[k]) { map.setCountry(k, { "data-trade": want[k] }); map.raise(k); } // on top, so the outline shows whole
+    tradeMarked = want;
+    tradeLive();
+  }
+  function tradePing(keys, label) {
+    for (const k of keys || []) if (COUNTRIES[k]) map.ping(N.placeXY(k), label, "claim", 4000);
+  }
+  function tradeClear() { // leaving the world
+    tradeForm = null; tradeSig = ""; tradeBox.innerHTML = ""; tradeBox.hidden = true;
+    for (const k in tradeMarked) map.setCountry(k, { "data-trade": false });
+    tradeMarked = {};
+  }
+  // show where the countries in an offer are
+  function tradeShow(o) {
+    const ks = [o.give.country, o.ask.country].filter((k) => k && COUNTRIES[k]);
+    if (!ks.length) return;
+    if (sel && !sel.trade) { sel = null; render(); } // a country's panel would cover the map on a phone
+    if (ks.length === 1) map.focusCountry(ks[0], { pad: 4, minZoom: 1.5, maxZoom: 4 });
+    else map.fitBounds(map.boundsOf(ks), { pad: 1.6, maxZoom: 4 });
+    const inn = o.to === myId;
+    if (o.give.country) map.ping(N.placeXY(o.give.country), inn ? "You'd get this" : "You'd give this", "claim", 4500);
+    if (o.ask.country) map.ping(N.placeXY(o.ask.country), inn ? "You'd give this" : "You'd get this", "claim", 4500);
+  }
+  tradeBox.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b || !active || tradeArmed) return;
+    const d = b.dataset, o = tradeOffers().find((x) => x.id === (d.trAcc || d.trDec || d.trCan || d.trShow));
+    if (d.trShow) return o && tradeShow(o);
+    let r;
+    tradeArmed = true; // one answer at a time
+    try {
+      if (d.trAcc) r = await move("tradeAccept", { id: d.trAcc });
+      else if (d.trDec) r = await move("tradeDecline", { id: d.trDec });
+      else if (d.trCan) r = await move("tradeCancel", { id: d.trCan });
+    } finally { tradeArmed = false; }
+    if (!r) return;
+    feedback(r.msg, r.ok ? "ok" : "bad");
+    if (r.ok && me) me.trades = tradeOffers().filter((x) => x.id !== (d.trAcc || d.trDec || d.trCan)); // gone at once, not at the next update
+    if (r.ok && d.trAcc) { snd("held"); tradePing(r.keys, "Traded"); N.log(r.msg, "ok"); }
+    else if (!r.ok) snd("wrong");
+    render();
+  });
+  // the players list is redrawn every update, so its Trade buttons act on the press, not the click
+  let tradeRowAt = 0;
+  $("#players").addEventListener("pointerdown", (e) => {
+    const b = e.target.closest("[data-trade-with]");
+    if (!b || !active) return;
+    e.preventDefault();
+    tradeRowAt = Date.now();
+    openTrade(b.dataset.tradeWith);
+  });
+  $("#players").addEventListener("click", (e) => { // the keyboard
+    const b = e.target.closest("[data-trade-with]");
+    if (b && active && Date.now() - tradeRowAt > 600) openTrade(b.dataset.tradeWith);
+  });
+  ui.panel.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b || !active) return;
+    if (b.dataset.tradeOpen) return openTrade(b.dataset.tradeOpen);
+    const act = b.dataset.trAct;
+    if (!act || !tradeForm) return;
+    if (act === "close") return tradeClose();
+    if (act === "send" && !tradeArmed) {
+      const f = tradeForm, side = (s) => ({ ...Object.fromEntries(TRADE_RES.map((x) => [x, s[x] === "" ? 0 : Number(s[x])])), country: s.country || null });
+      tradeArmed = true;
+      let r;
+      try { r = await move("tradeOffer", { player: f.with, give: side(f.give), ask: side(f.ask) }); } finally { tradeArmed = false; }
+      feedback(r.msg, r.ok ? "ok" : "bad");
+      if (r.ok) { tradeForm = null; if (sel && sel.trade) sel = null; }
+      render();
+    }
+  });
+  ui.panel.addEventListener("input", (e) => {
+    const t = e.target.dataset && e.target.dataset.tr;
+    if (!t || !tradeForm) return;
+    const [side, x] = t.split(".");
+    if (x === "country") return; // a list: see "change"
+    const clean = e.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 7);
+    if (clean !== e.target.value) e.target.value = clean;
+    tradeForm[side][x] = clean;
+    render();
+  });
+  ui.panel.addEventListener("change", (e) => {
+    const t = e.target.dataset && e.target.dataset.tr;
+    if (!t || !tradeForm || !t.endsWith(".country")) return;
+    const side = t.split(".")[0], k = e.target.value;
+    tradeForm[side].country = k;
+    if (k && COUNTRIES[k]) map.ensureVisible(k);
+    render();
+  });
+  ui.panel.addEventListener("keydown", (e) => { // Enter in an amount sends the offer
+    if (e.key !== "Enter" || !(e.target.dataset && e.target.dataset.tr) || !tradeForm) return;
+    e.preventDefault();
+    ui.panel.querySelector('[data-tr-act="send"]:not(:disabled)')?.click();
+  });
 
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
   probe();

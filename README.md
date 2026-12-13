@@ -190,6 +190,27 @@ Rules (all the numbers live at the top of `server/server.js`):
   simulation begins. Players keep their names, colours and win counts.
 - The server checks every answer, so nobody can claim land from the browser console.
 
+### Trading
+Any two players can trade, allied or not. Press **Trade** on a player's row in the players list, or **Trade with
+Ana** on their country's panel.
+- Each side can hold gold, troops, supplies and at most one country. One side can be empty (a gift); both can't.
+  Countries are picked from a list or by clicking the map while the form is open. The form never names them: they
+  are numbered west to east, labelled by region and buildings, and outlined on the map.
+- A country can't be traded if it's a capital, under siege, in a battle, in revolt, or has an army on its way to it.
+  It keeps its garrison and buildings. Its happiness drops to 60 if it was higher, and stays put if it was lower.
+  A traded country is not made safe from attack the way a taken one is.
+- The other player answers in the **Trade offers** box (top left, with a beep). Offers last 2 minutes (30 seconds
+  with `--fast`), can be cancelled, and can go to offline players. Each player can have 3 open offers, and only one
+  between the same two players.
+- Accepting checks everything again. If either side no longer has what's in the offer, nothing moves, the offer stays
+  open, and the sender is told why.
+- Both players need land and must be past their 5 minutes of new-player protection, so a fresh name can't be used to
+  feed another player.
+- In World War, troops leave the giver's capital (which must keep the troops it needs) and arrive in the receiver's
+  capital. A player whose capital has fallen or is in a battle can't trade troops.
+- The world log only says "Ana and Ben made a trade." Both players get the exact terms. Open offers are saved with
+  the world and cleared when a new simulation starts.
+
 ### Host commands
 Type these into the terminal where the server is running (`help` lists them):
 
