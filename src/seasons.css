@@ -1,0 +1,26 @@
+/* World War seasons and building times (rules in src/data/seasons.js) */
+
+/* the map: frost over hard winters, light rain over the wet season, and a marker on each construction */
+.shades, .marks { pointer-events: none; }
+.frost-tint { fill: rgba(225, 242, 255, .16); }
+.frost-mark { stroke: rgba(240, 250, 255, .75); stroke-width: .45; stroke-linecap: round; fill: none; }
+.wet-mark { stroke: rgba(120, 190, 255, .45); stroke-width: .35; fill: none; }
+.shade.frost path { stroke: rgba(225, 242, 255, .45); stroke-width: .5; vector-effect: non-scaling-stroke; }
+.shade.wet path { stroke: none; }
+.mark .mk-bg { fill: rgba(4, 11, 18, .85); stroke: var(--sim, #5cd3ea); stroke-width: .7; }
+.mark .mk-ring { fill: none; stroke: var(--sim, #5cd3ea); stroke-width: 1.6; }
+.mark .mk-house { fill: none; stroke: #e4f6fa; stroke-width: .8; stroke-linejoin: round; }
+
+/* the HUD date */
+#stat-date b { font-size: 14px; }
+
+/* panels */
+#panel .season.winter b, #panel .season.winter { color: #d8eefc; }
+#panel .season.wet b { color: #9fd0ff; }
+#panel .fac-build { padding: 7px 10px; border: 1px solid var(--sim, #5cd3ea); border-radius: 2px; display: grid; gap: 4px; }
+#panel .fac-build > b { font-family: var(--mono); font-size: 13px; text-transform: uppercase; letter-spacing: .5px; }
+#panel .fac-build > b em { font-style: normal; font-weight: 400; color: var(--sim-2); margin-left: 4px; }
+#panel .fac-build .tech-busy { margin: 0; }
+#panel .fac-build > small { color: var(--ink-2); font-size: 12px; }
+#panel .fac-build > button { justify-self: start; padding: 3px 10px; font-size: 12px; }
+#panel .fac-build > button small { margin-left: 6px; color: var(--sim-2); }

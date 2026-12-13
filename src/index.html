@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="theme-sim.css">
 <link rel="stylesheet" href="war.css">
 <link rel="stylesheet" href="war-world.css">
+<link rel="stylesheet" href="seasons.css">
 <link rel="stylesheet" href="replay.css">
 <link rel="stylesheet" href="wonders.css">
 <link rel="stylesheet" href="study.css">
@@ -24,6 +25,7 @@
   <symbol id="i-morale" viewBox="0 0 16 16"><path d="M4 14.5V1.8M4 2.4h8l-1.8 2.6L12 7.6H4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M6.5 5h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
   <symbol id="i-army" viewBox="0 0 16 16"><rect x="1.8" y="4.5" width="11" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M14.2 7v2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4 7v2M6.5 7v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-water" viewBox="0 0 16 16"><path d="M1.5 6c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8M1.5 10.5c1.6-1.8 3.3-1.8 4.9 0s3.3 1.8 4.9 0 2.6-1.4 3.2-.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-date" viewBox="0 0 16 16"><rect x="2" y="3.2" width="12" height="10.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.6h12M5 1.6v3M11 1.6v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
 </svg>
 
 <div id="app">
@@ -38,6 +40,7 @@
       <div class="stat" id="stat-lands" title="Countries you hold, and how many you can run before people get unhappy (raise it with Map Offices)"><svg><use href="#i-land"/></svg><b id="s-lands">0</b><small id="s-lands-t"></small><small id="s-admin"></small></div>
       <div class="stat" id="stat-army" hidden title="Army: every country you take tires it, and it recovers with time. A tired army pays more and must rest between takes, a worn-out one can fall back, and an exhausted one can't attack. Defending never tires it"><svg><use href="#i-army"/></svg><b id="s-army">0</b><small id="s-army-r"></small></div>
       <div class="stat" title="Bodies of water you have charted"><svg><use href="#i-water"/></svg><b id="s-waters">0</b><small id="s-waters-t"></small></div>
+      <div class="stat" id="stat-date" hidden><svg><use href="#i-date"/></svg><b id="s-date"></b><small id="s-season"></small></div>
     </div>
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
@@ -383,6 +386,7 @@ node server/server.js</pre>
 <script src="data/full.js"></script>
 <script src="data/geo.js"></script>
 <script src="data/calendar.js"></script>
+<script src="data/seasons.js"></script>
 <script src="data/economy.js"></script>
 <script src="data/war.js"></script>
 <script src="data/tech.js"></script>

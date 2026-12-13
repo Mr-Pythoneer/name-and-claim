@@ -130,5 +130,16 @@ for (const [key, typed, want] of cases) {
 }
 // every country on either map has an area (tools/make_geo.js), so its yields can be worked out
 for (const [k] of W.COUNTRY_ROWS.concat(W.EXTRA_ROWS)) if (!(W.COUNTRY_AREA[k] > 0)) fail(`no area for ${k}: run node tools/make_geo.js`);
+// World War seasons (src/data/seasons.js): January is hard winter in the far north, summer in Australia; building times
+for (const f of ["src/data/calendar.js", "src/data/seasons.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
+{
+  const SE = W.SEASONS, jan = 0;
+  for (const k of ["russia", "canada", "finland", "norway", "sweden"]) if (!SE.hard(k, jan)) fail(`seasons: ${k} should have a hard winter in January`);
+  if (SE.hard("australia", jan) || W.CAL.season("australia", jan) !== "summer") fail("seasons: January should be summer in Australia");
+  if (SE.hard("russia", 6)) fail("seasons: no hard winter in Russia in July");
+  const want = { 1: 20, 5: 72, 10: 126 };
+  for (const l in want) if (SE.buildSecs("market", +l) !== want[l]) fail(`seasons: level ${l} takes ${SE.buildSecs("market", +l)} s, want ${want[l]}`);
+  if (W.CAL.at(SE.jumpTo(0, jan)).m !== jan) fail("seasons: date jump to January lands in the wrong month");
+}
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);

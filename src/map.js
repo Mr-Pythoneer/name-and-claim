@@ -67,14 +67,20 @@
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     svg.innerHTML = "";
     const defs = el("defs", {}, svg);
-    defs.innerHTML = `<clipPath id="${svg.id}-clip"><path d="${G.sphere}"/></clipPath>`;
+    // World War seasons: frost over hard winters, light rain hatching over the wet season (src/data/seasons.js)
+    defs.innerHTML = `<clipPath id="${svg.id}-clip"><path d="${G.sphere}"/></clipPath>` +
+      `<pattern id="${svg.id}-frost" class="shade-pat" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" class="frost-tint"/>` +
+      `<path d="M1.5 0.6v1.8M0.6 1.5h1.8M4.5 3.6v1.8M3.6 4.5h1.8" class="frost-mark"/></pattern>` +
+      `<pattern id="${svg.id}-wet" class="shade-pat" patternUnits="userSpaceOnUse" width="5" height="5"><path d="M0 5 5 0M-1 1 1-1M4 6 6 4" class="wet-mark"/></pattern>`;
     const root = el("g", { class: "world" }, svg);
     el("path", { d: G.sphere, class: "sea" }, root);
     el("path", { d: G.grat, class: "grat" }, root);
     el("path", { d: G.wildD, class: "wild" }, root);
     const countryLayer = el("g", { class: "countries" }, root);
+    const shadeLayer = el("g", { class: "shades" }, root); // seasons, drawn over the countries; clicks go through
     const ringLayer = el("g", { class: "rings" }, root);
     const waterLayer = el("g", { class: "waters" }, root);
+    const markLayer = el("g", { class: "marks" }, root); // small markers on countries (World War constructions)
     const unitLayer = el("g", { class: "units" }, root); // World War armies and battles (src/warview.js)
     const pingLayer = el("g", { class: "pings" }, root);
 
@@ -115,6 +121,8 @@
       for (const key in wMarks) for (const m of wMarks[key]) m.inner.setAttribute("transform", `scale(${inv})`);
       for (const key in rings) rings[key].setAttribute("r", 6 * inv);
       for (const p of pingLayer.children) p.querySelector(".pi")?.setAttribute("transform", `scale(${inv})`);
+      for (const m of markLayer.children) m.firstChild.setAttribute("transform", `scale(${inv})`);
+      for (const p of defs.querySelectorAll(".shade-pat")) p.setAttribute("patternTransform", `scale(${inv})`);
       svg.style.setProperty("--k", k);
     }
     function toLocal(clientX, clientY) {
@@ -268,6 +276,38 @@
         }
       },
       raise(key) { if (cPaths[key]) countryLayer.appendChild(cPaths[key]); },
+      // a pattern over some countries: kind "frost" (hard winter) or "wet" (the wet season). [] clears it
+      setShade(kind, keys) {
+        const want = (keys || []).filter((k) => G.countries[k]), sig = want.join(",");
+        let g = shadeLayer.querySelector(`[data-shade="${kind}"]`);
+        if (g && g.dataset.sig === sig) return;
+        if (!g) g = el("g", { "data-shade": kind, class: "shade " + kind }, shadeLayer);
+        g.dataset.sig = sig;
+        g.innerHTML = "";
+        for (const k of want) el("path", { d: G.countries[k].d, fill: `url(#${svg.id}-${kind})` }, g);
+      },
+      // small markers on countries: [{ key, frac (0-1, drawn as a ring filling up), title }]. [] clears them
+      setMarks(list) {
+        const seen = new Set();
+        for (const m of list || []) {
+          const c = G.countries[m.key];
+          if (!c) continue;
+          seen.add(m.key);
+          let g = markLayer.querySelector(`[data-mark="${m.key}"]`);
+          if (!g) {
+            g = el("g", { "data-mark": m.key, class: "mark", transform: `translate(${c.centroid[0]},${c.centroid[1]})` }, markLayer);
+            const inner = el("g", { transform: `scale(${1 / Math.pow(k, 0.85)})` }, g);
+            el("circle", { r: 6.5, class: "mk-bg" }, inner);
+            el("circle", { r: 4.6, class: "mk-ring", pathLength: 100, transform: "rotate(-90)" }, inner);
+            el("path", { d: "M-2.2 2.2v-3.2l2.2-1.6 2.2 1.6v3.2z", class: "mk-house" }, inner);
+            el("title", {}, inner);
+          }
+          const f = Math.max(0, Math.min(1, m.frac || 0));
+          g.querySelector(".mk-ring").setAttribute("stroke-dasharray", `${(f * 100).toFixed(1)} 100`);
+          g.querySelector("title").textContent = m.title || "";
+        }
+        for (const g of [...markLayer.children]) if (!seen.has(g.dataset.mark)) g.remove();
+      },
       centroid: (key) => G.countries[key].centroid,
       waterPoint(key) {
         // the marker closest to the current view centre

@@ -35,13 +35,15 @@
 
     // ---- routes ----
     // ways an army can get from `from` to `to`. ctx: { land(a) -> Set of neighbours, coasts(k) -> [water keys],
-    // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level, depot(k) -> level (optional) }
+    // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level, depot(k) -> level (optional),
+    // slow(from, to, via) -> speed multiplier for the season (optional) }
     routes(from, to, ctx) {
       const out = [];
       const a = XY()[from], b = XY()[to];
       if (!a || !b || from === to) return out;
       const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0) * (ctx.speed || 1); // speed: Logistics research
-      if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m));
+      const sl = (via) => (ctx.slow ? ctx.slow(from, to, via) : 1); // slow: hard winter and mud (src/data/seasons.js)
+      if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m * sl("land")));
       if (ctx.port(from)) {
         const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
         let best = null;
@@ -62,13 +64,13 @@
             const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
             path = [a, [mid[0] + (m[0] - mid[0]) * pull, mid[1] + (m[1] - mid[1]) * pull], b];
           }
-          const r = WAR.route("sea", path, w, m);
+          const r = WAR.route("sea", path, w, m * sl("sea"));
           if (!best || r.secs < best.secs) best = r;
         }
         if (best) out.push(best);
       }
       const af = ctx.airfield(from);
-      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b], null, m), cap: WAR.airCap(af) });
+      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b], null, m * sl("air")), cap: WAR.airCap(af) });
       return out.sort((x, y) => x.secs - y.secs);
     },
     // mult: speed multiplier (a Depot where it sets off)
