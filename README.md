@@ -216,6 +216,43 @@ World War only (solo, and the shared world while the host has World War on). Cla
 Each country's hazards (written out for about 100 countries, from rules by region and climate for the rest) and the
 numbers are in `src/data/disasters.js`.
 
+## Battle plans and supply lines
+World War only (solo and the shared world). Classic is unchanged.
+
+**Battle plans.** The attack panel for an enemy's or unclaimed country has a **Battle plan** row next to the normal
+attack. The panel lists each group, its size, when it lands and what it costs, the map shows every group's path as a
+dotted line, and the forecast includes the plan's bonus.
+- **Waves**: the army splits into 2 to 5 waves that land 12 s apart. You type the target's name once per wave (4
+  waves, 4 names), and every name counts in the Atlas. A wrong name calls off the waves not yet ordered; the ones
+  already on their way still go. A wave that reaches a battle still going on there joins the attackers: +10% attack
+  each, up to +30%. While fresh waves keep landing the defenders can't rally, until 12 s after the last one.
+- **Combined assault**: a land, a sea and an air group, each from a different country of yours, timed to land at the
+  same moment (sea needs a Port on a charted sea, air an Airfield in range). Type the name once per group, the slowest
+  first. Two groups landing within 3 s of each other attack 20% harder, all three 40%. The air group can be as big as
+  you like: no airlift limit. The panel picks the best country for each arm; click another, or Leave out.
+- You have 90 s to finish ordering a plan. Esc calls off the rest.
+
+**Supply lines.** Every army on its way to, or fighting in, a country its owner (or an ally) doesn't hold draws a dotted line, in
+its owner's colour, back to the nearest country its owner holds (one with a Depot if it's no more than half as far
+again). The line follows the same paths armies use: land borders and charted seas. Everyone sees everyone's lines.
+- Sending an army to attack costs supplies for the line on top of the usual transport: troops × (0.1 + the line's
+  length / 400), rounded up. Next door that comes to about a sixth of the troops (90 troops: 15 supplies, plus 16 to ship
+  them by sea); 112 troops on a 24-unit line, 18 plus 19. A battle also eats 0.08 + 0.003 supplies a second for each
+  attacking troop (100 attackers: about 0.4 a second).
+- A line is cut while a country it passes through is held by an enemy (not an ally), or for 60 s after an enemy raids
+  a country on it. Cut lines turn red and flash, and you're told: "Your army attacking ... is cut off."
+- Out of supply (cut off, or its owner has no supplies left): the army loses 2% of its troops every 5 s and fights at
+  0.7 until the line is open again.
+- **Raid the supply line**: on an enemy's country, or unclaimed land an enemy's line runs through, if it's near your
+  capital or one of your Airfields (the same range as an air strike). Name the country to send the raiders: 30 gold,
+  and a wrong name loses 15. Every enemy line through there is cut for 60 s; your raiders then need 30 s to regroup.
+- Solo: AI rivals' attacks have lines you can raid, and each rival tries to raid one of yours every 2.5 to 4.5 minutes
+  when one runs near its land (with its usual accuracy). Rivals don't cut each other's lines.
+- Shared world: the server works out every line, checks every raid and keeps lines and cuts in the world file; a new
+  simulation clears them.
+
+The numbers are in `src/data/plans.js`.
+
 ## Spies
 Click a country held by an AI rival (solo) or by another player who isn't your ally (shared world; a truce is fine) and
 press **Send a spy (40 gold)**. The spy names up to 3 places around that country: its land neighbours on the current

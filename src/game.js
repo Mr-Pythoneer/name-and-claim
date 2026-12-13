@@ -199,7 +199,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null; raid = null;
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -516,6 +516,7 @@
   function currentPrompt() {
     if (nukeRun) return `<b>Launch codes:</b> type this country's name ${TECH.nuke.names} times. ${nukeRun.n} of ${TECH.nuke.names}, ${Math.max(0, Math.ceil(nukeRun.until - S.t))} s left. Esc to call it off.`;
     if (strike) return `<b>Air strike:</b> name this country to send the bombers (${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies). Esc to cancel.`;
+    if (raid) return `<b>Raid:</b> name this country to send the raiders (${PL.raid.gold} gold). Esc to cancel.`;
     if (spyRun && !event) return spyPrompt();
     if (!event && S.wonderRun) return wonderPrompt();
     if (event) return `<b>${event.kind === "disaster" ? DIS.get(event.dis).name : event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}${event.kind === "disaster" ? " to send help" : ""}.`;
@@ -660,7 +661,7 @@
     if (!b || mode !== "campaign") return;
     if (b.dataset.wonder) return startWonder(sel.key, b.dataset.wonder);
     if (b.dataset.cancelbuild) return cancelBuild(b.dataset.cancelbuild);
-    if (S.wonderRun && (b.dataset.build || ["festival", "lakes", "strike", "nuke"].includes(b.dataset.act))) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`, "info");
+    if (S.wonderRun && (b.dataset.build || ["festival", "lakes", "strike", "nuke", "raid"].includes(b.dataset.act))) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
     if (b.dataset.act === "lakes") { bonus = true; fest = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
@@ -748,6 +749,8 @@
     if (fest) return festAnswer(text);
     if (nukeRun) return nukeAnswer(text);
     if (strike) return strikeAnswer(text);
+    if (raid) return raidAnswer(text);
+    if (S.war && S.planRun && (!sel || sel.key === S.planRun.key)) return planNext(text);
     if (bonus) return lakeAnswer(text);
     if (S.war && S.started) { const c = clashFor(text); if (c) return clashRally(c, text); }
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
@@ -1335,8 +1338,9 @@
       if (m >= WAR.minSend) legs.push({ k: x, route: r, n: m });
     }
     const total = legs.reduce((t, l) => t + l.n, 0), secs = Math.max(...legs.map((l) => l.route.secs));
-    const sup = legs.reduce((t, l) => t + WAR.sendSupplies(l.n, l.route.via), 0);
-    return { srcs, s, route, n, legs, total, secs, sup, broken };
+    const line = lineFor("p", k), lineSup = line ? PL.lineCost(total, line.dist) : 0; // the supply line (src/data/plans.js)
+    const sup = legs.reduce((t, l) => t + WAR.sendSupplies(l.n, l.route.via), 0) + lineSup;
+    return { srcs, s, route, n, legs, total, secs, sup, lineSup, line, broken };
   }
   // planning a route: click your countries in the order the army should pass through them
   function addStop(k) {
@@ -1356,6 +1360,7 @@
   // the route line on the map while it's planned
   function syncPlan() {
     if (!warView) return;
+    warView.plans(planPaths()); // a battle plan's groups (src/data/plans.js)
     if (S && S.war && moving && moving.to && (moving.planning || (moving.stops || []).length)) {
       const p = planMove();
       return warView.plan(p.d && !p.broken ? p.route.path : [moving.from, ...moving.stops, moving.to].map(XY));
@@ -1535,7 +1540,7 @@
     buildTick(dt);
     const m = month(); // armies in a hard winter lose troops on the way
     for (const a of S.armies) { const k = SEASONS.armyIn(a, S.t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
-    S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrive(a)));
+    S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrivePlan(a)));
     // your armies that run into a rival's on the way stop and fight (rivals' armies leave each other alone)
     for (const [A, B, xy] of WAR.meetings(S.armies, S.t, (x, y) => x === "p" || y === "p")) {
       S.armies = S.armies.filter((a) => a !== A && a !== B);
@@ -1543,6 +1548,7 @@
       S.clashes.push(c);
       clashStarted(c);
     }
+    planTick(dt); // supply lines, raids and plan bonuses (src/data/plans.js)
     for (const c of S.clashes.slice()) {
       if (c.att === "p") c.aMorale = S.morale;
       if (c.def === "p") c.dMorale = S.morale;
@@ -1627,6 +1633,7 @@
     if (!p.s) return feedback("Every country of yours that can reach it is fighting. Wait for those battles to end.", "bad");
     if (p.n < WAR.minSend) return feedback(`Not enough troops in ${myName(p.s.k)}. Wait for it to grow, or move troops there.`, "bad");
     if (p.broken) return feedback(`Your planned route can't reach ${theName(k)}. Add another stop, or pick Direct route.`, "bad");
+    if (order.plan && !battleAt(k)) return planStart(k, text, p);
     const sup = p.sup, many = p.legs.length > 1;
     if (S.supplies < sup) return feedback(`Not enough supplies. Sending ${many ? "these armies" : "this army"} needs ${sup}. Build a Factory, or wait.`, "bad");
     const res = Answer.check(INDEX, text, k);
@@ -1694,6 +1701,7 @@
   let shiftHeld = false;
   function warPanelClick(d) {
     if (d.tech) { startResearch(d.tech); return updatePanel(); }
+    if (planPanelClick(d)) return; // battle plans and raids
     if (d.act === "strike") { strike = { k: sel.key }; nukeRun = null; feedback("Name the country to send the bombers.", "info"); updatePanel(); return focusInput(); }
     if (d.act === "nuke") return startNuke(sel.key);
     const moveUI = moving && sel.key === moving.from;
@@ -1725,6 +1733,7 @@
 
   // ---- the panel and prompt ----
   function warPrompt() {
+    if (S.planRun && (!sel || sel.key === S.planRun.key)) return `<b>Battle plan:</b> type the target's name to order ${S.planRun.kind === "waves" ? `wave ${S.planRun.i + 1}` : `group ${S.planRun.i + 1}`} of ${S.planRun.groups.length}. Esc calls off the rest.`;
     if (moving) return "<b>Move troops:</b> click another of your countries, or pick one in the panel. Esc to cancel.";
     if (!sel) {
       const oc = S.clashes.find((c) => canRallyClash(c));
@@ -1743,9 +1752,10 @@
     if (left > 0) return `Your scouts are regrouping. Try again in ${Math.ceil(left)}s.`;
     const p = planAttack(k);
     if (!p.s || p.n < 1) return "Not enough troops nearby. Wait for your garrisons to grow, or move troops closer.";
+    if (order.plan && !p.broken && !battleAt(k)) return `<b>Battle plan:</b> type this country's name to order the first ${order.plan.kind === "waves" ? "wave" : "group"}.`;
     if (p.legs.length > 1) return `Name this country to send ${p.total} troops from ${p.legs.length} countries (all there in ${secsWord(p.secs)}, ${p.sup} supplies).`;
     if (p.broken) return `Your planned route can't reach it yet: add another stop, or pick Direct route.`;
-    return `Name this country to send ${p.n} troops ${order.stops.length ? "along your route" : VIA[p.route.via]} (${secsWord(p.route.secs)}, ${WAR.sendSupplies(p.n, p.route.via)} supplies).`;
+    return `Name this country to send ${p.n} troops ${order.stops.length ? "along your route" : VIA[p.route.via]} (${secsWord(p.route.secs)}, ${p.sup} supplies).`;
   }
   const routesWord = (routes) => routes.map((r) => `${VIA[r.via]} ${secsWord(r.secs)}`).join(" / ");
   function viaRow(routes, chosen) {
@@ -1764,6 +1774,8 @@
       `<div class="wb-row"><span>${side(b.att)}${b.aRally ? " (rallied)" : ""}</span><b>${Math.round(b.a)}</b></div>` +
       `<div class="wb-row"><span>${side(b.def)}${b.dRally ? " (rallied)" : ""}${b.g ? `, capital guard ${Math.round(b.g)}` : ""}</span><b>${Math.round(b.d)}</b></div></div>`;
     if (b.winter) h += `<p class="sub season winter">${SEASONS.battleNote}</p>`;
+    if (b.att === "p" && PL.mult(b, false) > 1) h += `<p class="sub">Battle plan: +${Math.round((PL.mult(b, false) - 1) * 100)}% attack.</p>`;
+    h += lineNoteHTML(b.att, b.country);
     if (me && !b[me + "Rally"]) h += `<p class="sub warn">Name this country to rally ${me === "a" ? "your attack" : "its defenders"}. Once per battle: they fight ${WAR.rally} times as hard.</p>`;
     else if (me) h += `<p class="sub">Rallied until this battle ends. Zoom in to watch it.</p>`;
     return h;
@@ -1774,7 +1786,7 @@
       const left = a.arr > S.t ? `in ${secsWord(a.arr - S.t)}` : "waiting for a battle to end";
       if (a.owner === "p" && a.from === k) rows.push(`${Math.round(a.n)} sent to ${placeWord(a.to)} ${VIA[a.via]}, arriving ${left}`);
       else if (a.owner === "p" && a.to === k) rows.push(`${Math.round(a.n)} of yours arriving ${left}`);
-      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: ${aboutN(a.n, a.owner)} arriving ${left}</span>`);
+      else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: ${aboutN(a.n, a.owner)} arriving ${left}${(lineOf(a.owner, k) || {}).cut ? ", supply line cut" : ""}</span>`);
     }
     return rows.length ? `<ul class="war-moves">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>` : "";
   }
@@ -1810,7 +1822,8 @@
     const b = battleAt(k), owner = S.owner[k];
     let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}${guardAt(k) ? `, plus a capital guard of ${Math.floor(guardAt(k))}` : ""}.</p>`;
     if (rivalHome(k)) h += `<p class="sub">${rivalName(owner)}'s capital. Its guard never leaves and grows with their land.</p>`;
-    h += weaponsHTML(k);
+    h += weaponsHTML(k) + raidHTML(k);
+    if (S.planRun && S.planRun.key === k) return h + planRunHTML();
     if (!reach(k)) return h + `<p class="sub">Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.</p>`;
     const p = planAttack(k);
     if (!p.s) return h + `<p class="sub">Every country of yours that can reach it is fighting. Wait for those battles to end.</p>`;
@@ -1822,8 +1835,11 @@
     h += `</div>` + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
     if (p.broken) return h + `</div>`;
-    if (p.legs.length > 1) h += `<p class="sub">Send ${p.total} from ${p.legs.length} countries (${p.legs.map((l) => `${myName(l.k)} ${l.n}`).join(", ")}). They all arrive together in ${secsWord(p.secs)}, costing ${p.sup} supplies.</p>`;
-    else h += `<p class="sub">Send ${p.n} ${order.stops.length ? "along your route" : VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${WAR.sendSupplies(p.n, p.route.via)} supplies.</p>`;
+    if (!b) h += planBoxHTML();
+    if (order.plan && !b) return h + planOrderHTML(k, p) + `</div>`;
+    const lineWord = p.lineSup ? ` (${p.lineSup} of them for the supply line)` : "";
+    if (p.legs.length > 1) h += `<p class="sub">Send ${p.total} from ${p.legs.length} countries (${p.legs.map((l) => `${myName(l.k)} ${l.n}`).join(", ")}). They all arrive together in ${secsWord(p.secs)}, costing ${p.sup} supplies${lineWord}.</p>`;
+    else h += `<p class="sub">Send ${p.n} ${order.stops.length ? "along your route" : VIA[p.route.via]}: arrives in ${secsWord(p.route.secs)}, costs ${p.sup} supplies${lineWord}.</p>`;
     if (p.srcs.length > 1 && p.legs.length < 2) h += `<p class="sub">Shift-click more of your countries (on the map or here) to attack from several at once.</p>`;
     const sw = SEASONS.warn(k, month()) || (p.legs.some((l) => SEASONS.hard(l.k, month())) ? SEASONS.leaveWarn : "");
     if (sw) h += `<p class="sub warn">${sw}</p>`;
@@ -1987,6 +2003,325 @@
     feedback(`${name} is gone. Nobody can live there now.${o && o !== "p" ? ` ${rivalName(o)} lost it.` : ""}`, "bad");
     warSync(); paint(); hud(true); updatePanel(); save();
     checkWin();
+  }
+
+  // ---------- battle plans and supply lines (World War; rules in src/data/plans.js) ----------
+  // order.plan: the plan being set up on the attack panel, { kind: "waves", waves } or { kind: "combined", arms:
+  // { land|sea|air: source key, "" left out, or unset for the best one } }. S.planRun: a plan being ordered, one
+  // typed name per group: { id, key, kind, groups: [[{ k, route, n }]], i (next group), arr (first landing), dist
+  // (supply line length), until }. S.lines: "owner>target" -> { owner, to, base, path, dist, cut, out, clock }.
+  // S.raids: [{ k, by, until }]. Rivals leave each other alone, so only your land cuts their lines and theirs yours.
+  const PL = window.PLANS;
+  let raid = null; // { k }: a raid on a supply line waiting for the country's name
+  const lineKey = (o, to) => o + ">" + to;
+  const hostileTo = (o) => (k) => { const h = S.owner[k]; return !!h && h !== o && (o === "p" || h === "p"); };
+  const raidedFor = (o) => (k) => (S.raids || []).some((r) => r.k === k && r.until > S.t && r.by !== o && (o === "p" || r.by === "p"));
+  function lineGraph(o) {
+    const sea = o === "p" ? (w) => !!S.charted[w] : (w) => camp.waters.has(w);
+    return {
+      owns: (k) => S.owner[k] === o,
+      lands: () => Object.keys(S.owner).filter((k) => S.owner[k] === o && !nukedAt(k)),
+      next: (k) => {
+        const out = [...LAND[k]].filter((n) => camp.countries.has(n));
+        for (const w of campCoasts(k)) if (sea(w)) for (const c of WATERS[w].coasts) if (c !== k && camp.countries.has(c)) out.push(c);
+        return out;
+      },
+      ok: (k) => !nukedAt(k), hostile: hostileTo(o), depot: (k) => (o === "p" ? lvOf(k, "depot") : 0),
+    };
+  }
+  const lineFor = (o, to) => PL.supplyLine(to, lineGraph(o));
+  const lineOf = (o, to) => (S.lines || {})[lineKey(o, to)] || null;
+  function planTick(dt) {
+    S.lines = S.lines || {};
+    S.raids = (S.raids || []).filter((r) => r.until > S.t);
+    const want = new Map();
+    for (const a of S.armies) if (S.owner[a.to] !== a.owner) want.set(lineKey(a.owner, a.to), [a.owner, a.to]);
+    for (const b of S.battles) want.set(lineKey(b.att, b.country), [b.att, b.country]);
+    for (const id of Object.keys(S.lines)) if (!want.has(id)) delete S.lines[id];
+    const share = 1 - PL.attrition.share;
+    for (const [id, [o, to]] of want) {
+      let l = S.lines[id];
+      if (!l || !l.base || S.owner[l.base] !== o) { // new, or its home end was lost: find the nearest one again
+        const f = lineFor(o, to);
+        l = S.lines[id] = { owner: o, to, base: f ? f.base : null, path: f ? f.path : [to], dist: f ? f.dist : 0, cut: l ? l.cut : null, clock: l ? l.clock : 0 };
+      }
+      const why = l.base ? PL.cutWhy(l, hostileTo(o), raidedFor(o)) : "none";
+      if (why && !l.cut && o === "p") cutAlert(l, why);
+      l.cut = why;
+      l.out = !!why || (o === "p" && S.supplies <= 0);
+      if (!l.out) { l.clock = 0; continue; }
+      l.clock += dt;
+      while (l.clock >= PL.attrition.every) { // out of supply: 2% of the troops every 5 s
+        l.clock -= PL.attrition.every;
+        for (const a of S.armies) if (a.owner === o && a.to === to) a.n *= share;
+        const b = battleAt(to);
+        if (b && b.att === o) b.a *= share;
+      }
+    }
+    for (const b of S.battles) {
+      const l = lineOf(b.att, b.country);
+      PL.apply(b, PL.mult(b, l && l.out));
+      if (b.att === "p") S.supplies = Math.max(0, S.supplies - PL.trickle(b.a) * dt); // a battle eats supplies
+    }
+    const mineOut = Object.values(S.lines).some((l) => l.owner === "p");
+    if (mineOut && S.supplies <= 0 && !S.dryWarned) {
+      S.dryWarned = true;
+      snd("raid");
+      feedback(`Out of supplies: your armies away from your land lose ${PL.attrition.share * 100}% of their troops every ${PL.attrition.every} s and fight at ${PL.outPower}. Build a Factory.`, "bad");
+    } else if (S.supplies > 1) S.dryWarned = false;
+    const run = S.planRun;
+    if (run && (S.t > run.until || mine(run.key) || nukedAt(run.key))) planCancel(mine(run.key) ? "The country is yours. The rest of the plan stays home." : "Too slow: the rest of the plan was called off.");
+    for (const rv of S.rivals) if (rv.alive) rivalRaid(rv);
+  }
+  function cutAlert(l, why) {
+    snd("raid");
+    map.alarm(XY(l.to), "CUT OFF", 3000, { below: true });
+    const msg = `Your army attacking ${placeWord(l.to)} is cut off${why === "raid" ? " by a raid" : why === "enemy" ? ": enemy land lies on its supply line" : ""}. ` +
+      `It loses ${PL.attrition.share * 100}% of its troops every ${PL.attrition.every} s and fights at ${PL.outPower} until the line is open again.`;
+    log(msg, "bad");
+    feedback(msg, "bad");
+  }
+  // an army at its target, for the plan bookkeeping: waves that join, arms that land together
+  function arrivePlan(a) {
+    const b0 = battleAt(a.to), had = !!b0 && b0.att === a.owner, done = arrive(a);
+    if (done && a.plan) PL.arrived(battleAt(a.to), a, had, S.t);
+    return done;
+  }
+  // a rival raids one of your lines now and then: a country on it near its own land, named with its usual accuracy
+  function rivalRaid(rv) {
+    if (!awake(rv) || attackGap(rv) === Infinity) return;
+    if (rv.nextRaid == null) rv.nextRaid = S.t + rand(...PL.aiRaid.every);
+    if (S.t < rv.nextRaid) return;
+    const home = rivalLands(rv.id), cands = new Set();
+    for (const l of Object.values(S.lines || {})) {
+      if (l.owner !== "p" || l.cut || !l.base) continue;
+      for (const k of l.path) if (S.owner[k] !== rv.id && !nukedAt(k) && home.some((h) => gap(h, k) <= PL.raid.range)) cands.add(k);
+    }
+    if (!cands.size) { rv.nextRaid = S.t + rand(...PL.aiRaid.retry); return; }
+    rv.nextRaid = S.t + rand(...PL.aiRaid.every);
+    const k = pick([...cands]);
+    if (!aiNames(rv, k)) return; // a wrong name: the raiders never found it
+    S.raids.push({ k, by: rv.id, until: S.t + PL.raid.cut });
+    log(`${rivalName(rv.id)} raided one of your supply lines.`, "bad");
+  }
+  // your raids: on a rival's country, or unclaimed land, that a rival's supply line runs through
+  const raidLines = (k) => Object.values((S && S.lines) || {}).filter((l) => l.owner !== "p" && l.base && l.path.includes(k));
+  function raidWhyNot(k) {
+    if (!strikeRange(k)) return "Out of range: it needs to be near your capital or an Airfield";
+    if ((S.raidAt || 0) > S.t) return `Raiders regrouping, ${Math.ceil(S.raidAt - S.t)} s`;
+    if (S.gold < PL.raid.gold) return `Needs ${PL.raid.gold} gold`;
+    return "";
+  }
+  function raidHTML(k) {
+    if (mine(k) || !raidLines(k).length) return "";
+    const why = raidWhyNot(k), cut = raidLines(k).every((l) => l.cut);
+    return `<div class="weapons"><button class="wide" data-act="raid" ${why ? "disabled" : ""}>Raid the supply line<small>${why ||
+      `A rival supply line runs through here${cut ? " (cut already)" : ""}. Cuts it for ${PL.raid.cut} s. ${PL.raid.gold} gold`}</small></button></div>`;
+  }
+  function raidAnswer(text) {
+    const k = raid.k;
+    raid = null;
+    if (mine(k) || !raidLines(k).length) { updatePanel(); return feedback("No rival supply line runs through there now.", "info"); }
+    const why = raidWhyNot(k);
+    if (why) { updatePanel(); return feedback(why + ".", "bad"); }
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) { S.gold = Math.max(0, S.gold - PL.raid.miss); hud(true); updatePanel(); return miss(k, res, `Wrong place: the raiders turned back (-${PL.raid.miss} gold). `); }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    S.gold -= PL.raid.gold;
+    S.raidAt = S.t + PL.raid.cooldown;
+    S.raids.push({ k, by: "p", until: S.t + PL.raid.cut });
+    const n = raidLines(k).length;
+    planTick(0);
+    snd("raid");
+    map.alarm(XY(k), "RAID", 2500, { below: true });
+    log(`You raided ${theName(k)}: ${n === 1 ? "a rival supply line is" : `${n} rival supply lines are`} cut for ${PL.raid.cut} s.`, "ok");
+    feedback(`Raid on ${theName(k)}: ${n === 1 ? "a rival supply line is" : `${n} rival supply lines are`} cut for ${PL.raid.cut} s. Their armies on it lose troops and fight at ${PL.outPower}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
+    warSync(); paint(); hud(true); updatePanel(); save();
+  }
+  // the line under a battle or an incoming army, for the panel
+  function lineNoteHTML(o, to) {
+    const l = lineOf(o, to);
+    if (!l) return "";
+    if (o === "p") return l.out ? `<p class="sub warn">${l.cut ? "Cut off" : "Out of supplies"}: your army loses ${PL.attrition.share * 100}% every ${PL.attrition.every} s and fights at ${PL.outPower}.</p>` : "";
+    return l.cut ? `<p class="sub">Their supply line is cut: they lose troops and fight at ${PL.outPower}.</p>` : "";
+  }
+
+  // ---- setting up a plan ----
+  const ARM_WORD = { land: "Land", sea: "Sea", air: "Air" };
+  // waves: each country of the order splits its share over the waves; wave i lands i x gap seconds after the first
+  function planWaves(p) {
+    const w = order.plan.waves, split = p.legs.map((l) => PL.waveSizes(l.n, w)), groups = [];
+    for (let i = 0; i < w; i++) groups.push(p.legs.map((l, j) => ({ k: l.k, route: l.route, n: split[j][i] })).filter((l) => l.n >= 1));
+    return { groups, secs: p.secs };
+  }
+  // combined: one group by land, one by sea, one by air, each from a different country (best first unless picked)
+  function planArms(k) {
+    const srcs = attackSources(k).filter((s) => !s.busy), picked = order.plan.arms || (order.plan.arms = {}), cands = {};
+    for (const via of PL.combined.arms) cands[via] = srcs.filter((s) => s.routes.some((r) => r.via === via));
+    // the most groups, then the most troops: try every way to give each arm a different country
+    const opts = PL.combined.arms.map((via) => {
+      const s = cands[via].find((x) => x.k === picked[via]);
+      return picked[via] === "" ? [null] : s ? [s, null] : [...cands[via].slice(0, 4), null];
+    });
+    let best = null;
+    const walk = (i, got) => {
+      if (i === opts.length) {
+        const n = got.filter(Boolean), score = n.length * 1e6 + n.reduce((t, s) => t + s.g, 0);
+        if (!best || score > best.score) best = { score, got: got.slice() };
+        return;
+      }
+      for (const s of opts[i]) if (!s || !got.includes(s)) { got.push(s); walk(i + 1, got); got.pop(); }
+    };
+    walk(0, []);
+    const arms = [];
+    for (let i = 0; i < opts.length; i++) {
+      const s = best.got[i], via = PL.combined.arms[i];
+      if (!s) continue;
+      const route = { ...s.routes.find((r) => r.via === via) };
+      delete route.cap; // no airlift limit in a combined assault
+      arms.push({ via, k: s.k, route, n: amountOf(s.g, order.amt) });
+    }
+    const groups = arms.filter((a) => a.n >= 1).sort((a, b) => b.route.secs - a.route.secs).map((a) => [{ k: a.k, route: a.route, n: a.n }]);
+    return { arms, cands, groups, secs: groups.length ? Math.max(...groups.map((g) => g[0].route.secs)) : 0 };
+  }
+  const groupSum = (g) => g.reduce((t, l) => t + l.n, 0);
+  const groupSup = (g, dist) => g.reduce((t, l) => t + WAR.sendSupplies(l.n, l.route.via), 0) + PL.lineCost(groupSum(g), dist);
+  function planPaths() {
+    if (!(S && S.war && order && order.plan && sel && sel.type === "country" && sel.key === order.key)) return null;
+    const p = planAttack(order.key);
+    if (!p.s) return null;
+    return order.plan.kind === "waves" ? p.legs.map((l) => l.route.path) : planArms(order.key).arms.map((a) => a.route.path);
+  }
+  function planBoxHTML() {
+    const kind = order.plan ? order.plan.kind : "none";
+    return `<div class="war-plan-box"><div class="wo-h">Battle plan</div><div class="row war-via">` +
+      [["none", "Normal attack"], ["waves", "Waves"], ["combined", "Combined assault"]].map(([id, label]) => `<button data-plankind="${id}" class="${kind === id ? "on" : ""}">${label}</button>`).join("") + `</div></div>`;
+  }
+  function planOrderHTML(k, p) {
+    const owner = S.owner[k], dist = p.line ? p.line.dist : 0, defenders = owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k); // a capital's guard fights too
+    const boost = TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month());
+    let h = "", count, total, groups, first;
+    if (order.plan.kind === "waves") {
+      const w = order.plan.waves;
+      ({ groups } = planWaves(p));
+      h += `<div class="row war-amt">${[2, 3, 4, 5].map((n) => `<button data-waves="${n}" class="${n === w ? "on" : ""}">${n} waves</button>`).join("")}</div>`;
+      h += `<ul class="war-moves">${groups.map((g, i) => `<li>Wave ${i + 1}: ${groupSum(g)} troops, lands in ${secsWord(p.secs + i * PL.waves.gap)}, ${groupSup(g, dist)} supplies</li>`).join("")}</ul>`;
+      h += `<p class="sub">Each wave that joins the battle adds ${PL.waves.boost * 100}% attack, up to ${PL.waves.maxBoost * 100}%, and the defenders can't rally until ${PL.waves.hold} s after the last one. ` +
+        `Type the name once per wave, ${groups.length} times in all. A wrong name calls off the waves not yet ordered.</p>`;
+      count = groups.length;
+    } else {
+      const c = planArms(k);
+      groups = c.groups;
+      for (const via of PL.combined.arms) {
+        const arm = c.arms.find((a) => a.via === via), list = c.cands[via].slice(0, 4);
+        if (arm && !list.some((s) => s.k === arm.k)) list.push(c.cands[via].find((s) => s.k === arm.k));
+        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops</small></button>`).join("") +
+          `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
+      }
+      if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
+      h += `<ul class="war-moves">${groups.map((g) => `<li>${ARM_WORD[g[0].route.via]}: ${g[0].n} troops from ${myName(g[0].k)}, ${groupSup(g, dist)} supplies</li>`).join("")}</ul>`;
+      h += `<p class="sub">They all land together in ${secsWord(c.secs)}. Two groups landing within ${PL.combined.together} s of each other attack ${PL.combined.boost[2] * 100}% harder, all three ${PL.combined.boost[3] * 100}%. ` +
+        `Type the name once per group, ${groups.length} times in all, the slowest first. A wrong name calls off the groups not yet ordered.</p>`;
+      count = groups.length;
+    }
+    total = groups.reduce((t, g) => t + groupSum(g), 0);
+    first = groups[0] || [];
+    if (!total) return h + `<p class="sub warn">Not enough troops there. Wait for the garrisons to grow, or move troops in.</p>`;
+    const fc = WAR.forecast(total, defenders, { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: boost * PL.planBoost(order.plan.kind, count) });
+    const word = !fc.win ? "Likely loss: send more troops." : fc.left >= total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
+    h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${total} troops with the plan's +${Math.round((PL.planBoost(order.plan.kind, count) - 1) * 100)}%.</p>`;
+    return h + `<p class="sub">Type the country's name to order the first ${order.plan.kind === "waves" ? "wave" : "group"} (${groupSum(first)} troops, ${groupSup(first, dist)} supplies).</p>`;
+  }
+  function planRunHTML() {
+    const run = S.planRun, waves = run.kind === "waves";
+    let h = `<div class="war-order"><div class="wo-h">Battle plan: ${waves ? "waves" : "combined assault"}</div><ul class="war-moves">`;
+    run.groups.forEach((g, i) => {
+      const a = S.armies.find((x) => x.plan && x.plan.id === run.id && x.plan.i === i);
+      const what = waves ? `Wave ${i + 1}` : `${ARM_WORD[g[0].route.via]} from ${myName(g[0].k)}`;
+      const state = i < run.i ? (a ? (a.arr > S.t ? `on its way, lands in ${secsWord(a.arr - S.t)}` : "waiting for a battle to end") : "landed") : i === run.i ? "type the name to order it" : "waiting for your order";
+      h += `<li>${what}: ${groupSum(g)} troops, ${state}</li>`;
+    });
+    h += `</ul>`;
+    const b = battleAt(run.key);
+    if (b && b.att === "p" && PL.mult(b, false) > 1) h += `<p class="sub">Plan bonus in the battle: +${Math.round((PL.mult(b, false) - 1) * 100)}% attack.</p>`;
+    return h + `<p class="sub">Type the name to order ${waves ? `wave ${run.i + 1}` : "the next group"} of ${run.groups.length}. Esc calls off the rest; the ones on their way still go.</p></div>`;
+  }
+  // the first name of a plan: as a normal order, then it sends the first group
+  function planStart(k, text, p) {
+    const kind = order.plan.kind, c = kind === "waves" ? planWaves(p) : planArms(k);
+    if (kind === "combined" && c.groups.length < 2) return feedback("A combined assault needs at least two groups from different countries.", "bad");
+    if (!c.groups.length || !groupSum(c.groups[0])) return feedback("Not enough troops for the first group.", "bad");
+    const dist = p.line ? p.line.dist : 0, sup = groupSup(c.groups[0], dist);
+    if (S.supplies < sup) return feedback(`Not enough supplies. The first ${kind === "waves" ? "wave" : "group"} needs ${sup}. Build a Factory, or wait.`, "bad");
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) { // a wrong name costs part of the first group, like a normal order
+      const from = c.groups[0][0].k, lost = Math.min(Math.floor(garOf(from)), Math.max(1, Math.ceil(groupSum(c.groups[0]) * DIFF[S.diff].missPenalty)));
+      S.gar[from] = garOf(from) - lost;
+      hud(true);
+      return miss(k, res, `Wrong orders: the plan never started (-${lost} troops). `);
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    if (!S.misses[k] && !S.scouted[k]) addMorale("right");
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    S.planRun = { id: "pl" + S.nextArmy++, key: k, kind, groups: c.groups, i: 0, arr: S.t + c.secs, dist, until: S.t + PL.window };
+    order = null;
+    planGo(res);
+  }
+  // send the next group of the plan
+  function planGo(res) {
+    const run = S.planRun, g = run.groups[run.i], waves = run.kind === "waves", N = run.groups.length;
+    const word = waves ? `wave ${run.i + 1}` : `the ${VIA[g[0].route.via].replace("by ", "")} group`;
+    const when = run.arr + (waves ? run.i * PL.waves.gap : 0);
+    const legs = g.map((l) => ({ ...l, n: Math.min(l.n, Math.floor(garOf(l.k) - 1)) })).filter((l) => l.n >= 1 && mine(l.k) && !battleAt(l.k));
+    if (!legs.length) return planCancel(`No troops left to send ${word}. The rest of the plan was called off.`);
+    const sup = groupSup(legs, run.dist);
+    if (S.supplies < sup) return planCancel(`Not enough supplies for ${word}: it needs ${sup}. The rest of the plan was called off.`);
+    S.supplies -= sup;
+    let land = 0;
+    for (const l of legs) {
+      const a = launchArmy("p", l.k, run.key, l.route, l.n, false, Math.max(S.t, when - l.route.secs));
+      a.plan = { id: run.id, kind: run.kind, i: run.i };
+      land = Math.max(land, a.arr);
+    }
+    run.i++;
+    snd("launch");
+    const n = groupSum(legs), typo = res && res.typo ? ` (Check the spelling: ${COUNTRIES[run.key].name})` : "";
+    if (run.i >= N) { S.planRun = null; feedback(`${waves ? `Wave ${N}` : "The last group"} is on its way: ${n} troops, landing in ${secsWord(land - S.t)}. The whole plan is ordered.${typo}`, "ok"); }
+    else feedback(`${waves ? `Wave ${run.i} of ${N}` : `Group ${run.i} of ${N}`} is on its way: ${n} troops, landing in ${secsWord(land - S.t)}. Type the name again to order ${waves ? `wave ${run.i + 1}` : "the next group"}.${typo}`, "ok");
+    paint(); hud(true); updatePanel(); save();
+  }
+  function planNext(text) {
+    const run = S.planRun, k = run.key, res = Answer.check(INDEX, text, k);
+    if (!res.ok) {
+      const left = run.groups.length - run.i, waves = run.kind === "waves";
+      S.planRun = null;
+      updatePanel();
+      return miss(k, res, `Wrong name: the ${left === 1 ? (waves ? "wave" : "group") : `${left} ${waves ? "waves" : "groups"}`} not yet ordered ${left === 1 ? "was" : "were"} called off. The ones on their way still go. `);
+    }
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    planGo(res);
+  }
+  function planCancel(msg) {
+    S.planRun = null;
+    feedback(msg, "info");
+    updatePanel(); save();
+  }
+  function planPanelClick(d) {
+    if (d.act === "raid") { raid = { k: sel.key }; strike = null; feedback("Name this country to send the raiders.", "info"); updatePanel(); focusInput(); return true; }
+    if (!order) return false;
+    if (d.plankind) {
+      if (d.plankind === "none") order.plan = null;
+      else if (!order.plan || order.plan.kind !== d.plankind) order.plan = { kind: d.plankind, waves: 3, arms: {} };
+    } else if (d.waves && order.plan) order.plan.waves = Math.max(PL.waves.min, Math.min(PL.waves.max, Number(d.waves) || 3));
+    else if (d.arm && order.plan) order.plan.arms[d.arm] = d.armfrom || "";
+    else return false;
+    paint(); updatePanel(); focusInput();
+    return true;
   }
 
   // ---------- spies (rules in src/data/spies.js) ----------
@@ -2233,6 +2568,7 @@
     $("#war-tag").hidden = false;
     if (!warView) warView = WarView(map, { color: cssColor, name: (o) => (o === "p" ? "You" : rivalName(o)), me: "p", now: warNow });
     warView.set(S.armies, S.battles.concat(S.clashes));
+    warView.supply(Object.entries(S.lines || {}).filter(([, l]) => l.base).map(([id, l]) => ({ id, owner: l.owner, pts: l.path.map(XY), cut: !!l.cut })));
     const want = new Map();
     for (const a of S.armies) if (a.owner !== "p" && mine(a.to)) want.set(a.to, "INCOMING");
     for (const b of S.battles) if (b.def === "p" && mine(b.country)) want.set(b.country, "BATTLE");
@@ -2699,7 +3035,7 @@
     // saves from before World War are classic campaigns
     s.war = s.war === true;
     s.wonders = s.wonders || {}; s.wonderCd = s.wonderCd || {}; s.wonderRun = s.wonderRun || null;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; s.guard = s.guard || {}; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; s.guard = s.guard || {}; s.lines = s.lines || {}; s.raids = s.raids || []; s.planRun = s.planRun || null; }
     return s;
   }
 
@@ -2714,6 +3050,8 @@
         else if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
         else if (nukeRun) { nukeRun = null; updatePanel(); feedback("Launch called off.", "info"); }
         else if (strike) { strike = null; updatePanel(); feedback("Air strike called off.", "info"); }
+        else if (raid) { raid = null; updatePanel(); feedback("Raid called off.", "info"); }
+        else if (S.war && S.planRun) planCancel("You called off the rest of the plan. The ones on their way still go.");
         else if (bonus) { bonus = false; updatePanel(); }
         else if (moving) { moving = null; updatePanel(); feedback("Move called off.", "info"); }
         else if (S.war && order && order.planning) { order.planning = false; updatePanel(); feedback("Route planning done.", "info"); }
@@ -3030,6 +3368,9 @@
     garOf: (k) => garOf(k),
     guardOf: (o) => guardOf(o), guardCap: (o) => guardCap(o), // capital guards: "p" or a rival id
     sources: (k) => attackSources(k),
+    // battle plans and supply lines: the state, and a raid by a rival on country k (skips its naming)
+    get plans() { return S && S.war ? { lines: S.lines, raids: S.raids, run: S.planRun } : null; },
+    rivalRaid(k, rival) { const rv = S.rivals.find((r) => r.id === rival) || S.rivals.find((r) => r.alive); if (rv) S.raids.push({ k, by: rv.id, until: S.t + PL.raid.cut }); return !!rv; },
     // send a rival army of n at country k (rival: "r0".."r3", default the first alive). It leaves from a rival country
     // with a route if there is one, else from the rival's capital straight overland; it doesn't come out of a garrison.
     rivalAttack(k, n = 20, rival, via) {
