@@ -305,7 +305,7 @@
     const lands = myLands();
     let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5, land = 0;
     for (const k of lands) {
-      const m = ECON.incomeMult(happyOf(k)), f = facOf(k), y = yieldOf(k);
+      const m = ECON.incomeMult(happyOf(k)) * damageMult(k), f = facOf(k), y = yieldOf(k); // damageMult: natural disasters
       gold += m * (y.gold + ECON.marketGold(ECON.levelOf(f, "market")));
       troops += m * (y.troops + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
       land += m * y.supplies;
@@ -313,7 +313,7 @@
     const fx = wfx(); // wonders you hold
     troops *= fx.troops;
     if (S.war) troops = lands.reduce((a, k) => a + (battleAt(k) ? 0 : warGrowth(k)), 0); // each country grows its own garrison
-    return { gold: gold * fx.gold, troops, supplies: (ECON.baseSupplies + land + sumLv("factory", ECON.factoryAt)) * fx.supplies - ECON.upkeep * lands.length };
+    return { gold: gold * fx.gold, troops, supplies: (ECON.baseSupplies + land + lands.reduce((a, k) => a + ECON.factoryAt(lvOf(k, "factory")) * damageMult(k), 0)) * fx.supplies - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
@@ -384,6 +384,7 @@
       spyMark(); // the place a spy has to name
       WD.draw(map, wondersBuilt(), wonderNow());
       seasonsPaint();
+      DIS.draw(map, disMarks());
     }
   }
   // World War: frost over hard winters, rain over wet seasons (src/data/seasons.js), a marker on each construction
@@ -517,7 +518,7 @@
     if (strike) return `<b>Air strike:</b> name this country to send the bombers (${TECH.strike.gold} gold, ${TECH.strike.supplies} supplies). Esc to cancel.`;
     if (spyRun && !event) return spyPrompt();
     if (!event && S.wonderRun) return wonderPrompt();
-    if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
+    if (event) return `<b>${event.kind === "disaster" ? DIS.get(event.dis).name : event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}${event.kind === "disaster" ? " to send help" : ""}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
@@ -555,13 +556,13 @@
     if (mine(k)) {
       // its name is the answer while it's in trouble, so it isn't shown then
       // (on the study map your own countries go unnamed too, so you keep practising them)
-      const hidden = (event && event.key === k) || fest === k || (S.war && threatened(k));
+      const hidden = (event && event.key === k) || fest === k || (S.war && (threatened(k) || disHidden(k)));
       const unnamed = hidden || ownUnnamed() || !!S.wonderRun;
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
-      h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)))}</p>`;
-      if (S.war) h += SEASONS.line(k, month()) + warMineHTML(k);
+      h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)) * damageMult(k))}</p>`;
+      if (S.war) h += SEASONS.line(k, month()) + disHTML(k) + warMineHTML(k);
       const bk = S.war && S.builds[k]; // a construction under way here
       h += moodHTML(k) + wonderCardHTML(k) + (S.war && !bk ? `<p class="sub">${SEASONS.buildNote}</p>` : "") + `<div class="facs">`;
       for (const type in FAC) {
@@ -664,6 +665,7 @@
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
     if (b.dataset.act === "lakes") { bonus = true; fest = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
     shiftHeld = e.shiftKey;
+    if (S.war && sel && b.dataset.act === "repair") return disRepair(sel.key);
     if (S.war && sel) warPanelClick(b.dataset);
   });
 
@@ -677,7 +679,7 @@
     if (S.war) return startBuild(k, type, l, cost); // World War: building takes time
     S.gold -= cost;
     S.fac[k] = { ...facOf(k), [type]: l + 1 };
-    const where = ownUnnamed() ? "" : ` in ${COUNTRIES[k].name}`; // the study map keeps your own countries unnamed
+    const where = ownUnnamed() || disHidden(k) ? "" : ` in ${COUNTRIES[k].name}`; // the study map keeps your own countries unnamed
     log(l ? `Upgraded the ${FAC[type].name}${where} to level ${l + 1}.` : `Built a ${FAC[type].name}${where}.`);
     paint(); hud(true); updatePanel();
     save();
@@ -750,6 +752,7 @@
     if (S.war && S.started) { const c = clashFor(text); if (c) return clashRally(c, text); }
     if (!sel) return feedback("Click a country or a sea marker first.", "info");
     if (sel.type === "water") return chartAnswer(sel.key, text);
+    if (S.war && S.started && disHidden(sel.key) && !(battleAt(sel.key) && canRally(battleAt(sel.key)))) return disNameAnswer(sel.key, text);
     if (S.war && S.started) return warAnswer(sel.key, text);
     return claimAnswer(sel.key, text);
   });
@@ -907,16 +910,17 @@
   function startEvent(ev) {
     const D = DIFF[S.diff];
     // high morale gives your defenders more time against an invasion
-    const total = ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
+    const total = ev.kind === "disaster" ? DIS.respondSecs : ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
     event = { ...ev, until: S.t + total, total, tries: 0 };
     sel = null; bonus = false; fest = null; moving = null;
     ui.input.value = "";
     const A = $("#alert");
     A.hidden = false;
     A.dataset.kind = ev.kind;
-    $("#alert-kind").textContent = ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
+    $("#alert-kind").textContent = ev.kind === "disaster" ? DIS.get(ev.dis).name : ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
     $("#alert-text").textContent =
-      ev.kind === "invasion" ? "Name the flashing country to rally its defenders."
+      ev.kind === "disaster" ? `${DIS.get(ev.dis).a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`
+      : ev.kind === "invasion" ? "Name the flashing country to rally its defenders."
         : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
           : ev.kind === "revolt" ? "Name the flashing country before its people break away."
             : "One of your lands is about to rebel. Name the flashing country to keep it.";
@@ -932,7 +936,7 @@
     if (ev.type === "country") { map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
     else map.ensureVisible(ev.key, true);
     if (alarmOff) alarmOff();
-    const label = { invasion: "INVASION", revolt: "REVOLT", storm: "STORM" }[ev.kind] || "UNREST";
+    const label = ev.kind === "disaster" ? DIS.get(ev.dis).label : { invasion: "INVASION", revolt: "REVOLT", storm: "STORM" }[ev.kind] || "UNREST";
     alarmOff = map.alarm(placeXY(ev.key), label, 120e3);
   }
   function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; }
@@ -957,6 +961,7 @@
       Mastery.record(ev.key, true, ev.hinted);
       S.stats.right++;
       if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; addMorale("defended"); feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
+      else if (ev.kind === "disaster") { disNamed(ev.key); feedback(`${PLACES[ev.key].name}: named in time. Repair it from its panel, or let the damage fade.${res.typo ? " (Spelling: " + PLACES[ev.key].name + ")" : ""}`, "ok"); }
       else if (ev.kind === "revolt") { S.happy[ev.key] = Math.max(happyOf(ev.key), ECON.revoltCalm); feedback(`${PLACES[ev.key].name}: the revolt is over. Happiness is back to ${Math.round(S.happy[ev.key])}.`, "ok"); }
       else { S.gold += 6; feedback(`${PLACES[ev.key].name}: order restored. +6 gold.`, "ok"); }
       snd("held");
@@ -970,6 +975,7 @@
     feedback(wrongTyped(res) + "Not that one. One more try.", "bad");
   }
   function failEvent(prefix = "") {
+    if (event.kind === "disaster") return disTooSlow(prefix);
     snd("lost");
     const ev = event;
     const k = ev.key;
@@ -1177,7 +1183,7 @@
   const calSecs = () => (S ? S.t + (S.calOff || 0) : 0); // the calendar's clock: game time, plus any jump from the test hook
   const month = () => CAL.at(calSecs()).m;
   // construction speed in country k (1 = normal): half in a hard winter
-  const buildRate = (k) => SEASONS.buildSeason(k, month());
+  const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k); // winter and disaster damage slow construction
   const seasonSlow = () => (S && S.war ? SEASONS.slow(month()) : null);
   const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
     get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
@@ -1187,7 +1193,7 @@
   const battleAt = (k) => S.battles.find((b) => b.country === k) || null;
   const canRally = (b) => (b.att === "p" && !b.aRally) || (b.def === "p" && !b.dRally);
   const threatened = (k) => mine(k) && (!!battleAt(k) || S.armies.some((a) => a.to === k && a.owner !== "p"));
-  const myName = (k) => (threatened(k) ? "Land under attack" : COUNTRIES[k].name); // never give away an answer
+  const myName = (k) => (threatened(k) ? "Land under attack" : disHidden(k) ? "Struck land" : COUNTRIES[k].name); // never give away an answer
   const placeWord = (k) => (mine(k) ? myName(k) : S.owner[k] ? `${rivalName(S.owner[k])}'s land` : "unclaimed land");
   let order = null;  // the attack being planned: { key, from, via, amt, extra: [more countries sending troops],
                      //   stops: [your countries the main army passes through on the way], planning: true while picking them }
@@ -1204,12 +1210,12 @@
 
   // ---- garrisons grow ----
   function warGrowth(k) {
-    return wfx().troops * TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
+    return damageMult(k) * wfx().troops * TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
   }
   function rivalHome(k) { const r = S.rivals.find((x) => x.start === k); return r && S.owner[k] === r.id ? r : null; }
   function rivalGrowth(k) {
     const D = DIFF[S.diff], home = !!rivalHome(k);
-    return wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
+    return damageMult(k) * wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
   }
   const capOf = (k) => garCap(mine(k) ? lvOf(k, "barracks") : rivalHome(k) ? DIFF[S.diff].rivalBarracks : 0);
   // ---- the capital guard (ECON.capitalGuard): your homeland's and every rival capital's. It never moves, fights in
@@ -1730,6 +1736,7 @@
     if (sel.type !== "country") return null;
     const k = sel.key, b = battleAt(k);
     if (b && canRally(b)) return `<b>Battle:</b> name this country to rally ${b.att === "p" ? "your attack" : "its defenders"} (once per battle).`;
+    if (mine(k) && disHidden(k)) return `<b>${DIS.get(disAt(k).type).name}:</b> name this country to send help.`;
     if (mine(k)) return b ? "Your defenders are rallied. Move troops in from your other countries to help." : "Your land. Move troops from here, or build.";
     if (!reach(k)) return "Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.";
     const left = (S.cooldown[k] || 0) - S.t;
@@ -2285,6 +2292,140 @@
     }
   }
 
+  // ---------- natural disasters (World War only; rules and hazards in src/data/disasters.js) ----------
+  // S.disasters = { next: { owner: earliest game time of its next disaster }, hits: { country: record (DIS.hit) } }.
+  // A disaster on your land queues an event ("disaster"): name the flashing country within 30 s. Too slow (or two
+  // wrong names) and the damage is half as bad again; the country stays marked, and you name it from its panel later
+  // before you can repair it. Rivals repair on their own after about a minute. Damage fades by itself over 5 minutes.
+  const DIS = window.DIS;
+  const disS = () => S.disasters || (S.disasters = { next: {}, hits: {} });
+  const disAt = (k) => (S && S.war && S.disasters && S.disasters.hits[k]) || null;
+  const damageMult = (k) => DIS.mult(disAt(k)); // 0-1: what a struck country still makes
+  const disHidden = (k) => { const r = disAt(k); return !!r && r.o === "p" && !r.named; }; // its name is still the question
+  const disMarks = () => (S && S.war && S.disasters ? Object.entries(S.disasters.hits).map(([k, r]) => ({ k, state: r.fix ? "fix" : r.o === "p" && !r.named ? (r.missed ? "missed" : "new") : "named" })) : []);
+  const disFade = (r) => (r.peak ? (r.dmg * DIS.fadeSecs) / r.peak : 0); // seconds until it fades by itself
+  // strike country k (held by o): damage, maybe dead soldiers and a wrecked building, and an alert if it's yours
+  function disStrike(o, k, type, sev) {
+    const D = disS(), T = DIS.get(type);
+    if (!T) return null;
+    const r = (D.hits[k] = DIS.hit(o, type, sev || DIS.severity(type), S.t));
+    D.next[o] = S.t + DIS.gapSecs;
+    const share = DIS.killShare(type, r.sev), dead = share && !battleAt(k) ? Math.floor(garOf(k) * share) : 0;
+    if (dead) S.gar[k] = garOf(k) - dead;
+    let wrecked = null;
+    if (o === "p" && Math.random() < DIS.wreckChance(type, r.sev)) { // rivals have no buildings to lose
+      const built = Object.keys(facOf(k)).filter((t) => t !== "port" && lvOf(k, t) > 0);
+      if (built.length) {
+        wrecked = pick(built);
+        const l = lvOf(k, wrecked) - 1;
+        S.fac[k] = { ...facOf(k), [wrecked]: l };
+        if (!l) delete S.fac[k][wrecked];
+      }
+    }
+    if (o === "p") {
+      log(`${T.a} hit one of your countries.${dead ? ` ${dead} soldiers died.` : ""}${wrecked ? ` Its ${FAC[wrecked].name} lost a level.` : ""}`, "bad");
+      if (sel && sel.key === k) sel = null;
+      queueEvent({ kind: "disaster", type: "country", key: k, dis: type });
+    } else {
+      r.wait = DIS.rivalRepairSecs * rand(0.8, 1.2);
+      log(`${T.a} hit ${rivalName(o)}'s land.`);
+    }
+    paint(); updatePanel(); hud(true);
+    return r;
+  }
+  function disNamed(k) {
+    const r = disAt(k);
+    if (r) r.named = true;
+    paint(); updatePanel(); save();
+  }
+  function disTooSlow(prefix) {
+    const k = event.key, r = disAt(k);
+    snd("lost");
+    if (r && !r.named) DIS.miss(r);
+    feedback(`${prefix}The damage there is worse now: ${Math.round((r ? r.dmg : 0) * 100)}%. Click the marked country and name it to send help.`, "bad");
+    endEvent();
+  }
+  // a struck country you didn't name in time: name it from its panel before help can be sent
+  function disNameAnswer(k, text) {
+    const res = Answer.check(INDEX, text, k);
+    if (!res.ok) return miss(k, res, "Help didn't go out. ");
+    Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
+    S.stats.right++;
+    if (!S.misses[k] && !S.scouted[k]) addMorale("right");
+    delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
+    snd("claim");
+    feedback(`${COUNTRIES[k].name}: help can go out now. Repair it from this panel, or let the damage fade.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
+    disNamed(k);
+  }
+  // where a repair's soldiers come from: the country itself, then the capital's spare troops (1 always stays)
+  function disTroops(k, n) {
+    const here = Math.floor(garOf(k));
+    if (here >= n) return [[k, n]];
+    const h = S.homeland, spare = h && h !== k && mine(h) && !battleAt(h) ? Math.floor(garOf(h)) - 1 : 0;
+    return spare >= n - here ? [[k, here], [h, n - here]].filter((x) => x[1] > 0) : null;
+  }
+  const disCost = (k, r) => DIS.cost(r, (window.COUNTRY_AREA || {})[k]);
+  function disWhyNot(k, c) {
+    if (battleAt(k)) return "Not while this country is fighting.";
+    if (S.gold < c.gold) return `Needs ${c.gold} gold.`;
+    if (S.supplies < c.supplies) return `Needs ${c.supplies} supplies.`;
+    if (!disTroops(k, c.troops)) return `Needs ${c.troops} troops here or spare in your capital.`;
+    return "";
+  }
+  function disHTML(k) {
+    const r = disAt(k);
+    if (!r) return "";
+    let h = `<div class="dis-card"><p class="sub warn"><b>${DIS.damageLine(r)}.</b>`;
+    if (r.fix) return h + ` Repairs finish in ${secsWord(r.fix.t1 - S.t)}.</p></div>`;
+    h += ` It fades by itself in about ${secsWord(disFade(r))}.</p>`;
+    if (!r.named) return h + `<p class="sub">${event && event.key === k ? "Name the flashing country to send help." : `${r.missed ? "Help didn't go out in time. " : ""}Type this country's name to send help.`}</p></div>`;
+    const c = disCost(k, r), why = disWhyNot(k, c), from = disTroops(k, c.troops);
+    const where = from && from.length > 1 ? `${from[0][1]} from here and ${from[1][1]} from your capital` : "from here";
+    return h + `<button class="wide" data-act="repair" ${why ? "disabled" : ""}>Repair: ${c.gold} gold, ${c.supplies} supplies, ${c.troops} troops` +
+      `<small>${why || `Troops ${where}. The damage falls to nothing over ${DIS.repairSecs(r.dmg)} s.`}</small></button></div>`;
+  }
+  function disRepair(k) {
+    const r = disAt(k);
+    if (!r || !mine(k) || !r.named || r.fix) return;
+    const c = disCost(k, r), why = disWhyNot(k, c);
+    if (why) return feedback(why, "bad");
+    S.gold -= c.gold;
+    S.supplies = Math.max(0, S.supplies - c.supplies);
+    for (const [x, n] of disTroops(k, c.troops)) S.gar[x] = garOf(x) - n;
+    DIS.startFix(r, S.t);
+    snd("launch");
+    feedback(`Repairs have started. The damage falls to nothing over ${DIS.repairSecs(r.dmg)} s.`, "ok");
+    paint(); hud(true); updatePanel(); save();
+  }
+  function disTick(dt) {
+    const D = disS(), m = CAL.at(S.t).m;
+    let changed = false;
+    for (const k of Object.keys(D.hits)) {
+      const r = D.hits[k];
+      if (S.owner[k] !== r.o || nukedAt(k)) { delete D.hits[k]; changed = true; continue; } // the land changed hands
+      // a game saved while the alert was up comes back without it: the country stays marked to be named later
+      if (r.o === "p" && !r.named && !r.missed && !(event && event.key === k) && !S.queue.some((q) => q.key === k)) { r.missed = true; changed = true; }
+      if (r.o !== "p" && !r.fix && S.t >= r.at + (r.wait || DIS.rivalRepairSecs)) { DIS.startFix(r, S.t); changed = true; }
+      const was = !!r.fix;
+      if (!DIS.step(r, S.t, dt)) {
+        delete D.hits[k]; changed = true;
+        if (r.o === "p") log(was ? `Repairs are finished in ${disHidden(k) ? "one of your countries" : ownWord(k)}.` : "The damage in one of your countries has faded.");
+      }
+    }
+    if (changed) { paint(); updatePanel(true); }
+    if (S.t < DIS.graceSecs) return; // nothing in the first 2 minutes
+    for (const o of ["p", ...S.rivals.filter((rv) => rv.alive).map((rv) => rv.id)]) {
+      if (S.t < (D.next[o] || 0)) continue;
+      if (o === "p" && (Object.values(D.hits).some((r) => r.o === "p" && !r.named && !r.missed) || (event && event.kind === "disaster"))) continue; // one alert at a time
+      const lands = (o === "p" ? myLands() : rivalLands(o)).filter((k) => !D.hits[k] && !nukedAt(k));
+      if (!lands.length) continue;
+      const w = lands.reduce((a, k) => a + DIS.weight(k, m), 0);
+      if (Math.random() >= DIS.perSec(w) * dt) continue;
+      const k = DIS.pickCountry(lands, m), type = k && DIS.pickType(k, m);
+      if (type) disStrike(o, k, type);
+    }
+  }
+
   // ---------- regional wonders (rules in src/data/wonders.js) ----------
   // S.wonders: key -> { at, holder } once built (it belongs to the country `at`, so whoever holds that country gets
   // its bonus, rivals too), or { gone: true, at } once nuked. S.wonderCd: key -> game time it can be tried again.
@@ -2468,6 +2609,7 @@
     mode = "title";
     warOff();
     WD.clear(map);
+    DIS.clear(map);
     show("scr-end");
   }
 
@@ -2503,6 +2645,7 @@
     if (!S.war) S.troops += r.troops * dt;
     S.supplies = Math.max(0, Math.min(ECON.supplyCap, S.supplies + r.supplies * dt));
     if (S.war) { warTick(dt); if (S.over) return; }
+    if (S.war) disTick(dt); // natural disasters
     S.morale += Math.sign(ECON.moraleRest - S.morale) * Math.min(Math.abs(ECON.moraleRest - S.morale), ECON.moraleDrift * dt);
     happyTick(dt, r);
     const D = DIFF[S.diff], offices = sumLv("office");
@@ -2514,7 +2657,7 @@
     if (event) { if (S.t >= event.until) failEvent("Too slow. "); }
     else if (S.queue.length) {
       const ev = S.queue.shift();
-      const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
+      const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "disaster" ? mine(ev.key) && disHidden(ev.key) : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
       if (still) startEvent(ev);
     }
     spyTick();
@@ -2829,6 +2972,7 @@
       fest = null;
       warOff(); // the shared world draws its own armies
       WD.clear(map); // and its own wonders
+      DIS.clear(map); // and its own disaster marks
       for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
       $("#alert").hidden = true;
       $("#paused-veil").hidden = true;
@@ -2896,6 +3040,9 @@
       const from = rivalLands(rv.id)[0] || rv.start;
       return launchArmy(rv.id, from, k, WAR.route("land", [XY(from), XY(k)]), n, true);
     },
+    // natural disasters: strike country k now (type from src/data/disasters.js, default one of its hazards this month)
+    disaster(k, type, sev) { if (!S || !S.war || !S.owner[k]) return null; return disStrike(S.owner[k], k, type || DIS.pickType(k, CAL.at(S.t).m) || "flood", sev); },
+    damageMult: (k) => damageMult(k),
     // run the game forward by `secs` game seconds in 0.2 s ticks, as if unpaused
     advance(secs) { for (let t = 0; t < secs && S && !S.over; t += 0.2) step(0.2); },
     // World War seasons: jump the calendar to the 1st of month m (0 = January), this year or next. Only the date

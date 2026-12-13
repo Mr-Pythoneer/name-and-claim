@@ -189,6 +189,33 @@ It plays like a war simulation:
 
 The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
 
+### Natural disasters
+World War only (solo, and the shared world while the host has World War on). Classic has none.
+- Each country has its own hazards, and they follow the calendar's seasons: tornadoes in the US in spring, hurricanes
+  there from August to October and in the Caribbean from June to November, typhoons in Japan and the Philippines in
+  late summer, monsoon floods in South Asia from June to September, bushfires in Australia from December to February,
+  blizzards in Russia and Canada in winter, droughts in the Sahel and East Africa, earthquakes in Japan, Indonesia,
+  Turkey, Iran, Italy, Chile and Peru at any time. Small, calm countries see very little.
+- On average an empire of 5 countries gets one every 3 minutes or so, 10 countries every 2 and a quarter, 20 every 1
+  and three quarters: more land means more disasters, but much less than in proportion. Japan alone gets one about
+  every 3 minutes, a single ordinary country every 7. Never in the first 2 minutes of a game, a simulation or a new
+  empire, and at least 40 s apart. Solo AI rivals get them too, and repair them on their own after about a minute.
+- When one strikes, the alert says what it was ("A typhoon hit one of your countries") and the country flashes with a
+  marker. Click the alert to see where. You have 30 s and two tries to name it; it counts in your Atlas. Name it in
+  time and help goes out. Too slow, and the damage is half as bad again; the country stays marked on the map, and you
+  can still click it and type its name later to send help.
+- Damage (20 to 70%) cuts that country's gold, supplies, troop training and what its buildings make by that much.
+  Earthquakes, tsunamis, hurricanes, typhoons and cyclones also kill 10 to 30% of its troops; earthquakes, floods,
+  hurricanes and storm surges may knock a building down a level.
+- Once it's named, its panel shows a **Repair** button: gold, supplies and troops, more for worse damage and bigger
+  countries. The troops come from the country itself, or from the capital's spare troops if it's short. The damage
+  then falls to nothing over 20 to 40 s. Left alone, it fades by itself over about 5 minutes.
+- The shared world's log says "A typhoon hit Ana's land." and never names the country. The host can turn disasters off
+  (`disasters off`) or strike one on purpose (`disaster <name> <country> <type>`).
+
+Each country's hazards (written out for about 100 countries, from rules by region and climate for the rest) and the
+numbers are in `src/data/disasters.js`.
+
 ## Spies
 Click a country held by an AI rival (solo) or by another player who isn't your ally (shared world; a truce is fine) and
 press **Send a spy (40 gold)**. The spy names up to 3 places around that country: its land neighbours on the current
@@ -302,10 +329,13 @@ Type these into the terminal where the server is running (`help` lists them):
 | `log [lines]` | the world log with times (default 15 lines) |
 | `alliances` | every alliance, its land and its members |
 | `wonders` | each wonder: where it stands, who built it and who holds it |
+| `disasters` | natural disasters going on: whose land, how bad, and whether they've been named or repaired |
 | **Run the class** | |
 | `pause` / `resume` | stop the clock: no income, no timers, no moves. Sieges, revolts and countdowns pick up where they left off |
 | `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
+| `disasters on\|off` | natural disasters in World War (on by default; off also clears the damage) |
+| `disaster <name> <country> <type>` | strike one of a player's countries now (`earthquake`, `typhoon`, `flood`, `blizzard`...; `disaster` alone lists them) |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
 | `war on\|off` | World War rules, the default (also `--war` / `--classic` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding, and Classic is kept in the save |
 | `date <month>` | World War: jump the calendar to the 1st of that month (`date january` brings the hard winter in the north). Armies already on the way keep their times |
@@ -337,7 +367,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `wipe` | delete everything, players too (asks you to type `wipe yes`) |
 
 Names can be shortened as long as only one player matches (`kick bo` finds Bobby). Countries can be typed the way
-players type them: `land south africa`, `free drc`, small typos are fine. Pause, peace, rebels and income are kept in
+players type them: `land south africa`, `free drc`, small typos are fine. Pause, peace, rebels, disasters and income are kept in
 the save file, so they survive a restart.
 
 Some school and office Wi-Fi blocks devices from reaching each other. If friends can't connect, try a phone hotspot,

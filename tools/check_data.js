@@ -8,7 +8,7 @@ const vm = require("vm");
 const root = path.join(__dirname, "..");
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/disasters.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
 }
 const W = ctx.window;
@@ -140,6 +140,28 @@ for (const f of ["src/data/calendar.js", "src/data/seasons.js"]) vm.runInContext
   const want = { 1: 20, 5: 72, 10: 126 };
   for (const l in want) if (SE.buildSecs("market", +l) !== want[l]) fail(`seasons: level ${l} takes ${SE.buildSecs("market", +l)} s, want ${want[l]}`);
   if (W.CAL.at(SE.jumpTo(0, jan)).m !== jan) fail("seasons: date jump to January lands in the wrong month");
+}
+// natural disasters (src/data/disasters.js): every country on either map has hazards, written out or from the rules,
+// with real types, positive weights and months that parse, and something can happen there at some time of year
+{
+  const DIS = W.DIS, all = W.COUNTRY_ROWS.concat(W.EXTRA_ROWS).map((r) => r[0]), keys = new Set(all);
+  let hand = 0;
+  for (const k of Object.keys(DIS.HAND)) if (!keys.has(k)) fail(`disasters: hazards written for unknown country ${k}`);
+  for (const k of all) {
+    if (DIS.handWritten(k)) hand++;
+    const hs = DIS.hazards(k);
+    if (!hs.length) { fail(`disasters: no hazards for ${k}`); continue; }
+    for (const h of hs) {
+      if (!DIS.TYPES[h.type]) fail(`disasters: ${k} has unknown type ${h.type}`);
+      if (!(h.w > 0)) fail(`disasters: ${k} ${h.type} has weight ${h.w}`);
+      if (!/^(all|summer|winter|spring|autumn|wet|dry|(1[0-2]|[1-9])(-(1[0-2]|[1-9]))?(,(1[0-2]|[1-9])(-(1[0-2]|[1-9]))?)*)$/.test(h.spec)) fail(`disasters: ${k} ${h.type} has bad months "${h.spec}"`);
+    }
+    let year = 0;
+    for (let m = 0; m < 12; m++) year += DIS.weight(k, m);
+    if (!(year > 0)) fail(`disasters: nothing can ever happen in ${k}`);
+  }
+  for (const [t, d] of Object.entries(DIS.TYPES)) if (!(d.sev[0] >= 0.1 && d.sev[1] <= 0.75 && d.sev[0] < d.sev[1]) || !d.label || !d.a) fail(`disasters: type ${t} is incomplete`);
+  console.log(`disasters: ${all.length} countries have hazards, ${hand} written out by hand, ${all.length - hand} from the rules`);
 }
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);
