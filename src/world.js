@@ -96,7 +96,7 @@
       const r = await api("/api/join", { token });
       if (r.ok) return enter(r);
     }
-    $("#join-msg").textContent = `${ok.players} ${ok.players === 1 ? "player has" : "players have"} joined this world so far.`;
+    $("#join-msg").textContent = `${ok.players} ${ok.players === 1 ? "player has" : "players have"} joined this world so far. ${ok.war ? "World War rules" : "Classic rules"}, ${ok.map === "full" ? "entire world map" : "study list map"}.`;
     if (!N.coarse) $("#join-name").focus();
   }
   $("#join-form").addEventListener("submit", async (e) => {
@@ -193,13 +193,17 @@
   const fortWord = (k) => { const l = ECON.levelOf(fac(k), "fort"); return l > 1 ? `, level ${l} fort` : l ? ", fort" : ""; };
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
-  // same formula as the server's siegeTime
-  function siegeTime(defId) {
+  // same formula as the server's siegeTime; k: the country, whose capital guard (if it's a capital) defends too
+  function siegeTime(defId, k) {
     const a = myPlayer(), d = player(defId), R = pub.rules;
     if (!a || !d || !R.siegeMin) return R.siegeMs;
     const m = me ? ECON.siegeMult(me.morale) : 1;
-    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + 10) / (a.troops + 10)) * m)) * FT.siegeMult(fatNow()) / 100) * 100;
+    return Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((d.troops + guardAt(k) + 10) / (a.troops + 10)) * m)) * FT.siegeMult(fatNow()) / 100) * 100;
   }
+  // the capital guard (ECON.capitalGuard): [now, full size] for a capital, from the server; it never moves
+  const guardOf = (k) => (pub && pub.guards && pub.guards[k]) || null;
+  const guardAt = (k) => (guardOf(k) ? guardOf(k)[0] : 0);
+  const guardLine = (k, g) => `Capital guard ${guardAt(k)}${guardOf(k)[0] < guardOf(k)[1] ? ` (refilling to ${guardOf(k)[1]})` : ""}, garrison ${g}`;
   // what a claim costs me right now: troops scaled by morale, plus supplies
   // army fatigue (rules in economy.js): it wears off between server updates, so work it out here
   const FT = ECON.fatigue;
@@ -239,7 +243,6 @@
     if (isAlly(d.id)) return `That's your ally ${esc(d.name)}'s land.`;
     if (truceLeft(d.id)) return `You and ${esc(d.name)} just split up. Truce for ${Math.ceil(truceLeft(d.id) / 1000)}s more.`;
     if (now() < d.shieldUntil) return `${esc(d.name)} is new and protected for ${Math.ceil((d.shieldUntil - now()) / 60e3)} more min.`;
-    if (k === d.home && d.lands > 1 && d.lands < ECON.capitalOpenAt) return `This is ${esc(d.name)}'s capital. Take the rest of their land first.`;
     if (siegeOn(k)) return "Already under siege.";
     const left = (pub.changed[k] || 0) + pub.rules.recaptureMs - now();
     if (left > 0) return `Just changed hands. Attackable in ${Math.ceil(left / 1000)}s.`;
@@ -257,7 +260,7 @@
   const TROOPS_TIP = $("#s-troops").closest(".stat").title;
   // the same small tag the solo game uses in the title (index.html), so the top bar doesn't wrap
   const warBadge = $("#war-tag");
-  const soloTitle = warBadge.title, worldTitle = "The host has started a World War: armies travel by land, sea or air and fight battles. You still name a country to attack it.";
+  const soloTitle = warBadge.title, worldTitle = "This world plays World War rules: armies travel by land, sea or air and fight battles. You still name a country to attack it.";
   warBadge.hidden = true;
   const howList = $("#scr-join .how"), classicHow = howList ? howList.innerHTML : "";
   function joinRules(on) {
@@ -267,6 +270,7 @@
       "To attack, click a country, pick which of your countries the troops come from and how many, then type its name. Armies march to a neighbour by land, sail from a Port across a sea you've charted, or fly from an Airfield.",
       "When an army arrives, a battle starts. Zoom in on it to watch. Anyone in the battle can type the country's name once to rally their side, and they fight harder.",
       "Moving troops between your own countries (or to an ally) needs no name. A Fort makes defenders fight harder.",
+      "Every capital has a guard that never leaves. It grows with the land its owner holds, fights in every battle there and refills in about a minute. Capitals can always be attacked; if one falls, far-off land breaks away.",
     ].map((t) => `<li>${t}</li>`).join("");
   }
   function syncWar() {
@@ -418,7 +422,7 @@
     render();
     if (!N.coarse) ui.input.focus();
   }
-  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? pub.garrison[k] || 0 : pub.garrison[k] ?? WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); };
+  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? (pub.garrison[k] || 0) + guardAt(k) : pub.garrison[k] ?? WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); }; // a capital's guard fights too
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
@@ -469,7 +473,7 @@
     const b = battleAt(k);
     if (!b) return "";
     const s = sideIn(b), an = esc(player(b.att)?.name || "?"), dn = b.def ? esc(player(b.def)?.name || "?") : "the defenders";
-    let h = `<p class="sub warn"><b>Battle:</b> ${an} ${Math.round(b.a)} against ${dn} ${Math.round(b.d)}.`;
+    let h = `<p class="sub warn"><b>Battle:</b> ${an} ${Math.round(b.a)} against ${dn} ${Math.round(b.d)}${b.g ? ` (capital guard ${Math.round(b.g)})` : ""}.`;
     if (s) h += canRally(b) ? ` <b>Type its name</b> to rally your side (${WAR.rally} times as strong, once).` : b[s + "Rally"] ? " Your side has rallied." : " No rally left for your side.";
     return h + `</p>` + (b.winter ? `<p class="sub season winter">${SEASONS.battleNote}</p>` : "");
   }
@@ -480,15 +484,12 @@
     if (o === myId) {
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k);
-      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || ownUnnamed() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
       h += SEASONS.line(k, monthW());
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
-      if (p && p.home === k && me) {
-        const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
-        h += `<p class="sub${weakCap ? " warn" : ""}">Capital needs ${need} troops.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}</p>`;
-      }
+      if (p && p.home === k && guardOf(k)) h += `<p class="sub">${guardLine(k, g)}. The guard always stays here and fights in every battle here; it grows with the land you hold. If your capital falls, far-off land breaks away.</p>`;
       h += battleHTML(k) + armiesHTML(k);
       h += moodHTML(k, p) + wonderCardW(k);
       h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
@@ -517,8 +518,8 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Defenders ${defendersOf(k)}${fortWord(k)}.</p>` + spyHTMLW(k);
-      if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "If it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
+      h += `<p class="sub">Defenders ${defendersOf(k)}${guardOf(k) && !battleAt(k) ? ` (${guardLine(k, pub.garrison[k] || 0)})` : ""}${fortWord(k)}.</p>` + spyHTMLW(k);
+      if (d && d.home === k) h += `<p class="sub">Their capital. Its guard never leaves and grows with their land. If it falls, their far-off land breaks away.</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
     h += SEASONS.line(k, monthW(), true) + weaponsHTMLW(k) + battleHTML(k) + armiesHTML(k);
@@ -585,7 +586,6 @@
     if (spyRunW()) return spyPromptW();
     if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key] ? `${lead}Type this country's name to start your empire here.` : `${lead}World War: pick a starting country. Click any unclaimed one.`;
@@ -593,10 +593,6 @@
     const inc = incomingAll()[0];
     if (inc && (!sel || sel.type === "alliance")) return `<b>Enemy army:</b> it reaches the flashing country in ${fmtS(etaOf(inc))}. Click it and bring troops in.`;
     if (pendingFrom && mine(pendingFrom)) return `<b>Move troops:</b> click the country they go to from ${COUNTRIES[pendingFrom].name}.`;
-    if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
-      const p = myPlayer(), g = pub.garrison[p.home] || 0;
-      return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and bring troops in, or rebellions will spread.`;
-    }
     if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
     if (!sel || sel.type === "alliance") return "World War: click a lit country to send an army there, or one of yours to move troops.";
     const k = sel.key;
@@ -941,7 +937,6 @@
     }
 
     ui.prompt.innerHTML = prompt();
-    N.syncAutoFill();
     panel();
     tradeDraw();
   }
@@ -956,7 +951,6 @@
     if (spyRunW()) return spyPromptW();
     if (wRun()) return wonderPromptW();
     if (sel && sel.fest && mine(sel.key)) return `<b>Festival:</b> type this country's name to hold it (${me ? me.festCost : "?"} gold).`;
-    if (sel && sel.build && mine(sel.key)) return `<b>Building:</b> type this country's name to ${buildWord(sel.key, sel.build)}. Click the country again to cancel.${N.autoFillButton(sel.key)}`;
     if (!myLands().length) {
       const lead = hadLands ? "Your empire fell. " : "";
       return sel && sel.type === "country" && !pub.owner[sel.key]
@@ -964,10 +958,6 @@
         : `${lead}Pick a starting country: click any unclaimed one.`;
     }
     if (sel && sel.trade && tradeForm) return "<b>Trade:</b> fill in both sides, or click a country on the map to add it.";
-    if ((!sel || sel.type === "alliance") && me && me.capitalWeak) {
-      const p = myPlayer(), g = pub.garrison[p.home] || 0;
-      return `<b>Your capital is weak:</b> it needs ${me.capitalNeed - g} more troops. Click it and move troops in, or rebellions will spread.`;
-    }
     if (!sel || sel.type === "alliance") return "Click a lit country next to your land, or a sea marker.";
     const k = sel.key;
     if (sel.type === "water") {
@@ -983,7 +973,7 @@
     if (cd > 0) return `Scouts regrouping. ${cd}s.`;
     if (pub.owner[k]) {
       const why = whyNot(k);
-      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k] * spyCutW(pub.owner[k]))} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k]))} to answer.${armyRisk()}`;
+      return why || armyBlock() || `Name it to lay siege (${troopCost(pub.costs[k] * spyCutW(pub.owner[k]))} troops, ${supCost(true)} supplies). ${esc(player(pub.owner[k])?.name || "They")} would get ${secs(siegeTime(pub.owner[k], k))} to answer.${armyRisk()}`;
     }
     return armyBlock() || `Name it to take it (${me ? troopCost(me.claimCost + (how === "sea" ? 3 : 0)) : "?"} troops, ${supCost(false)} supplies${how === "sea" ? ", by sea" : ""}).${armyRisk()}`;
   }
@@ -1021,12 +1011,9 @@
       const d = defending(), rv = myRevolt();
       const hide = (d && d.country === k) || (rv && rv.country === k) || sel.fest;
       const p = myPlayer();
-      let h = `<h3>${hide || nameToBuild() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
+      let h = `<h3>${hide || ownUnnamed() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)));
-      if (p && p.home === k && me) {
-        const need = me.capitalNeed, weakCap = g < need && p.lands >= ECON.rebelMinLands;
-        h += `<p class="sub${weakCap ? " warn" : ""}">Capital garrison ${g} of ${need} needed.${weakCap ? " Too weak: every country is less happy and rebellions come more often." : ""}${p.lands >= ECON.capitalOpenAt ? " Others can besiege your capital now. If it falls, far-off land breaks away." : ""}</p>`;
-      }
+      if (p && p.home === k && guardOf(k)) h += `<p class="sub">Capital guard ${guardAt(k)}: it never leaves, grows with the land you hold, and adds ${guardAt(k)} to the cost of a siege here. If your capital falls, far-off land breaks away.</p>`;
       h += moodHTML(k, p) + wonderCardW(k);
       h += `<p class="sub">Garrison ${g}. Attacking it costs ${pub.costs[k]} troops.${s ? " Under siege." : ""}</p>`;
       h += `<div class="reinf"><span>Move troops in</span>${[5, 20, 50].map((n) => `<button data-reinf="${n}" ${p && p.troops >= 1 ? "" : "disabled"}>+${n}</button>`).join("")}</div><div class="facs">`;
@@ -1053,11 +1040,11 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Garrison ${g}${fortWord(k)}. Siege cost ${pub.costs[k]} troops${spyRingW(o) ? ", less 20% for your spy ring" : ""}.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
-      if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}: they'd get ${secs(siegeTime(o))} to answer. More troops means less time for them.</p>`;
+      h += `<p class="sub">${guardOf(k) ? guardLine(k, g) : `Garrison ${g}`}${fortWord(k)}. Siege cost ${pub.costs[k]} troops${spyRingW(o) ? ", less 20% for your spy ring" : ""}.${d && !d.online ? " Offline players are 50% harder to attack." : ""}</p>`;
+      if (d && myPlayer()) h += `<p class="sub">Your ${myPlayer().troops} troops against their ${d.troops}${guardAt(k) ? ` and the capital guard's ${guardAt(k)}` : ""}: they'd get ${secs(siegeTime(o, k))} to answer. More troops means less time for them.</p>`;
       if (s) h += `<p class="sub">Under siege by ${esc(player(s.attacker)?.name || "?")}.</p>`;
       h += spyHTMLW(k);
-      if (d && d.home === k) h += `<p class="sub">Their capital. ${d.lands >= ECON.capitalOpenAt ? "It can be besieged: if it falls, their far-off land breaks away." : `It can't be attacked until they hold ${ECON.capitalOpenAt} countries or it's their last.`}</p>`;
+      if (d && d.home === k) h += `<p class="sub">Their capital. Its guard grows with their land and is part of the siege cost. If it falls, their far-off land breaks away.</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
       if (!reach(k)) h += `<p class="sub">Out of your reach.</p>`;
       else { const why = whyNot(k); if (why) h += `<p class="sub">${why}</p>`; }
@@ -1070,11 +1057,10 @@
   function moodHTML(k, p) {
     const hv = happy(k), hops = p && p.home ? ECON.hopsOf(ECON.hops(p.home, LAND), k) : 6;
     const over = me ? Math.max(0, p.lands - me.adminCap) : 0, short = me && me.supplies <= 0 && me.supplyRate < 0;
-    const weak = me && me.capitalWeak;
     const pl = ECON.levelOf(fac(k), "plaza");
-    const t = Math.min(100, ECON.target({ plaza: pl, hops, over, short, weak }) + WONDERS.effects(myWonders()).happy);
+    const t = Math.min(100, ECON.target({ plaza: pl, hops, over, short }) + WONDERS.effects(myWonders()).happy);
     const why = [hops ? `${hops} ${hops === 1 ? "hop" : "hops"} from your capital` : "your capital", pl > 1 ? `a level ${pl} Plaza` : pl ? "a Plaza" : "",
-      over ? `${over} over your limit` : "", short ? "no supplies" : "", weak ? "a weak capital" : ""].filter(Boolean).join(", ");
+      over ? `${over} over your limit` : "", short ? "no supplies" : ""].filter(Boolean).join(", ");
     const cls = hv >= 60 ? "" : hv >= 30 ? "mid" : "bad";
     let h = `<div class="mood">Happiness ${hv} · ${ECON.moodWord(hv)}, heading to ${Math.round(t)} (${why}).` +
       `<div class="bar"><i class="${cls}" style="width:${hv}%"></i><b style="left:${t}%"></b></div></div>`;
@@ -1092,12 +1078,6 @@
     if (b.dataset.wonder) return wonderStartW(b.dataset.wonder);
     if (b.dataset.wonderStop !== undefined) return wonderGiveUp();
     if (wRun() && (b.dataset.build || b.dataset.act === "festival" || b.dataset.weapon)) return feedback(`Finish the ${WONDERS.get(wRun().key).name} first, or press Esc twice to give up.`, "info");
-    if (b.dataset.build && nameToBuild()) { // study map: building takes the country's name too
-      sel = { type: "country", key: sel.key, build: b.dataset.build };
-      feedback(`Type the country's name to ${buildWord(sel.key, sel.build)}.`, "info");
-      if (!N.coarse) ui.input.focus();
-      return render();
-    }
     if (b.dataset.act === "festival") {
       sel = { type: "country", key: sel.key, fest: true };
       feedback("Type the country's name to hold the festival.", "info");
@@ -1235,7 +1215,7 @@
     for (const n of me.spy.notes) {
       if (n.t <= spyNoteT) continue;
       spyNoteT = n.t;
-      const where = !COUNTRIES[n.k] ? "your land" : mine(n.k) && !nameToBuild() ? COUNTRIES[n.k].name : "your land";
+      const where = !COUNTRIES[n.k] ? "your land" : mine(n.k) && !ownUnnamed() ? COUNTRIES[n.k].name : "your land";
       N.log(`A spy from ${n.from} was caught in ${where}.`, "bad");
       feedback(`A spy from ${esc(n.from)} was caught in ${where}.`, "bad");
       if (COUNTRIES[n.k]) map.ping(N.placeXY(n.k), "", "reveal", 2600);
@@ -1544,13 +1524,8 @@
     render();
   }
 
-  // On the study map, building and upgrading take the country's name (server.js checks it), so the late game
-  // still practises the names of land you already hold; your own countries aren't named in the panel there.
-  const nameToBuild = () => window.MAPSET === "study";
-  function buildWord(k, type) {
-    const l = ECON.levelOf(fac(k), type), name = type === "airfield" ? WAR.airfield.name : type === "depot" ? WAR.depot.name : FAC[type] || type;
-    return l ? `upgrade its ${name} to level ${l + 1}` : `build a ${name} here`;
-  }
+  // On the study map your own countries aren't named in their panel, so late in a game you still practise them.
+  const ownUnnamed = () => window.MAPSET === "study";
 
   async function submit(text) {
     if (!pub) return;
@@ -1565,14 +1540,6 @@
       const k = sel.key;
       sel = { type: "country", key: k };
       return handle(await move("festival", { country: k, answer: text }), k);
-    }
-    if (sel && sel.build) {
-      const k = sel.key, facility = sel.build;
-      sel = { type: "country", key: k };
-      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
-      N.clearAutoFill();
-      const r = await move("build", { country: k, facility, answer: text });
-      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country or a sea marker first." : "Click an unclaimed country first.", "info");
     const k = sel.key;
@@ -1620,14 +1587,6 @@
       const k = sel.key;
       sel = { type: "country", key: k };
       return handle(await move("festival", { country: k, answer: text }), k);
-    }
-    if (sel && sel.build) {
-      const k = sel.key, facility = sel.build;
-      sel = { type: "country", key: k };
-      const filled = N.wasAutoFilled(k, text); // a filled-in name doesn't count towards the Atlas
-      N.clearAutoFill();
-      const r = await move("build", { country: k, facility, answer: text });
-      return handle(filled && r.grade && r.grade.right ? { ...r, grade: null } : r, k);
     }
     if (!sel || sel.type === "alliance") return feedback(myLands().length ? "Click a country to send an army there, or a sea marker." : "Click an unclaimed country first.", "info");
     const k = sel.key;
@@ -1768,8 +1727,8 @@
     const f = tradeForm, d = player(f.with), p = myPlayer(), set = (q, t) => { const e = ui.panel.querySelector(q); if (e && e.textContent !== t) e.textContent = t; };
     if (!d || !p || !me) return;
     if (war()) {
-      const g = p.home && mine(p.home) ? pub.garrison[p.home] || 0 : 0, spare = Math.max(0, g - me.capitalNeed);
-      set('[data-tr-have="give"]', `You have ${p.gold} gold and ${me.supplies} supplies. Troops leave from your capital, which can spare ${spare} (it keeps ${me.capitalNeed}).`);
+      const g = p.home && mine(p.home) ? pub.garrison[p.home] || 0 : 0;
+      set('[data-tr-have="give"]', `You have ${p.gold} gold and ${me.supplies} supplies. Troops leave from your capital, which has ${g} besides its capital guard (the guard can't be traded).`);
       const dg = d.home && pub.owner[d.home] === d.id ? pub.garrison[d.home] || 0 : 0;
       set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold. Troops come from their capital, which has ${dg}.`);
     } else {

@@ -1,6 +1,6 @@
 // Regional wonders: one for each region. Shared by the page (solo and the shared world) and server/server.js.
 // To build one you hold enough of the region's countries, pay up front, then name every study-list country of the
-// region in turn (no hints, no Auto fill). One wrong name ends it: half the cost is lost and that wonder can't be
+// region in turn (no hints). One wrong name ends it: half the cost is lost and that wonder can't be
 // tried again for a minute. A built wonder belongs to the country it stands in, so whoever holds that country gets
 // its bonus. A nuke destroys it until the next game or simulation.
 (function () {

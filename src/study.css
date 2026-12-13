@@ -1,7 +1,7 @@
 /* Study modes from src/study.js: Find it on the map, and the Blank map test (on screen and printed). */
 
 /* ---------- Find it on the map: no answer box, only Skip ---------- */
-body.finding #answer, body.finding #btn-go, body.finding #btn-hint, body.finding #btn-autofill, body.finding #btn-atlas { display: none !important; }
+body.finding #answer, body.finding #btn-go, body.finding #btn-hint, body.finding #btn-atlas { display: none !important; }
 body.finding #answer-form { justify-content: flex-end; }
 #prompt .find-name { font-size: 17px; }
 #prompt .find-n { margin-left: 8px; font-size: 12.5px; color: var(--sim-3, var(--ink-3)); font-family: var(--mono, inherit); white-space: nowrap; }

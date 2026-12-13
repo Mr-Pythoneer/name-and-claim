@@ -164,10 +164,8 @@
   let event = null;
   let bonus = false;
   let fest = null; // key of the country waiting for its festival answer
-  // On the study map, building and upgrading also take the country's name, so the late game (when there's little
-  // left to conquer) still practises the names. pend = { k, type } waits for that answer.
-  let pend = null;
-  const nameToBuild = () => window.MAPSET === "study";
+  // On the study map your own countries aren't named in their panel, so late in a game you still practise them.
+  const ownUnnamed = () => window.MAPSET === "study";
   let P = null; // practice state
   let camp = { countries: new Set(), waters: new Set() };
 
@@ -193,7 +191,7 @@
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
     S.war = war;
-    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {}, builds: {} });
+    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {}, builds: {}, guard: {} });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -201,7 +199,7 @@
 
   function startCampaignView() {
     mode = "campaign";
-    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null;
+    event = null; bonus = false; fest = null; sel = null; clearTrouble(); strike = null; nukeRun = null; spyRun = null;
     document.body.classList.remove("practicing");
     show(null);
     ui.go.textContent = "Claim";
@@ -441,7 +439,7 @@
 
   // ---------- selection & panel ----------
   function select(type, key) {
-    bonus = false; fest = null; pend = null;
+    bonus = false; fest = null;
     if (moving && moving.from !== key) moving = null;
     sel = { type, key };
     paint();
@@ -452,7 +450,7 @@
   function deselect() {
     if (mode === "world") return WM().onEmpty();
     if (mode !== "campaign") return;
-    sel = null; bonus = false; fest = null; pend = null; moving = null;
+    sel = null; bonus = false; fest = null; moving = null;
     paint(); updatePanel();
   }
   // Find it on the map (src/study.js) takes every map click while it runs
@@ -502,7 +500,6 @@
     syncPlan();
     const promptText = currentPrompt();
     ui.prompt.innerHTML = promptText;
-    syncAutoFill();
     if (!sel) { ui.panel.hidden = true; panelSig = ""; return; }
     if (soft && panelHeld) return;
     const html = panelHTML();
@@ -522,7 +519,6 @@
     if (!event && S.wonderRun) return wonderPrompt();
     if (event) return `<b>${event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
-    if (pend) return `<b>${lvOf(pend.k, pend.type) ? "Upgrade" : "Build"}:</b> name this country to ${lvOf(pend.k, pend.type) ? "upgrade" : "build"} its ${FAC[pend.type].name} (${facCost(pend.type, pend.k)} gold). Esc to cancel.${autoFillButton(pend.k)}`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
     if (S.war) { const w = warPrompt(); if (w) return w; }
@@ -558,9 +554,9 @@
     }
     if (mine(k)) {
       // its name is the answer while it's in trouble, so it isn't shown then
-      // (on the study map your own countries go unnamed too, because building there means naming them)
+      // (on the study map your own countries go unnamed too, so you keep practising them)
       const hidden = (event && event.key === k) || fest === k || (S.war && threatened(k));
-      const unnamed = hidden || nameToBuild() || !!S.wonderRun;
+      const unnamed = hidden || ownUnnamed() || !!S.wonderRun;
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
@@ -666,29 +662,23 @@
     if (S.wonderRun && (b.dataset.build || ["festival", "lakes", "strike", "nuke"].includes(b.dataset.act))) return feedback(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`, "info");
     if (b.dataset.build) build(sel.key, b.dataset.build);
     if (b.dataset.act === "festival" && sel) startFestival(sel.key);
-    if (b.dataset.act === "lakes") { bonus = true; fest = null; pend = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
+    if (b.dataset.act === "lakes") { bonus = true; fest = null; updatePanel(); feedback("Name a Great Lake.", "info"); ui.input.focus(); }
     shiftHeld = e.shiftKey;
     if (S.war && sel) warPanelClick(b.dataset);
   });
 
-  function build(k, type, named) {
+  function build(k, type) {
     if (!mine(k)) return;
     const l = lvOf(k, type), max = ECON.maxLevel[type] || 1;
     if (l >= max) return feedback(`That ${FAC[type].name} is already at its top level.`, "info");
     if (S.war && S.builds[k]) return feedback("Something is already being built here. One construction at a time in each country.", "info");
     const cost = facCost(type, k);
     if (S.gold < cost) return feedback(`Not enough gold. ${l ? `Level ${l + 1}` : FAC[type].name} costs ${cost}.`, "bad");
-    if (nameToBuild() && !named) {
-      if ((S.cooldown[k] || 0) > S.t) return feedback(`Wait ${Math.ceil(S.cooldown[k] - S.t)}s, then try again.`, "info");
-      fest = null; bonus = false; pend = { k, type };
-      updatePanel();
-      feedback(`Name this country to ${l ? `upgrade its ${FAC[type].name} to level ${l + 1}` : `build a ${FAC[type].name}`}.`, "info");
-      return ui.input.focus();
-    }
     if (S.war) return startBuild(k, type, l, cost); // World War: building takes time
     S.gold -= cost;
     S.fac[k] = { ...facOf(k), [type]: l + 1 };
-    log(l ? `Upgraded the ${FAC[type].name} in ${COUNTRIES[k].name} to level ${l + 1}.` : `Built a ${FAC[type].name} in ${COUNTRIES[k].name}.`);
+    const where = ownUnnamed() ? "" : ` in ${COUNTRIES[k].name}`; // the study map keeps your own countries unnamed
+    log(l ? `Upgraded the ${FAC[type].name}${where} to level ${l + 1}.` : `Built a ${FAC[type].name}${where}.`);
     paint(); hud(true); updatePanel();
     save();
   }
@@ -741,54 +731,6 @@
       `<button class="ghost" data-cancelbuild="${k}">Cancel<small>${SEASONS.refund(b.cost)} gold back</small></button></div>`;
   }
 
-  // Auto fill: once a country is bronze or better in the Atlas, building there can skip the typing.
-  // A filled-in name doesn't count towards the Atlas (shared with the shared world's page).
-  // The button sits in the answer row, right beside the box. A prompt that offers it calls autoFillButton(k)
-  // (which adds nothing to the prompt's text); syncAutoFill() then shows or hides the button.
-  const afBtn = $("#btn-autofill");
-  let afWant = null;
-  function autoFillButton(k) { if (Mastery.level(k) >= 1) afWant = k; return ""; }
-  function syncAutoFill() {
-    const k = afWant;
-    afWant = null;
-    afBtn.hidden = !k;
-    if (k) afBtn.dataset.autofill = k; else delete afBtn.dataset.autofill;
-  }
-  let autoFilled = null; // { key, text } while the answer box holds a filled-in name
-  const wasAutoFilled = (k, text) => !!(autoFilled && autoFilled.key === k && autoFilled.text === text.trim());
-  afBtn.addEventListener("pointerdown", (e) => { // pointerdown: keeps the answer box focused
-    e.preventDefault();
-    const k = afBtn.dataset.autofill;
-    if (!PLACES[k] || Mastery.level(k) < 1) return;
-    ui.input.value = PLACES[k].name;
-    autoFilled = { key: k, text: PLACES[k].name };
-    ui.input.focus();
-    feedback("Filled in. Press Enter to build.", "info");
-  });
-
-  // the answer to "name this country to build here"
-  function buildAnswer(text) {
-    const { k, type } = pend;
-    pend = null;
-    if (!mine(k)) { updatePanel(); return; }
-    const res = Answer.check(INDEX, text, k);
-    if (!res.ok) {
-      const lost = Math.ceil(facCost(type, k) * 0.2);
-      S.gold = Math.max(0, S.gold - lost);
-      hud(true); updatePanel();
-      return miss(k, res, `The builders went to the wrong place (-${lost} gold). `);
-    }
-    if (!wasAutoFilled(k, text)) { // a filled-in name isn't practice
-      Mastery.record(k, true, S.hinted[k] || S.scouted[k]);
-      S.stats.right++;
-      delete S.misses[k]; delete S.scouted[k]; delete S.hinted[k];
-    }
-    autoFilled = null;
-    const l = lvOf(k, type);
-    build(k, type, true);
-    if (lvOf(k, type) > l) feedback(`${l ? `${FAC[type].name} upgraded to level ${l + 1}` : `${FAC[type].name} built`} in ${COUNTRIES[k].name}.${res.typo ? " (Spelling: " + COUNTRIES[k].name + ")" : ""}`, "ok");
-  }
-
   // ---------- answering ----------
   $("#answer-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -802,7 +744,6 @@
     if (spyRun) return spyAnswer(text);
     if (S.wonderRun) return wonderAnswer(text);
     if (fest) return festAnswer(text);
-    if (pend) return buildAnswer(text);
     if (nukeRun) return nukeAnswer(text);
     if (strike) return strikeAnswer(text);
     if (bonus) return lakeAnswer(text);
@@ -945,7 +886,7 @@
     if (mode !== "campaign" || S.over) return;
     if (spyRun && !event) return feedback("Spies work without hints.", "info");
     if (S.wonderRun && !event) return feedback("No hints while you build a wonder.", "info");
-    const k = event ? event.key : fest ? fest : pend ? pend.k : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
+    const k = event ? event.key : fest ? fest : sel && ((sel.type === "country" && !mine(sel.key) && reach(sel.key)) || (sel.type === "water" && canChart(sel.key))
       || (S.war && sel.type === "country" && battleAt(sel.key) && canRally(battleAt(sel.key)))) ? sel.key : null;
     if (!k) return feedback("Select a country or sea you're trying to name first.", "info");
     if (S.hints <= 0) return feedback("No hint tokens. A Map Office makes more.", "bad");
@@ -968,7 +909,7 @@
     // high morale gives your defenders more time against an invasion
     const total = ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
     event = { ...ev, until: S.t + total, total, tries: 0 };
-    sel = null; bonus = false; fest = null; pend = null; moving = null;
+    sel = null; bonus = false; fest = null; moving = null;
     ui.input.value = "";
     const A = $("#alert");
     A.hidden = false;
@@ -1258,7 +1199,7 @@
     return S.gar[k];
   }
   // your garrisons, counting defenders fighting in a battle
-  const totalGar = () => myLands().reduce((a, k) => a + (battleAt(k) ? battleAt(k).d : garOf(k)), 0);
+  const totalGar = () => myLands().reduce((a, k) => a + (battleAt(k) ? battleAt(k).d - (battleAt(k).g || 0) : garOf(k)), 0); // not the capital guard
   const wiped = () => !myLands().length && !(S.war && (S.armies.some((a) => a.owner === "p") || S.battles.some((b) => b.att === "p") || S.clashes.some((c) => c.att === "p" || c.def === "p")));
 
   // ---- garrisons grow ----
@@ -1271,6 +1212,31 @@
     return wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
   }
   const capOf = (k) => garCap(mine(k) ? lvOf(k, "barracks") : rivalHome(k) ? DIFF[S.diff].rivalBarracks : 0);
+  // ---- the capital guard (ECON.capitalGuard): your homeland's and every rival capital's. It never moves, fights in
+  // every battle there on top of the garrison, takes losses with it in proportion and refills in ECON.guardRefillSecs.
+  // S.guard[owner] is its strength now (missing = full); its full size follows the land the owner holds.
+  const capitalOwner = (k) => (k === S.homeland && mine(k) ? "p" : rivalHome(k) ? rivalHome(k).id : null);
+  function capitalKey(o) {
+    if (o === "p") return S.homeland && mine(S.homeland) ? S.homeland : null;
+    const r = rivalOf(o);
+    return r && S.owner[r.start] === o ? r.start : null;
+  }
+  const guardCap = (o) => (capitalKey(o) ? ECON.capitalGuard(o === "p" ? myLands().length : rivalLands(o).length) : 0);
+  const guardOf = (o) => { const c = guardCap(o); return Math.min(c, (S.guard || {})[o] ?? c); };
+  const guardAt = (k) => { const o = S.war && capitalOwner(k); return o ? guardOf(o) : 0; }; // the guard defending k
+  function guardTick(dt) { // down to its new size at once when land is lost, refilling toward it otherwise
+    S.guard = S.guard || {};
+    for (const o of ["p", ...S.rivals.map((r) => r.id)]) {
+      const c = guardCap(o), cur = Math.min(c, S.guard[o] ?? c), k = capitalKey(o);
+      S.guard[o] = k && battleAt(k) ? cur : Math.min(c, cur + (c / ECON.guardRefillSecs) * dt);
+    }
+  }
+  // a battle's defenders lost some troops: the capital guard in it (b.g) loses its share; before: b.d before the loss
+  function battleGuard(b, before) {
+    if (!b.g) return;
+    b.g = before > 0 ? Math.min(b.d, b.g * (b.d / before)) : 0;
+    if (b.def) S.guard[b.def] = b.g;
+  }
   function growTick(dt) {
     for (const k of camp.countries) {
       if (battleAt(k) || nukedAt(k)) continue; // its troops are in the fight (or it's gone)
@@ -1498,8 +1464,8 @@
     return true;
   }
   function startBattle(k, a) {
-    const def = S.owner[k] || null;
-    const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k), fort: def === "p" ? lvOf(k, "fort") : 0,
+    const def = S.owner[k] || null, g = def ? guardAt(k) : 0; // a capital's guard fights too (b.g: its share of b.d)
+    const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k) + g, g, fort: def === "p" ? lvOf(k, "fort") : 0,
       aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
       aBoost: (a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1) * SEASONS.attackMult(k, month()), dBoost: def === "p" ? TECH.defendMult(techLv()) : 1,
       winter: SEASONS.hard(k, month()) }); // attackers fight at 75% in a hard winter
@@ -1511,14 +1477,15 @@
   function battleOnMine(k, b) {
     if (event) return; // the alert is busy: the BATTLE marker stays, and the alert takes over once it's free
     warFocus(k, true);
-    if (!fest && !pend && !bonus && !moving && !ui.input.value.trim()) select("country", k);
+    if (!fest && !bonus && !moving && !ui.input.value.trim()) select("country", k);
     feedback(`${rivalName(b.att)} attacked. Name the country under attack to rally its defenders.`, "bad");
   }
   function endBattle(b, r) {
     S.battles = S.battles.filter((x) => x !== b);
     const k = b.country, prev = S.owner[k] || null;
-    if (r === "att") { S.gar[k] = b.a; takeCountry(k, b.att, prev); return; }
-    S.gar[k] = b.d;
+    if (r === "att") { S.gar[k] = b.a; if (b.g) S.guard[b.def] = 0; takeCountry(k, b.att, prev); return; }
+    S.gar[k] = b.d - (b.g || 0);
+    if (b.g) S.guard[b.def] = b.g; // the guard goes back to guarding
     if (prev === "p") {
       S.stats.defended++; addMorale("defended"); snd("held");
       feedback(`Held ${theName(k)} against ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.`, "ok");
@@ -1557,6 +1524,7 @@
   }
   function warTick(dt) {
     growTick(dt);
+    guardTick(dt);
     techTick();
     buildTick(dt);
     const m = month(); // armies in a hard winter lose troops on the way
@@ -1579,7 +1547,9 @@
     for (const b of S.battles.slice()) {
       if (b.att === "p") b.aMorale = S.morale; // your morale counts as it changes
       if (b.def === "p") b.dMorale = S.morale;
-      const r = WAR.step(b, dt);
+      if (b.g) { const c = guardCap(b.def); if (b.g > c) { b.d = Math.max(0, b.d - (b.g - c)); b.g = c; } } // land lost meanwhile
+      const before = b.d, r = WAR.step(b, dt);
+      battleGuard(b, before);
       if (r) endBattle(b, r);
       if (S.over) return;
     }
@@ -1785,7 +1755,7 @@
     const me = b.att === "p" ? "a" : b.def === "p" ? "d" : null;
     let h = `<div class="war-battle"><div class="wb-h">Battle here, ${mmss(S.t - b.start)}</div>` +
       `<div class="wb-row"><span>${side(b.att)}${b.aRally ? " (rallied)" : ""}</span><b>${Math.round(b.a)}</b></div>` +
-      `<div class="wb-row"><span>${side(b.def)}${b.dRally ? " (rallied)" : ""}</span><b>${Math.round(b.d)}</b></div></div>`;
+      `<div class="wb-row"><span>${side(b.def)}${b.dRally ? " (rallied)" : ""}${b.g ? `, capital guard ${Math.round(b.g)}` : ""}</span><b>${Math.round(b.d)}</b></div></div>`;
     if (b.winter) h += `<p class="sub season winter">${SEASONS.battleNote}</p>`;
     if (me && !b[me + "Rally"]) h += `<p class="sub warn">Name this country to rally ${me === "a" ? "your attack" : "its defenders"}. Once per battle: they fight ${WAR.rally} times as hard.</p>`;
     else if (me) h += `<p class="sub">Rallied until this battle ends. Zoom in to watch it.</p>`;
@@ -1804,6 +1774,10 @@
   function warMineHTML(k) {
     const b = battleAt(k), g = garOf(k);
     let h = b ? battleHTML(b) : `<p class="sub">Garrison <b>${Math.floor(g)}</b>, +${warGrowth(k).toFixed(1)} a second.</p>`;
+    if (k === S.homeland && guardCap("p") && !b) { // in a battle the guard shows in the battle box
+      const gd = Math.floor(guardOf("p")), c = guardCap("p");
+      h += `<p class="sub">Capital guard ${gd}${gd < c ? ` (refilling to ${c})` : ""}, garrison ${Math.floor(g)}. The guard never leaves and fights in every battle here; it grows with the land you hold.</p>`;
+    }
     h += armiesHTML(k);
     if (moving && moving.from === k) return h + moveHTML();
     return h + `<button class="wide" data-act="move" ${b || g < 2 ? "disabled" : ""}>Move troops<small>${b ? "Not while this country is fighting" : "Send soldiers to another of your countries"}</small></button>` +
@@ -1827,7 +1801,8 @@
   }
   function warTargetHTML(k) {
     const b = battleAt(k), owner = S.owner[k];
-    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}.</p>`;
+    let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}${guardAt(k) ? `, plus a capital guard of ${Math.floor(guardAt(k))}` : ""}.</p>`;
+    if (rivalHome(k)) h += `<p class="sub">${rivalName(owner)}'s capital. Its guard never leaves and grows with their land.</p>`;
     h += weaponsHTML(k);
     if (!reach(k)) return h + `<p class="sub">Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.</p>`;
     const p = planAttack(k);
@@ -1849,7 +1824,7 @@
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()) });
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()) });
       const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
       h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
     }
@@ -1953,8 +1928,13 @@
     S.tech.strikeAt = S.t + TECH.strikeCooldown(techLv());
     const b = battleAt(k), kill = TECH.strikeKill(techLv());
     let killed;
-    if (b) { const side = b.att === "p" ? "d" : "a"; killed = Math.max(TECH.strike.minKill, Math.round(b[side] * kill)); b[side] = Math.max(0.5, b[side] - killed); }
-    else { const g = garOf(k); killed = Math.min(Math.floor(g), Math.max(TECH.strike.minKill, Math.round(g * kill))); S.gar[k] = g - killed; }
+    if (b) { const side = b.att === "p" ? "d" : "a", before = b[side]; killed = Math.max(TECH.strike.minKill, Math.round(b[side] * kill)); b[side] = Math.max(0.5, b[side] - killed); if (side === "d") battleGuard(b, before); }
+    else { // a capital's guard is hit with its garrison, in proportion
+      const g = garOf(k), o = capitalOwner(k), gd = guardAt(k), all = g + gd;
+      killed = Math.min(Math.floor(all), Math.max(TECH.strike.minKill, Math.round(all * kill)));
+      S.gar[k] = g - (all ? (killed * g) / all : 0);
+      if (gd) S.guard[o] = gd - (killed * gd) / all;
+    }
     snd("raid");
     map.alarm(XY(k), "AIR STRIKE", 2500, { below: true });
     log(`Air strike on ${theName(k)}: about ${killed} of its troops are gone.`, "ok");
@@ -2014,8 +1994,8 @@
   const spyBoost = (o) => (spyOn(o) ? SPY.boost : 1); // World War: your armies fight harder against it
   const scout = (n, o) => (spyOn(o) ? Math.round(n) : roughly(n)); // a rival's army: exact with a ring, a guess without
   const aboutN = (n, o) => (spyOn(o) ? `${Math.round(n)}` : `about ${roughly(n)}`);
-  // your own country, named only where the game names your land anyway (never on the study map, where building means naming it)
-  const ownWord = (k) => (nameToBuild() ? "one of your countries" : COUNTRIES[k].name);
+  // your own country, named only where the game names your land anyway (never on the study map, where your own land goes unnamed)
+  const ownWord = (k) => (ownUnnamed() ? "one of your countries" : COUNTRIES[k].name);
   function spyWhyNot(o) {
     const rv = rivalOf(o);
     if (!rv || !rv.alive) return "Nobody to spy on.";
@@ -2040,7 +2020,7 @@
     if (why) return feedback(why, "bad");
     S.gold -= SPY.gold;
     spyRun = { k, owner: o, list: spyPlaces(k), i: 0 };
-    fest = null; pend = null; bonus = false; strike = null; nukeRun = null;
+    fest = null; bonus = false; strike = null; nukeRun = null;
     snd("launch");
     feedback(`Your spy is in ${rivalName(o)}'s land. Name each highlighted place around it. No hints: a wrong name gets the spy caught.`, "info");
     spyShow();
@@ -2187,10 +2167,10 @@
       if (battleAt(k) || garOf(k) < 6) continue;
       const n = Math.floor(garOf(k) * rand(0.55, 0.75));
       for (const to of rivalTargets(k, rv)) {
-        if (hostile ? !mine(to) || (to === S.homeland && S.diff === "easy") : !!S.owner[to]) continue;
+        if (hostile ? !mine(to) : !!S.owner[to]) continue;
         if (!canTry(rv, to)) continue;
         if (battleAt(to) || S.armies.some((a) => a.owner === rv.id && a.to === to)) continue;
-        const d = garOf(to);
+        const d = garOf(to) + guardAt(to); // your homeland's guard defends it too
         if (n < d) continue; // dug-in defenders: it can't win with fewer
         const route = WAR.routes(k, to, rivalCtx).find((r) => r.via === "land" || P.sea !== false);
         if (!route) continue;
@@ -2375,7 +2355,7 @@
     const w = WD.get(key), C = WD.cost;
     S.gold -= C.gold; S.supplies -= C.supplies;
     S.wonderRun = { key, at: k, order: shuffle(wonderSites(key)), i: 0 };
-    fest = null; pend = null; bonus = false; strike = null; sel = null; escAt = 0;
+    fest = null; bonus = false; strike = null; sel = null; escAt = 0;
     snd("claim");
     const stage = $("#stage"), tall = stage.clientHeight > stage.clientWidth * 1.1;
     map.fitBounds(map.boundsOf(S.wonderRun.order), { pad: 0.08, maxZoom: 5, minZoom: tall ? 1.8 : 1 });
@@ -2576,7 +2556,7 @@
     // saves from before World War are classic campaigns
     s.war = s.war === true;
     s.wonders = s.wonders || {}; s.wonderCd = s.wonderCd || {}; s.wonderRun = s.wonderRun || null;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; s.guard = s.guard || {}; }
     return s;
   }
 
@@ -2589,7 +2569,6 @@
         if (S && S.wonderRun && !event) { wonderEsc(); return; }
         if (spyRun && !event) spyStop();
         else if (fest) { fest = null; updatePanel(); feedback("Festival called off.", "info"); }
-        else if (pend) { pend = null; updatePanel(); feedback("Building called off.", "info"); }
         else if (nukeRun) { nukeRun = null; updatePanel(); feedback("Launch called off.", "info"); }
         else if (strike) { strike = null; updatePanel(); feedback("Air strike called off.", "info"); }
         else if (bonus) { bonus = false; updatePanel(); }
@@ -2658,7 +2637,7 @@
     if (mode === "campaign") save();
     mode = "practice";
     $("#players").hidden = true;
-    event = null; bonus = false; fest = null; pend = null; sel = null; clearTrouble(); warOff();
+    event = null; bonus = false; fest = null; sel = null; clearTrouble(); warOff();
     $("#alert").hidden = true;
     $("#paused-veil").hidden = true;
     document.body.classList.add("practicing");
@@ -2677,7 +2656,6 @@
   }
   function practiceShow() {
     const k = P.queue[P.idx];
-    syncAutoFill();
     ui.prompt.innerHTML = `<b>Practice:</b> place ${P.idx + 1} of ${P.queue.length}, ${P.right.length} right so far. Name the highlighted ${WATERS[k] ? "body of water" : "country"}.`;
     if (WATERS[k]) { map.setWater(k, { "data-state": "target" }); map.focusPoint(map.waterPoint(k), k === "greatlakes" || k === "stlawrence" ? 5 : k === "persiangulf" || k === "redsea" || k === "blacksea" ? 4 : 2); }
     else { map.setCountry(k, { "data-state": "target" }); map.raise(k); map.focusCountry(k, { pad: 2.2, maxZoom: 6.5 }); }
@@ -2841,15 +2819,14 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard, buildCard, autoFillButton, syncAutoFill, wasAutoFilled, clearAutoFill: () => { autoFilled = null; },
+    facCard, buildCard,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
     setMode(m) {
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       mode = m;
-      fest = null; pend = null;
-      syncAutoFill(); // hidden until a prompt asks for it again
+      fest = null;
       warOff(); // the shared world draws its own armies
       WD.clear(map); // and its own wonders
       for (const k of map.countryKeys) map.setCountry(k, { "data-mood": false });
@@ -2875,7 +2852,7 @@
     quitTraining() {
       if (!S || !S.training) return toTitle();
       S.over = true;
-      event = null; fest = null; pend = null; S.queue = []; clearTrouble();
+      event = null; fest = null; S.queue = []; clearTrouble();
       $("#alert").hidden = true;
       mode = "title";
       toTitle();
@@ -2907,6 +2884,7 @@
     // World War: the state, and ways to force things for testing
     get war() { return S && S.war ? { armies: S.armies, battles: S.battles, gar: S.gar, order, moving } : null; },
     garOf: (k) => garOf(k),
+    guardOf: (o) => guardOf(o), guardCap: (o) => guardCap(o), // capital guards: "p" or a rival id
     sources: (k) => attackSources(k),
     // send a rival army of n at country k (rival: "r0".."r3", default the first alive). It leaves from a rival country
     // with a route if there is one, else from the rival's capital straight overland; it doesn't come out of a garrison.

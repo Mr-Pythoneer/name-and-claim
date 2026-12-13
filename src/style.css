@@ -401,9 +401,6 @@ body:not(.world) #btn-ally { display: none; }
 /* solo: the AIs in the players list */
 .pl .pai { margin-left: 6px; padding: 0 3px; font: 700 9.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1px; color: var(--ink-2); border: 1px solid currentColor; border-radius: 2px; vertical-align: 1px; }
 
-/* study map: fill in a learned country's name when building */
-#btn-autofill { border-color: var(--focus); color: var(--focus); white-space: nowrap; }
-
 /* shared world: trading between players (world.js, "trading between players") */
 #trades { pointer-events: auto; background: var(--sim-panel, rgba(10, 24, 35, .9)); border: 1px solid var(--me); border-radius: 2px; padding: 8px 10px; font-size: 13px; min-width: 190px; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
 #trades .pl-h { color: var(--me-soft); }
