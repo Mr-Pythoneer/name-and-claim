@@ -242,6 +242,21 @@ the save file, so they survive a restart.
 Some school and office Wi-Fi blocks devices from reaching each other. If friends can't connect, try a phone hotspot,
 or put the same server on any host that runs Node.
 
+## Replays
+At the end of a game you can watch the whole of it again, sped up: every country changes colour as it changes hands,
+over about 25 seconds.
+- **Solo**: press **Watch the replay** on the end screen, won or lost. The replay is saved with the game. Games saved
+  before replays existed still load; their replay starts from the moment they were loaded.
+- **Shared world**: the end-of-simulation screen has **Watch the replay of simulation N**, and the title screen has
+  **Replay of the last simulation** while the server has one.
+- Controls: Play/Pause, 1x/2x/4x, a slider you can drag to any point, and Close. Space plays and pauses, Esc closes.
+  The clock shows game time in solo and the time of day in the shared world. The list beside the map shows how many
+  countries each empire holds at that moment. Nuked countries show as wasteland. Long quiet stretches (a paused
+  class) are shortened so the replay spends its time on the fighting.
+- The server records every change of hands in the current simulation, up to 20,000 (after that the replay is marked
+  as cut short). `GET /api/replay` returns the last finished simulation, `GET /api/replay?live=1` the current one so
+  far. Replays are kept in the save file and never sent in the live updates. The player is `src/replay.js`.
+
 ## Study tools
 - **Practice test**: each place lights up one at a time and you type its name. Your misses come back at the end.
 - **Atlas**: every place, coloured by how well you know it (bronze, silver, gold). Hover or tap to see names.

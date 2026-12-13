@@ -223,8 +223,8 @@ const siegeTime = (att, def, morale = E.moraleRest) =>
   Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
 // lands by owner: built once and thrown away whenever an owner changes (reads far outnumber writes)
 let landsCache = null;
-function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; }
-function dropOwner(k) { delete W.owner[k]; landsCache = null; }
+function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; replayNote(k); }
+function dropOwner(k) { delete W.owner[k]; landsCache = null; replayNote(k); }
 const landsOf = (pid) => {
   if (!landsCache) {
     landsCache = new Map();
@@ -232,6 +232,35 @@ const landsOf = (pid) => {
   }
   return (landsCache.get(pid) || []).slice();
 };
+// ---------- the replay: every change of hands in this simulation, for the timelapse at its end ----------
+// W.replay = { sim, t0, start: {country: pid|"x"}, owners: {pid: {name, color}}, events: [[ms after t0, country, pid|null|"x"]] }
+// ("x" is land wiped out by a nuke). At the end of a simulation it moves to W.lastReplay. Served by GET /api/replay.
+const REPLAY_MAX = 20000; // events; past that it stops recording and is marked cut short
+function newReplay(now) {
+  const rp = { sim: W.sim, t0: now, start: {}, owners: {}, events: [] };
+  for (const k in W.owner) { rp.start[k] = W.owner[k]; replayWho(rp, W.owner[k]); }
+  for (const k in W.nuked || {}) if (W.nuked[k]) rp.start[k] = "x";
+  return rp;
+}
+function replayWho(rp, pid) {
+  const p = W.players[pid];
+  if (p && !rp.owners[pid]) rp.owners[pid] = { name: p.name, color: p.color };
+}
+function replayNames(rp) { // players can be renamed; anyone kicked keeps the name they had
+  for (const pid in rp.owners) { const p = W.players[pid]; if (p) rp.owners[pid] = { name: p.name, color: p.color }; }
+}
+function replayNote(k) {
+  if (!W.replay) W.replay = newReplay(Date.now()); // after a wipe
+  const rp = W.replay;
+  if (rp.cut) return;
+  if (rp.events.length >= REPLAY_MAX) { rp.cut = true; return; }
+  const o = W.nuked && W.nuked[k] ? "x" : W.owner[k] || null;
+  if (o && o !== "x") replayWho(rp, o);
+  rp.events.push([Date.now() - rp.t0, k, o]);
+}
+// worlds saved before replays (or a different simulation's) start one now, from the land as it is
+if (!W.replay || W.replay.sim !== W.sim) W.replay = newReplay(Date.now());
+
 const streams = new Map(); // pid -> Set(res)
 const anon = new Set();    // spectator streams
 const online = (pid) => (streams.get(pid) || new Set()).size > 0;
@@ -289,6 +318,7 @@ function endSimulation(now) {
     .filter((a) => a.lands > 0).sort((a, b) => b.lands - a.lands).slice(0, 3);
   W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies };
   W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
+  if (W.replay) { replayNames(W.replay); W.lastReplay = { ...W.replay, t1: now }; }
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
@@ -301,6 +331,7 @@ function endSimulation(now) {
   log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
     (!names.length ? "" : names.length === 1 ? ` ${names[0]} held the most land (${top[0].lands}).` : ` ${names.slice(0, -1).join(", ")} and ${names.at(-1)} tied with ${top[0].lands}.`));
   W.sim++;
+  W.replay = newReplay(now);
   log(`Simulation ${String(W.sim).padStart(2, "0")} has begun. Every country is free.`);
 }
 
@@ -1284,7 +1315,18 @@ const server = http.createServer(async (req, res) => {
       return fs.createReadStream(PAGE).pipe(res);
     }
     if (req.method === "GET" && url.pathname === "/api/hello") {
-      return json(res, 200, { ok: true, map: MAP, war: warOn(), players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length });
+      return json(res, 200, { ok: true, map: MAP, war: warOn(), players: Object.keys(W.players).length, online: [...streams.values()].filter((s) => s.size).length, lastReplay: W.lastReplay ? W.lastReplay.sim : 0 });
+    }
+    // the replay of the last finished simulation, or with ?live=1 the current one so far (never in the stream: it's big)
+    if (req.method === "GET" && url.pathname === "/api/replay") {
+      const live = url.searchParams.get("live") === "1";
+      if (live && W.replay) replayNames(W.replay);
+      const rp = live ? W.replay && { ...W.replay, t1: Date.now() } : W.lastReplay;
+      if (!rp) return json(res, 200, { ok: false, msg: "No simulation has finished on this server yet." });
+      const text = JSON.stringify({ ok: true, live, map: MAP, replay: rp });
+      if (!/\bgzip\b/.test(req.headers["accept-encoding"] || "")) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); return res.end(text); }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-encoding": "gzip" });
+      return res.end(zlib.gzipSync(text, { level: 4 }));
     }
     if (req.method === "GET" && url.pathname === "/api/stream") {
       const p = byToken(url.searchParams.get("token"));

@@ -210,6 +210,7 @@
     $("#s-waters-t").textContent = "/" + camp.waters.size;
     $("#s-troops").parentNode.title = S.war ? "Troops: every country trains its own and keeps them there. The total of your garrisons" : "Troops: spent to claim countries";
     order = null; moving = null;
+    if (!S.replay) S.replay = freshReplay();
     warSync();
     buildJump();
     paint();
@@ -225,6 +226,31 @@
 
   const mine = (k) => S.owner[k] === "p";
   const myLands = () => Object.keys(S.owner).filter((k) => S.owner[k] === "p");
+  // ---- the replay (src/replay.js): every change of hands is noted here, with real colours so it doesn't depend on
+  // the theme. S.replay = { t0, start: {country: owner}, owners: {id: {name, color}}, events: [[t, country, owner|null|"x"]] }
+  // Saves from before replays start theirs from the moment they're loaded.
+  const repNow = new WeakMap(); // replay -> who holds what as of its last event
+  function freshReplay() {
+    const rp = { t0: Math.round(S.t * 10) / 10, start: {}, owners: {}, events: [] };
+    for (const k in S.owner) { rp.start[k] = S.owner[k]; repWho(rp, S.owner[k]); }
+    for (const k in S.nuked || {}) if (S.nuked[k]) rp.start[k] = "x";
+    return rp;
+  }
+  function repWho(rp, o) {
+    if (o && o !== "x" && !rp.owners[o]) rp.owners[o] = { name: o === "p" ? "You" : rivalName(o), color: cssColor(o) || "#888" };
+  }
+  function note(k) {
+    const rp = S && S.replay;
+    if (!rp) return;
+    let cur = repNow.get(rp);
+    if (!cur) { cur = { ...rp.start }; for (const [, key, o] of rp.events) cur[key] = o; repNow.set(rp, cur); }
+    const o = nukedAt(k) ? "x" : S.owner[k] || null;
+    if ((cur[k] || null) === o) return;
+    cur[k] = o;
+    repWho(rp, o);
+    rp.events.push([Math.round(S.t * 10) / 10, k, o]);
+  }
+  let lastRun = null; // the replay of the campaign that just ended (its save is gone by then)
   const facOf = (k) => S.fac[k] || {};
   const lvOf = (k, type) => ECON.levelOf(facOf(k), type);
   const countFac = (type) => myLands().filter((k) => lvOf(k, type)).length;
@@ -756,7 +782,7 @@
     S.troops -= cost;
     S.supplies = Math.max(0, S.supplies - sup);
     S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
-    S.owner[k] = "p";
+    S.owner[k] = "p"; note(k);
     S.stats.claimed++;
     snd("claim");
     map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
@@ -927,8 +953,8 @@
     } else {
       delete S.fac[k];
       delete S.happy[k];
-      if (ev.kind === "invasion") { S.owner[k] = ev.rival; addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
-      else { delete S.owner[k]; if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
+      if (ev.kind === "invasion") { S.owner[k] = ev.rival; note(k); addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
+      else { delete S.owner[k]; note(k); if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
       S.stats.lost++;
       if (S.homeland === k) S.homeland = null;
     }
@@ -987,6 +1013,7 @@
     if (S.training) { // one rival sitting to the north that never moves on its own
       S.owner.sudan = "r0"; S.owner.egypt = "r0";
       S.rivals = [{ id: "r0", ai: "drill", name: window.AI_DRILL.name, know: null, start: "sudan", alive: true, nextMove: 1e9, nextAttack: 1e9 }];
+      note("sudan"); note("egypt");
       return;
     }
     const n = CAMPAIGNS[S.campaign].rivals;
@@ -1020,6 +1047,7 @@
       const wake = S.t + (P.wake || 0);
       S.rivals.push({ id, ai: ai.key, name: ai.name, know, start: k, alive: true, grudge: false, wake,
         nextMove: wake + D.rivalMove * P.speed * rand(0.7, 1.3), nextAttack: wake + 150 * Math.min(1, P.attack || 1) + D.rivalAttack * rand(0.6, 1.2) });
+      note(k); if (first) note(first);
       log(`${ai.name} (AI) joined. ${ai.blurb}`);
       if (ai.joinNote) snd("raid");
     }
@@ -1082,7 +1110,7 @@
     if (!cands.length) return;
     const k = pickWeighted(r, cands);
     if (!aiNames(r, k)) return;
-    S.owner[k] = r.id;
+    S.owner[k] = r.id; note(k);
     if (sel && sel.key === k) sel = null;
     map.ping(map.centroid(k), "", "rival-" + r.id, 1600);
     paint(); updatePanel();
@@ -1397,7 +1425,7 @@
     paint(); updatePanel(); save();
   }
   function takeCountry(k, who, prev) {
-    S.owner[k] = who;
+    S.owner[k] = who; note(k);
     if (who === "p") {
       S.stats.claimed++;
       S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
@@ -1843,7 +1871,7 @@
     S.gold -= TECH.nuke.gold; S.supplies -= TECH.nuke.supplies;
     S.tech.nukeAt = S.t + TECH.nuke.cooldown;
     S.nuked[k] = true;
-    delete S.owner[k]; delete S.fac[k]; S.gar[k] = 0;
+    delete S.owner[k]; delete S.fac[k]; S.gar[k] = 0; note(k);
     const lost = S.armies.filter((a) => a.to === k);
     S.armies = S.armies.filter((a) => a.to !== k);
     S.battles = S.battles.filter((b) => b.country !== k);
@@ -2017,7 +2045,8 @@
       <div><dt>Waters charted</dt><dd>${st.charted}</dd></div>
       <div><dt>Invasions held</dt><dd>${st.defended}</dd></div>
       <div><dt>Lands lost</dt><dd>${st.lost}</dd></div></dl>`;
-    $("#end-btns").innerHTML = `<button class="primary" data-go="title">New campaign</button><button data-go="practice">Practice test</button><button class="ghost" data-go="atlas">Atlas</button>`;
+    lastRun = S.replay ? { rep: S.replay, t1: S.t, area: [...camp.countries], title: `Replay: ${CAMPAIGNS[S.campaign].name}, ${DIFF[S.diff].name}${S.war ? ", World War" : ""}` } : null;
+    $("#end-btns").innerHTML = `<button class="primary" data-go="title">New campaign</button>${lastRun && window.Replay ? `<button data-go="replay">Watch the replay</button>` : ""}<button data-go="practice">Practice test</button><button class="ghost" data-go="atlas">Atlas</button>`;
     mode = "title";
     warOff();
     show("scr-end");
@@ -2346,6 +2375,10 @@
     if (go === "practice") { document.body.classList.remove("practicing"); mode = "title"; show("scr-practice"); }
     if (go === "atlas") { atlasReturn = "scr-end"; openAtlas(); }
     if (go === "retry") startPractice(JSON.parse($("#end-btns").dataset.retry || "[]"));
+    if (go === "replay" && lastRun && window.Replay) {
+      window.Replay.open(lastRun.rep, { clock: "game", t1: lastRun.t1, area: lastRun.area, title: lastRun.title,
+        note: lastRun.rep.t0 > 0 ? "This game was saved before replays were recorded, so it starts from when the game was loaded." : "" });
+    }
   });
 
   // shared pieces for world.js (multiplayer)
