@@ -1,0 +1,109 @@
+/* Study modes from src/study.js: Find it on the map, and the Blank map test (on screen and printed). */
+
+/* ---------- Find it on the map: no answer box, only Skip ---------- */
+body.finding #answer, body.finding #btn-go, body.finding #btn-hint, body.finding #btn-autofill, body.finding #btn-atlas { display: none !important; }
+body.finding #answer-form { justify-content: flex-end; }
+#prompt .find-name { font-size: 17px; }
+#prompt .find-n { margin-left: 8px; font-size: 12.5px; color: var(--sim-3, var(--ink-3)); font-family: var(--mono, inherit); white-space: nowrap; }
+
+/* ---------- Blank map test on screen (the amber monitor) ---------- */
+.blank { width: min(1320px, 100%); margin-top: 1vh; }
+.blank-head { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.blank-head h2 { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+#blank-score { flex: 1 1 320px; margin: 0; }
+#blank-score.score { font-size: 18px; font-weight: 700; color: var(--crt, var(--ink)); }
+.blank-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.blank-body { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(240px, 1fr); gap: 14px; align-items: start; }
+.blank-mapbox { position: relative; }
+#blank-map { width: 100%; height: auto; aspect-ratio: 1000 / 520; display: block; border: 1px solid var(--crt-3, var(--line)); background: #070401;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#blank-map:active { cursor: grabbing; }
+.blank-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.screen .blank-zoom button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; background: rgba(12, 8, 3, .9); }
+
+#blank-map .sea { fill: #0d0802; stroke: var(--crt-3); }
+#blank-map .grat { stroke: rgba(255, 178, 56, .07); }
+#blank-map .wild, #blank-map [data-state="out"].land { fill: #1b1206; fill-opacity: 1; stroke: #0d0802; }
+#blank-map .land { fill: #4a3a22; fill-opacity: 1; stroke: #0d0802; }
+#blank-map .ring { stroke: #8a6a3a; }
+#blank-map [data-state="done-ok"].land { fill: #3d6b3f; }
+#blank-map [data-state="done-miss"].land { fill: #7a3324; }
+#blank-map [data-state="done-ok"].ring { stroke: var(--good); }
+#blank-map [data-state="done-miss"].ring { stroke: var(--bad); }
+#blank-map [data-sel].land { fill: #9c6a1c; fill-opacity: 1; stroke: #ffd27a; stroke-width: 1.2; animation: none; filter: none; }
+#blank-map [data-sel].ring { stroke: #ffd27a; stroke-width: 2.4; animation: none; }
+
+#blank-map .bl-pt { cursor: pointer; }
+#blank-map .bl-pt rect { fill: #140c00; stroke: var(--crt); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+#blank-map .bl-pt text { font: 700 12px var(--mono); fill: var(--crt); text-shadow: none; pointer-events: none; }
+#blank-map .bl-pt.water-pt rect { fill: #04121a; stroke: var(--sim, #5cd3ea); }
+#blank-map .bl-pt.water-pt text { fill: var(--sim, #5cd3ea); }
+#blank-map .bl-pt.ok rect { stroke: var(--good); } #blank-map .bl-pt.ok text { fill: var(--good); }
+#blank-map .bl-pt.miss rect { stroke: var(--bad); } #blank-map .bl-pt.miss text { fill: var(--bad); }
+#blank-map .bl-pt.on rect { fill: #ffe7b0; stroke: #140c00; stroke-width: 1.5px; }
+#blank-map .bl-pt.on text { fill: #140c00; }
+
+#blank-sheet { max-height: calc(100vh - 170px); overflow: auto; padding: 2px 6px 2px 0; }
+.bl-row { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 2px 0; }
+.bl-n { text-align: right; color: var(--crt-2, var(--ink-2)); text-shadow: none; cursor: pointer; }
+.screen .bl-row input { width: 100%; min-width: 0; padding: 5px 8px; font-size: 15px !important; }
+.bl-res { grid-column: 2; font-size: 12.5px; text-shadow: none; }
+.bl-res:empty { display: none; }
+.bl-row.ok .bl-n, .bl-row.ok .bl-res { color: var(--good); }
+.bl-row.miss .bl-n, .bl-row.miss .bl-res { color: var(--bad); }
+.screen .bl-row.ok input { border-color: var(--good) !important; }
+.screen .bl-row.miss input { border-color: var(--bad) !important; }
+
+.blank-print { display: none; }
+
+@media (max-width: 760px) {
+  .blank-body { grid-template-columns: 1fr; }
+  #blank-map { aspect-ratio: 1000 / 640; }
+  #blank-sheet { max-height: none; overflow: visible; }
+  #prompt .find-n { display: block; margin: 2px 0 0; }
+}
+
+/* ---------- Blank map test on paper: page 1 map + empty answer lines, page 2 the answer key ---------- */
+@media print {
+  @page { margin: 10mm; }
+  html.blank-open { color-scheme: light; } /* a dark scheme paints the page margins dark */
+  html.blank-open, body.blank-open { background: #fff !important; height: auto !important; overflow: visible !important; }
+  body.blank-open > :not(#scr-blank) { display: none !important; }
+  body.blank-open #scr-blank { position: static; display: block; padding: 0; overflow: visible; background: #fff; color: #000;
+    text-shadow: none; font: 10.5pt/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif; animation: none; transform: none; filter: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none; }
+  body.blank-open #scr-blank::before, body.blank-open #scr-blank::after { display: none; }
+  #scr-blank .blank { width: auto; margin: 0; }
+  #scr-blank .blank-head, #scr-blank .blank-body { display: none; }
+  #scr-blank .blank-print { display: block; color: #000; }
+  .bp-top { display: flex; gap: 10mm; align-items: baseline; margin-bottom: 3mm; font-size: 11pt; }
+  .bp-top b { font-size: 14pt; margin-right: auto; color: #000; text-shadow: none; }
+  #blank-print-map { width: 100%; height: auto; max-height: 122mm; display: block; border: .6pt solid #000; break-inside: avoid; }
+  .bp-map .sea { fill: #fff; stroke: #000; stroke-width: .8px; }
+  .bp-map .grat { display: none; }
+  .bp-map .wild, .bp-map [data-state="out"].land { fill: #f2f2f2; fill-opacity: 1; stroke: #9a9a9a; stroke-width: .4px; }
+  .bp-map .land { fill: #d9d9d9; fill-opacity: 1; stroke: #000; stroke-width: .45px; filter: none; transition: none; }
+  .bp-map .ring { fill: none; stroke: #000; stroke-width: .6px; }
+  .bp-map .bp-leaders line { stroke: #000; stroke-width: .5px; vector-effect: non-scaling-stroke; }
+  .bp-map .bp-leaders circle { fill: #000; }
+  .bp-map .bl-pt rect { fill: #fff; stroke: #000; stroke-width: .7px; vector-effect: non-scaling-stroke; }
+  .bp-map .bl-pt text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; fill: #000; text-shadow: none; }
+  .bp-map .bl-pt.water-pt text { font-style: italic; }
+  .bp-map .bp-area rect { fill: none; stroke: #000; stroke-width: .8px; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+  .bp-map .bp-area text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 700; fill: #000; }
+  .bp-below { margin-top: 3mm; }
+  .bp-below.beside { display: flex; align-items: flex-start; gap: 5mm; }
+  .bp-below.beside .bp-lines { flex: 1; min-width: 0; margin-top: 0; }
+  .bp-insets { display: flex; gap: 4mm; break-inside: avoid; }
+  .bp-insets:not(:empty) { margin-bottom: 3mm; }
+  .bp-inset { position: relative; flex: none; }
+  .bp-inset svg { display: block; border: .6pt solid #000; }
+  .bp-inset > b { position: absolute; left: 0; top: 0; padding: .3mm 1.2mm; background: #fff; border: .6pt solid #000; font-size: 9pt; color: #000; text-shadow: none; }
+  .bp-lines { margin: 3mm 0 0; padding: 0 0 0 7mm; column-gap: 6mm; font-size: 10pt; }
+  .bp-lines li { height: 5.4mm; border-bottom: .5pt solid #000; break-inside: avoid; }
+  .bp-lines li::marker { font-weight: 700; }
+  .bp-key { break-before: page; }
+  .bp-key ol { margin: 2mm 0 0; padding-left: 7mm; column-gap: 8mm; font-size: 10.5pt; line-height: 1.55; }
+  .bp-key ol[data-cols="2"] { columns: 2; } .bp-key ol[data-cols="3"] { columns: 3; }
+  .bp-key li { break-inside: avoid; }
+}

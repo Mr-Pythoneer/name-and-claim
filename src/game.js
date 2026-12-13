@@ -404,7 +404,10 @@
     sel = null; bonus = false; fest = null; pend = null; moving = null;
     paint(); updatePanel();
   }
+  // Find it on the map (src/study.js) takes every map click while it runs
+  const studyClick = (type, k) => window.Study && window.Study.click(type, k);
   function onCountryClick(k, e) {
+    if (mode === "find") return studyClick("country", k);
     if (mode === "world") return WM().onCountry(k, e);
     if (mode === "practice") return;
     if (mode !== "campaign" || S.over) return;
@@ -424,11 +427,13 @@
     select("country", k);
   }
   function onWaterClick(k) {
+    if (mode === "find") return studyClick("water", k);
     if (mode === "world") return WM().onWater(k);
     if (mode !== "campaign" || S.over || !camp.waters.has(k)) return;
     select("water", k);
   }
   function onWildClick(listedElsewhere) {
+    if (mode === "find") return studyClick("wild");
     if (mode === "world") return WM().onWild();
     if (mode !== "campaign") return;
     sel = null; paint(); updatePanel();
@@ -2370,6 +2375,15 @@
       if (mode === "campaign" && S && !S.over) { save(); setPaused(true); }
       newCampaign("training", "easy");
       feedback("Training: follow the Simulation 00 box.", "info");
+    },
+    // study modes in src/study.js ("find"): the same clean slate the practice test starts from
+    practiceItems,
+    studyMode(m) {
+      if (mode === "world") WM().leave();
+      this.setMode(m);
+      event = null; bonus = false; sel = null; clearTrouble();
+      $("#players").hidden = true;
+      ui.panel.hidden = true;
     },
     quitTraining() {
       if (!S || !S.training) return toTitle();

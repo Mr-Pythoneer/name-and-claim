@@ -244,6 +244,13 @@ or put the same server on any host that runs Node.
 
 ## Study tools
 - **Practice test**: each place lights up one at a time and you type its name. Your misses come back at the end.
+- **Find it on the map**: the reverse. You get a name and click the place yourself; the map doesn't move to it, so pan,
+  zoom or use the region buttons. A wrong click shows what you clicked and where the right place is, and that place comes
+  back once at the end. It keeps its own record for its weak spots and doesn't change Atlas medals (`src/study.js`).
+- **Blank map test**: like the printed test. A plain map with numbers on it and a numbered answer sheet; click a number
+  to go to its line, zoom in where numbers crowd. Hand it in to mark every line at once (small typos pass with a
+  spelling note) and the results go into the Atlas. Print gives a black-on-white copy: the numbered map and empty
+  answer lines on page 1, with close-ups of crowded areas like Europe, and the answer key on page 2.
 - **Atlas**: every place, coloured by how well you know it (bronze, silver, gold). Hover or tap to see names.
 - Answers ignore case and accents, allow small typos and accept common alternatives (USA / United States, UK / Britain, DRC, Czech Republic…).
   Typing a different real place (Niger for Nigeria) is never accepted, and the map shows you where that place actually is.
