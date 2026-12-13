@@ -29,12 +29,13 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/spies.js", "src/data/wonders.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
 const WAR = D.WAR;
 const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
+const WONDERS = D.WONDERS; // regional wonders (src/data/wonders.js, shared with the page)
 const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
@@ -86,7 +87,7 @@ const endAt = () => Math.ceil((TOTAL - Object.keys((typeof W !== "undefined" && 
 const FAC = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: E.buildings.factory.cost, plaza: E.buildings.plaza.cost, airfield: WAR.airfield.cost, depot: WAR.depot.cost }; // airfield, depot: World War only
 
 const claimCost = (pid) => 6 + Math.floor(landsOf(pid).length * 1.1);
-const chartCost = (pid) => 15 + 5 * (W.charted[pid] || []).length;
+const chartCost = (pid) => (wfx(pid).freeChart ? 0 : 15 + 5 * (W.charted[pid] || []).length); // free with the Southern Lighthouse
 const lvOf = (k, type) => E.levelOf(W.fac[k], type);
 // cost of the next level of a building in country k (level 1 = building it); more of the same elsewhere costs more
 const facCost = (pid, type, k) => {
@@ -110,9 +111,9 @@ function rates(pid) {
     land += y.supplies * m;
   }
   const factories = lands.reduce((a, k) => a + lvOf(k, "factory"), 0); // levels, not buildings
-  const im = W.admin.income ?? 1;
-  // in World War each country trains its own troops (warGrowth already includes the income setting)
-  return { gold: gold * im, troops: warOn() ? warRate(lands) : troops * im, supplies: E.baseSupplies + land + E.factorySupplies * factories - E.upkeep * lands.length };
+  const im = W.admin.income ?? 1, fx = wfx(pid); // fx: the wonders they hold
+  // in World War each country trains its own troops (warGrowth already includes the income setting and the Sun Citadel)
+  return { gold: gold * im * fx.gold, troops: warOn() ? warRate(lands) : troops * im * fx.troops, supplies: (E.baseSupplies + land + E.factorySupplies * factories) * fx.supplies - E.upkeep * lands.length };
 }
 const adminCap = (pid) => E.adminCap(landsOf(pid).reduce((a, k) => a + E.officeAdmin(lvOf(k, "office")), 0));
 const overBy = (pid) => Math.max(0, landsOf(pid).length - adminCap(pid));
@@ -157,6 +158,7 @@ function setMap(name) {
   for (const c of Object.values(W.clashes)) if (!PLACES_OK(c)) { delete W.clashes[c.id]; retreat(c.att, c.a, c.armyA.from); retreat(c.def, c.d, c.armyB.from); }
   for (const p of Object.values(W.players)) if (p.home && !COUNTRIES[p.home]) p.home = landsOf(p.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
   for (const v of Object.values(W.sieges)) if (!COUNTRIES[v.country]) delete W.sieges[v.country];
+  for (const w in W.wonders || {}) if (!COUNTRIES[W.wonders[w].at]) delete W.wonders[w];
   landsCache = null;
   return freed;
 }
@@ -166,6 +168,7 @@ const bumpMorale = (p, what) => { if (p) p.morale = E.clampMorale((p.morale ?? E
 function blankWorld() {
   return { v: 1, sim: 1, doom: null, lastEnd: null, history: [], alliances: {}, invites: {}, truces: {}, happy: {}, revolts: {}, festCool: {}, revoltCool: {}, players: {}, owner: {}, garrison: {}, fac: {}, charted: {}, sieges: {}, changed: {}, log: [], created: Date.now(),
     nuked: {}, // countries wiped off the map by a nuke: nobody can hold them until the next simulation
+    wonders: {}, // regional wonders built this simulation (src/data/wonders.js)
     armies: {}, battles: {}, clashes: {}, // World War: armies on the move (id -> army), battles (country -> battle), clashes (id -> two armies that met)
     admin: { paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
@@ -301,7 +304,7 @@ function freeLands(pid) {
   delete W.charted[pid];
 }
 function freshStart(p) {
-  Object.assign(p, { gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0 });
+  Object.assign(p, { gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0, wonderRun: null, wonderCd: {}, libClock: 0 });
   for (const k in misses) if (k.startsWith(p.id + ":")) delete misses[k];
   for (const k in cooldown) if (k.startsWith(p.id + ":")) delete cooldown[k];
 }
@@ -323,6 +326,7 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
+  W.wonders = {}; // every wonder can be built again
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {};
@@ -378,7 +382,7 @@ const ARMY_MAX = 12; // armies one player can have on the move at once
 const VIA = { land: "by land", sea: "by sea", air: "by air" };
 // a country trains troops up to this many: bigger countries and more Barracks hold more (armies can bring more)
 const warCap = () => Infinity; // no ceiling: every country keeps training (Barracks train faster)
-const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) *
+const warGrowth = (k) => WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) * wfx(W.owner[k]).troops *
   (W.players[W.owner[k]] ? TECH.growMult(techOf(W.players[W.owner[k]]).lv) : 1); // Conscription research
 const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
 const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
@@ -586,8 +590,9 @@ function startResearch(p, key) {
   if (p.gold < c.gold) return { ok: false, msg: `Needs ${c.gold} gold.` };
   if (p.supplies < c.supplies) return { ok: false, msg: `Needs ${c.supplies} supplies.` };
   W.garrison[home] -= c.troops; p.gold -= c.gold; p.supplies -= c.supplies;
-  T.busy = { key, until: Date.now() + c.secs * 1000, secs: c.secs };
-  return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${c.secs} s.` };
+  const secs = WONDERS.researchSecs(c.secs, wondersOf(p.id)); // faster with the Great Library
+  T.busy = { key, until: Date.now() + secs * 1000, secs };
+  return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${secs} s.` };
 }
 function techTick() {
   let changed = false;
@@ -687,11 +692,117 @@ function nukeName(p, answer) {
 }
 function detonate(k) {
   W.nuked[k] = true;
+  wonderNuked(k);
   dropOwner(k);
   for (const o of [W.garrison, W.fac, W.happy, W.revolts, W.festCool, W.revoltCool, W.sieges]) delete o[k];
   delete W.battles[k];
   for (const a of Object.values(W.armies)) if (a.to === k) delete W.armies[a.id]; // armies on their way there go with it
   W.changed[k] = Date.now();
+}
+
+// ---------- regional wonders (rules in src/data/wonders.js, shared with the page) ----------
+// W.wonders: key -> { at, by, holder, built } once built. It belongs to the country `at`, so whoever holds that
+// country gets its bonus (captured, rebellion, handed over). { gone: true, at } once nuked. Reset each simulation.
+// A challenge under way is p.wonderRun { key, at, order, i, last }: the server owns the order and checks each name,
+// like the nuke's launch codes. One run per wonder at a time; p.wonderCd: key -> ms when it can be tried again.
+let studySet = null;
+const onStudy = (k) => (studySet || (studySet = new Set(D.STUDY_DATA.COUNTRY_ROWS.map((r) => r[0])))).has(k);
+const regionName = (r) => (D.REGIONS.find((x) => x.key === r) || {}).name || r;
+const wonderSites = (key) => WONDERS.sites(key, Object.keys(COUNTRIES), (k) => COUNTRIES[k].region, onStudy);
+const wonderAt = (key) => { const w = W.wonders && W.wonders[key]; return w && !w.gone && COUNTRIES[w.at] ? w.at : null; };
+const wondersOf = (pid) => (pid ? WONDERS.list.filter((w) => { const at = wonderAt(w.key); return at && W.owner[at] === pid; }).map((w) => w.key) : []);
+const wfx = (pid) => WONDERS.effects(wondersOf(pid)); // the shared world has hint tokens, so the Great Library makes them
+const wonderBusy = (key) => Object.values(W.players).find((q) => q.wonderRun && q.wonderRun.key === key) || null;
+function wonderWhyNot(p, key, k) {
+  const w = WONDERS.get(key), C = WONDERS.cost;
+  if (!w) return "Unknown wonder.";
+  const sites = wonderSites(key);
+  if (!sites.length) return "There's no wonder to build on this map.";
+  const s = W.wonders[key];
+  if (s) return s.gone ? `The ${w.name} was destroyed this simulation.` : `The ${w.name} is already built.`;
+  if (p.wonderRun) return `Finish the ${WONDERS.get(p.wonderRun.key).name} first.`;
+  const other = wonderBusy(key);
+  if (other) return `${other.name} is building the ${w.name} right now.`;
+  const list = MAP === "full" ? " on the study list" : "";
+  if (W.owner[k] !== p.id || !sites.includes(k)) return `Build it in one of your countries in ${regionName(w.region)}${list}.`;
+  const held = sites.filter((c) => W.owner[c] === p.id).length;
+  if (held < w.need) return `Hold ${w.need} countries in ${regionName(w.region)}${list} first. You hold ${held}.`;
+  const cd = ((p.wonderCd || {})[key] || 0) - Date.now();
+  if (cd > 0) return `The builders are regrouping. Try again in ${Math.ceil(cd / 1000)} s.`;
+  if (p.gold < C.gold) return `Needs ${C.gold} gold.`;
+  if (p.supplies < C.supplies) return `Needs ${C.supplies} supplies.`;
+  return null;
+}
+function wonderStart(p, key, k) {
+  if (spies().runs[p.id]) return { ok: false, msg: "Your spy is still at work. Finish that first." };
+  const why = wonderWhyNot(p, key, k);
+  if (why) return { ok: false, msg: why };
+  const w = WONDERS.get(key), C = WONDERS.cost, order = wonderSites(key);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  p.gold -= C.gold; p.supplies -= C.supplies;
+  p.wonderRun = { key, at: k, order, i: 0, started: Date.now(), last: Date.now() };
+  return { ok: true, msg: `Building the ${w.name}: name each highlighted country. One wrong name ends it.`, wonder: key };
+}
+// a wrong name or giving up: half the cost back, and a minute before the next try
+function wonderFailed(p, prefix) {
+  const run = p.wonderRun, w = WONDERS.get(run.key), C = WONDERS.cost;
+  const back = { gold: Math.floor(C.gold * WONDERS.keep), supplies: Math.floor(C.supplies * WONDERS.keep) };
+  p.wonderRun = null;
+  p.gold += back.gold; p.supplies += back.supplies;
+  (p.wonderCd = p.wonderCd || {})[run.key] = Date.now() + WONDERS.retry * 1000;
+  return { ok: false, msg: `${prefix}The ${w.name} wasn't built. ${back.gold} gold and ${back.supplies} supplies came back. Try again in ${WONDERS.retry} s.`, wonderEnd: true };
+}
+// the country it was going up in was lost: the work stops and the whole cost comes back
+function wonderLost(p) {
+  const run = p.wonderRun, w = WONDERS.get(run.key);
+  p.wonderRun = null;
+  p.gold += WONDERS.cost.gold; p.supplies += WONDERS.cost.supplies;
+  return { ok: false, msg: `You lost the country the ${w.name} was going up in. The work stopped and the cost came back.`, wonderEnd: true };
+}
+function wonderName(p, answer) {
+  const run = p.wonderRun;
+  if (!run) return { ok: false, msg: "No wonder is under way." };
+  if (W.owner[run.at] !== p.id) return wonderLost(p);
+  const w = WONDERS.get(run.key), k = run.order[run.i];
+  const res = Answer.check(INDEX, answer, k);
+  run.last = Date.now();
+  if (!res.ok) {
+    bumpMorale(p, "wrong");
+    return { ...wonderFailed(p, `It was ${COUNTRIES[k].name}. `), grade: graded(k, res), reveal: COUNTRIES[k].name, revealKey: k };
+  }
+  run.i++;
+  if (run.i < run.order.length) return { ok: true, msg: `${COUNTRIES[k].name}. ${run.i} of ${run.order.length}.`, grade: graded(k, res), count: run.i, next: run.order[run.i] };
+  p.wonderRun = null;
+  W.wonders[run.key] = { at: run.at, by: p.id, holder: p.id, built: Date.now() };
+  bumpMorale(p, "right");
+  log(`${p.name} built the ${w.name}.`);
+  broadcastSoon(); save();
+  return { ok: true, msg: `The ${w.name} is built. ${WONDERS.effectText(run.key, { war: warOn() })}.`, grade: graded(k, res), built: run.key };
+}
+// once a second: runs whose country was lost end, a run left by someone who went offline ends after 2 minutes,
+// and a wonder that changed hands with its country is announced
+function wonderTick(now) {
+  for (const p of Object.values(W.players)) {
+    const run = p.wonderRun;
+    if (!run) continue;
+    if (W.owner[run.at] !== p.id || !COUNTRIES[run.at]) wonderLost(p);
+    else if (!online(p.id) && now - (run.last || 0) > 120e3) wonderFailed(p, "");
+  }
+  for (const w of WONDERS.list) {
+    const s = W.wonders[w.key];
+    if (!s || s.gone) continue;
+    const o = W.owner[s.at] || null;
+    if (o === (s.holder || null)) continue;
+    s.holder = o;
+    log(o && W.players[o] ? `${W.players[o].name} holds the ${w.name} now.` : `The ${w.name} stands in unclaimed land now.`);
+  }
+}
+function wonderNuked(k) {
+  for (const w of WONDERS.list) {
+    if (wonderAt(w.key) !== k) continue;
+    W.wonders[w.key] = { gone: true, at: k };
+    log(`The ${w.name} was destroyed.`);
+  }
 }
 
 // rally your side of a clash by naming the place it's fought over (the sea, or the nearest country)
@@ -832,6 +943,9 @@ const moves = {
   nukeStart(p, { country, silver }) { return nukeStart(p, country, silver); },
   nukeName(p, { answer }) { return nukeName(p, answer); },
   nukeStop(p) { if (p.tech) p.tech.run = null; return { ok: true, msg: "Launch called off." }; },
+  wonderStart(p, { wonder, country }) { return wonderStart(p, wonder, country); },
+  wonderName(p, { answer }) { return wonderName(p, answer); },
+  wonderStop(p) { return p.wonderRun ? wonderFailed(p, "You gave up. ") : { ok: false, msg: "No wonder is under way." }; },
 
   claim(p, { country, answer }) {
     if (warOn()) return { ok: false, msg: WAR_CLAIM };
@@ -1101,6 +1215,7 @@ const moves = {
   hint(p, { key }) {
     if (!PLACES[key]) return { ok: false, msg: "Select something to name first." };
     if (p.hints <= 0) return { ok: false, msg: "No hint tokens. A Map Office makes them." };
+    if (p.wonderRun && p.wonderRun.order[p.wonderRun.i] === key) return { ok: false, msg: "No hints while you build a wonder." };
     p.hints--;
     const n = PLACES[key].name;
     return { ok: true, msg: "Hint: " + n.split("").map((ch, i) => (i === 0 ? ch : /[a-z]/i.test(ch) ? "_" : ch === " " ? "  " : ch)).join(" ") + `  (${n.replace(/[^a-z]/gi, "").length})`, assisted: key };
@@ -1138,6 +1253,7 @@ function spyStart(p, country) {
   const S = spies(), now = Date.now();
   if (!landsOf(p.id).length) return { ok: false, msg: "Found your empire first." };
   if (!COUNTRIES[country]) return { ok: false, msg: "Pick a country." };
+  if (p.wonderRun) return { ok: false, msg: `Finish the ${WONDERS.get(p.wonderRun.key).name} first.` };
   const o = W.owner[country], q = W.players[o];
   if (!q) return { ok: false, msg: "Spies only go into land another player holds." };
   if (o === p.id) return { ok: false, msg: "That's your own land." };
@@ -1194,7 +1310,7 @@ const TRADE_MAX = 1e7;
 const TRADE_RES = ["gold", "troops", "supplies"];
 const trades = () => W.trades || (W.trades = {});
 const tradeTime = () => (TRADE_MS >= 120e3 ? `${TRADE_MS / 60e3} minutes` : `${TRADE_MS / 1000} seconds`);
-const regionName = (k) => ((D.REGIONS || []).find((r) => r.key === (COUNTRIES[k] || {}).region) || {}).name || "the world";
+const countryRegion = (k) => ((D.REGIONS || []).find((r) => r.key === (COUNTRIES[k] || {}).region) || {}).name || "the world";
 // one side of an offer from the page: { gold, troops, supplies, country }, every amount a whole number from 0
 function tradeSide(raw) {
   const r = raw && typeof raw === "object" ? raw : {}, s = {};
@@ -1213,7 +1329,7 @@ function tradeSide(raw) {
 // "50 gold, 1 troop and a country in Europe"
 function tradeWords(s) {
   const bits = TRADE_RES.filter((x) => s[x]).map((x) => `${s[x]} ${x === "troops" && s[x] === 1 ? "troop" : x}`);
-  if (s.country) bits.push(`a country in ${regionName(s.country)}`);
+  if (s.country) bits.push(`a country in ${countryRegion(s.country)}`);
   return !bits.length ? "nothing" : bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(", ")} and ${bits[bits.length - 1]}`;
 }
 // "You gave 50 gold. You got a country in Europe." out: what this player hands over, inn: what they receive
@@ -1393,10 +1509,10 @@ setInterval(() => {
     p.supplies = Math.max(0, Math.min(E.supplyCap, p.supplies + r.supplies * dt * f));
     p.morale = E.clampMorale(p.morale + Math.sign(E.moraleRest - p.morale) * Math.min(Math.abs(E.moraleRest - p.morale), E.moraleDrift * dt));
     if (on) { // moods only move while you're here to see them
-      const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home), weak = capitalWeak(p);
+      const short = p.supplies <= 0 && r.supplies < 0, over = overBy(p.id), hops = hopsFrom(p.home), weak = capitalWeak(p), lift = wfx(p.id).happy;
       let revolting = Object.values(W.revolts).some((v) => v.owner === p.id);
       for (const k of landsOf(p.id)) {
-        const t = E.target({ plaza: lvOf(k, "plaza"), hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak });
+        const t = Math.min(100, E.target({ plaza: lvOf(k, "plaza"), hops: p.home ? E.hopsOf(hops, k) : 6, over, short, weak }) + lift);
         const h = happyOf(k);
         W.happy[k] = h + Math.sign(t - h) * Math.min(Math.abs(t - h), E.happyDrift * dt);
         if (!revolting && !W.admin.noRebels && k !== p.home && W.happy[k] < E.revoltBelow && !W.sieges[k] && !W.battles[k] && (W.revoltCool[k] || 0) < now) {
@@ -1427,7 +1543,13 @@ setInterval(() => {
       p.hintClock = (p.hintClock || 0) + dt * offices * f;
       if (p.hintClock >= R.officeEverySec) { p.hintClock -= R.officeEverySec; p.hints++; }
     }
+    const lib = wfx(p.id).hintEvery; // the Great Library
+    if (lib && p.hints < R.hintMax) {
+      p.libClock = (p.libClock || 0) + dt * f;
+      if (p.libClock >= lib) { p.libClock -= lib; p.hints++; }
+    }
   }
+  wonderTick(now);
   for (const s of Object.values(W.sieges)) {
     if (now < s.ends) continue;
     delete W.sieges[s.country];
@@ -1497,6 +1619,8 @@ function publicState() {
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL, map: MAP,
     owner: W.owner, garrison: Object.fromEntries(Object.entries(W.garrison).map(([k, g]) => [k, Math.floor(g)])), fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8), nuked: Object.keys(W.nuked),
+    wonders: Object.fromEntries(Object.entries(W.wonders || {}).map(([key, w]) => [key, w.gone ? { gone: true } : { at: w.at }])),
+    wonderBusy: WONDERS.list.filter((w) => wonderBusy(w.key)).map((w) => w.key), // challenges under way
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
     // World War: times in seconds on the server's clock (now / 1000)
@@ -1520,6 +1644,9 @@ function privateState(pid) {
     rates: rates(pid), supplies: Math.floor(p.supplies), supplyRate: rates(pid).supplies, morale: Math.round(p.morale), costMult: E.costMult(p.morale),
     adminCap: adminCap(pid), capitalNeed: capitalNeed(p), capitalWeak: capitalWeak(p), claimSupplies: [E.claimSupplies(landsOf(pid).length, false), E.claimSupplies(landsOf(pid).length, true)],
     festCost: E.festivalCost(landsOf(pid).length),
+    wonders: wondersOf(pid), // the wonders they hold (their bonuses are already in rates, chartCost and research)
+    wonderRun: p.wonderRun ? { key: p.wonderRun.key, at: p.wonderRun.at, now: p.wonderRun.order[p.wonderRun.i], i: p.wonderRun.i, total: p.wonderRun.order.length } : null,
+    wonderCd: Object.fromEntries(Object.entries(p.wonderCd || {}).filter(([, t]) => t > Date.now())),
     festCool: Object.fromEntries(landsOf(pid).filter((k) => (W.festCool[k] || 0) > Date.now()).map((k) => [k, W.festCool[k]])),
     invites: Object.entries(W.invites[pid] || {}).filter(([aid, v]) => v.until > Date.now() && W.alliances[aid])
       .map(([aid, v]) => ({ id: aid, name: W.alliances[aid].name, from: (W.players[v.from] || {}).name || "?" })),
@@ -1683,6 +1810,7 @@ const HELP = `
   land <country>                who holds a country, its troops, buildings and happiness
   log [lines]                   the world log (default 15 lines)
   alliances                     every alliance, its land and members
+  wonders                       the five regional wonders: built or not, by whom, who holds them, any challenge going on
 
   RUN THE CLASS
   pause / resume                stop the clock: no income, no timers, no moves (sieges and revolts wait)
@@ -1756,7 +1884,7 @@ function shiftTimers(since, d) {
   for (const a of Object.values(W.armies)) { a.dep += d / 1000; a.arr += d / 1000; } // World War clocks are in seconds
   for (const b of Object.values(W.battles)) b.start += d / 1000;
   for (const c of Object.values(W.clashes || {})) c.start += d / 1000;
-  for (const p of Object.values(W.players)) { p.shieldUntil = later(p.shieldUntil || 0); if (p.nextRebel) p.nextRebel += d; }
+  for (const p of Object.values(W.players)) { p.shieldUntil = later(p.shieldUntil || 0); if (p.nextRebel) p.nextRebel += d; for (const w in p.wonderCd || {}) p.wonderCd[w] = later(p.wonderCd[w]); }
   for (const k in W.changed) if (W.changed[k] + R.recaptureMs > since) W.changed[k] += d;
   for (const m of [W.festCool, W.revoltCool, W.truces, cooldown]) for (const k in m) m[k] = later(m[k]);
   for (const inv of Object.values(W.invites)) for (const v of Object.values(inv)) v.until = later(v.until);
@@ -1791,6 +1919,15 @@ const admin = {
     return "  NAME              LAND   GOLD  TROOPS  WINS  \n" + rows.map((p) =>
       "  " + p.name.padEnd(16) + String(landsOf(p.id).length).padStart(6) + String(Math.floor(p.gold)).padStart(7) +
       String(Math.floor(troopsOf(p))).padStart(8) + String(p.wins || 0).padStart(6) + (online(p.id) ? "  online" : "")).join("\n");
+  },
+  wonders() {
+    return WONDERS.list.map((w) => {
+      const s = W.wonders[w.key], run = wonderBusy(w.key), sites = wonderSites(w.key).length;
+      let t = !sites ? "not on this map" : !s ? "not built" : s.gone ? `destroyed (it stood in ${COUNTRIES[s.at] ? COUNTRIES[s.at].name : s.at})`
+        : `in ${COUNTRIES[s.at].name}, built by ${(W.players[s.by] || {}).name || "?"}, held by ${(W.players[W.owner[s.at]] || {}).name || "nobody"}`;
+      if (run) t += `; ${run.name} is building it (${run.wonderRun.i} of ${run.wonderRun.order.length} named)`;
+      return `  ${w.name.padEnd(20)} ${t}`;
+    }).join("\n");
   },
   alliances() {
     const list = Object.values(W.alliances);

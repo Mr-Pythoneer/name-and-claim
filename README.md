@@ -47,6 +47,29 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 - **Morale** (per empire): right answers, won sieges and held invasions raise it; wrong answers and lost land lower it.
   High morale makes claims cheaper and gives defenders less time against you (and you more time to defend in solo).
 
+### Wonders (rules in `src/data/wonders.js`)
+Each region has one wonder, and only one can be built per solo game or per simulation in the shared world.
+
+| Wonder | Region | Effect for whoever holds it |
+| --- | --- | --- |
+| Grand Canal | Americas | +40% gold |
+| Great Library | Europe | a free hint token every 90 s; in World War, research takes 30% less time. Where there are no hints (solo Hard) it gives +15% gold instead |
+| Sun Citadel | Africa | +40% troops (in World War, +40% garrison growth) |
+| Silk Exchange | Asia | +60% supplies made |
+| Southern Lighthouse | Oceania | charting water is free, and your land is 10 happier |
+
+- **Building one**: hold 3 of the region's study-list countries (2 in Oceania), open one of them and press the Wonder
+  card. It costs 300 gold and 80 supplies up front. The map zooms to the region and highlights every study-list country
+  there, one at a time in random order: type each name. No hints, no Auto fill, no timer per name, and the clock keeps
+  running. Every answer counts toward your Mastery.
+- **Failing**: one wrong name ends it. Half the cost comes back and that wonder can't be tried again for 60 s.
+  Esc twice gives up (it counts as a failure). If you lose the country you're building in, you get the full cost back.
+- **Afterwards**: the wonder stays in its country and goes to whoever holds it, AI rivals included (they don't build
+  them). A nuclear strike on it destroys it for the rest of the game. A small temple marker shows where each one stands;
+  other countries in the region show who holds it without naming the country.
+- **Shared world**: the server picks the order and checks each name. One player at a time per wonder; a run left idle
+  for 2 minutes by a player who went offline is ended as a failure. Wonders are cleared at each new simulation.
+
 ## Sounds and alerts
 
 When your land is in trouble the game makes a sound and shows you where:
@@ -240,6 +263,7 @@ Type these into the terminal where the server is running (`help` lists them):
 | `land <country>` | who holds a country, its troops, buildings, happiness, and any siege or revolt there |
 | `log [lines]` | the world log with times (default 15 lines) |
 | `alliances` | every alliance, its land and its members |
+| `wonders` | each wonder: where it stands, who built it and who holds it |
 | **Run the class** | |
 | `pause` / `resume` | stop the clock: no income, no timers, no moves. Sieges, revolts and countdowns pick up where they left off |
 | `peace <minutes>` | nobody can attack anybody; free land can still be claimed (`peace 0` ends it) |

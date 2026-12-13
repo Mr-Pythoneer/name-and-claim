@@ -1,0 +1,16 @@
+/* Regional wonders (src/data/wonders.js): map markers, the challenge highlight, panel cards */
+.wonder-marks { pointer-events: none; }
+.wonder-marks .wm-s { transform: scale(calc(1.4 / var(--k, 1))); }
+.wonder-mark .wm-glyph { fill: var(--focus); stroke: #02121a; stroke-width: 1.1; paint-order: stroke; }
+.wonder-focus .wf-ring { fill: none; stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; animation: wonder-ring 1.4s ease-out infinite; }
+.wonder-focus .wf-ring.r2 { animation-delay: .7s; }
+@keyframes wonder-ring { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+[data-flash="wonder"].land, [data-flash="wonder"].ring { animation-name: flash; }
+
+#panel .wonder-line { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+#panel .wonder-line b { color: var(--focus); }
+#panel .facs.wonders { margin-top: 8px; }
+#panel .fac.wonder { border-color: var(--focus); }
+#panel .fac.wonder b { color: var(--focus); }
+#panel .fac.wonder small.why { color: var(--bad); }
+#panel .fac.wonder span { text-align: right; line-height: 1.25; }
