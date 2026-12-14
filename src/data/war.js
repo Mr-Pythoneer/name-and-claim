@@ -218,10 +218,11 @@
     },
 
     // a rough guess for the order screen: who wins, and roughly how long it takes
-    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest, aBoost = 1, dBoost = 1 } = {}) {
+    // land: { mult, secs } (src/data/terrain.js): the attackers fight at mult for the first secs, landing from the sea or air
+    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest, aBoost = 1, dBoost = 1, land = null } = {}) {
       const b = WAR.newBattle({ a, d, fort, aMorale, dMorale, aBoost, dBoost });
       let t = 0, r = null;
-      while (!r && t < 600) { r = WAR.step(b, 0.5); t += 0.5; }
+      while (!r && t < 600) { if (land) b.aBoost = aBoost * (t < land.secs ? land.mult : 1); r = WAR.step(b, 0.5); t += 0.5; }
       return { win: r === "att", secs: t, left: Math.round(r === "att" ? b.a : b.d) };
     },
   };

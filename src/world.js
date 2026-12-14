@@ -327,7 +327,7 @@
   const ctxW = () => ({
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted().includes(w),
     port: (k) => ECON.levelOf(fac(k), "port"), airfield: (k) => ECON.levelOf(fac(k), "airfield"), depot: (k) => ECON.levelOf(fac(k), "depot"),
-    slow: SEASONS.slow(monthW()), // hard winter and mud, as the server works it out
+    slow: TERRAIN.slow(SEASONS.slow(monthW())), // hard winter, mud and terrain, as the server works it out
   });
   // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
   let srcCache = { pub: null, map: new Map() };
@@ -426,6 +426,9 @@
     render();
     if (!N.coarse) ui.input.focus();
   }
+  const holdsNextW = (k) => TERRAIN.beachhead(LAND[k], (n) => pub.owner[n] === myId); // I hold a land neighbour: no hard landing
+  // the forecast's landing note (src/data/terrain.js); land: the worst landing, or null
+  const landNoteW = (k, vias, land) => (land ? `<p class="sub warn">${TERRAIN.landWord(land)}</p>` : vias.some((v) => v === "sea" || v === "air") && holdsNextW(k) ? `<p class="sub">${TERRAIN.beachWord}</p>` : "");
   const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? (pub.garrison[k] || 0) + guardAt(k) : pub.garrison[k] ?? WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); }; // a capital's guard fights too
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
@@ -456,8 +459,9 @@
       else if (sel.plan && !(sel.stops && sel.stops.length)) return h + planBoxW() + planOrderW(k, o) + `</div>`;
       else {
         if (!(sel.stops && sel.stops.length)) h += planBoxW();
-        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()) });
-        h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>`;
+        const vias = [o.route.via, ...o.also.map((a) => a.via)], land = TERRAIN.worstLanding(vias, holdsNextW(k)); // a hard landing
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()), dBoost: TERRAIN.defendMult(k), land });
+        h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>` + landNoteW(k, vias, land);
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
     } else h += `<button class="wide" data-go>Send ${o.total} ${o.total === 1 ? "troop" : "troops"}</button>`;
@@ -481,7 +485,7 @@
     const s = sideIn(b), an = esc(player(b.att)?.name || "?"), dn = b.def ? esc(player(b.def)?.name || "?") : "the defenders";
     let h = `<p class="sub warn"><b>Battle:</b> ${an} ${Math.round(b.a)} against ${dn} ${Math.round(b.d)}${b.g ? ` (capital guard ${Math.round(b.g)})` : ""}.`;
     if (s) h += canRally(b) ? ` <b>Type its name</b> to rally your side (${WAR.rally} times as strong, once).` : b[s + "Rally"] ? " Your side has rallied." : (b.noRally || 0) > tNow() ? "" : " No rally left for your side.";
-    return h + `</p>` + (b.winter ? `<p class="sub season winter">${SEASONS.battleNote}</p>` : "") + planNoteW(b);
+    return h + `</p>` + (b.winter ? `<p class="sub season winter">${SEASONS.battleNote}</p>` : "") + TERRAIN.battleHTML(b, tNow()) + planNoteW(b);
   }
   function warPanelHTML(k) {
     const o = pub.owner[k], g = pub.garrison[k] || 0, p = myPlayer();
@@ -492,7 +496,7 @@
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k) || (disAtW(k) && !disAtW(k).named);
       let h = `<h3>${hide || ownUnnamed() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
       if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)));
-      h += SEASONS.line(k, monthW()) + disHTMLW(k);
+      h += SEASONS.line(k, monthW()) + TERRAIN.line(k, monthW()) + disHTMLW(k);
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
       if (p && p.home === k && guardOf(k)) h += `<p class="sub">${guardLine(k, g)}. The guard always stays here and fights in every battle here; it grows with the land you hold. If your capital falls, far-off land breaks away.</p>`;
@@ -515,7 +519,7 @@
     if (o && isAlly(o)) {
       const d = player(o);
       return `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>` +
-        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
+        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + TERRAIN.line(k, monthW()) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
     }
     let h;
     if (o) {
@@ -528,7 +532,7 @@
       if (d && d.home === k) h += `<p class="sub">Their capital. Its guard never leaves and grows with their land. If it falls, their far-off land breaks away.</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
-    h += SEASONS.line(k, monthW(), true) + weaponsHTMLW(k) + raidHTMLW(k) + battleHTML(k) + armiesHTML(k);
+    h += SEASONS.line(k, monthW(), true) + TERRAIN.line(k, monthW()) + weaponsHTMLW(k) + raidHTMLW(k) + battleHTML(k) + armiesHTML(k);
     if (myRun() && myRun().to === k) return h + planRunW();
     const why = o && whyNot(k);
     return h + (why ? `<p class="sub">${why}</p>` : orderHTML(k, false));
@@ -619,8 +623,9 @@
     }
     const total = groups.reduce((t, g) => t + gSum(g), 0), boost = PL.planBoost(sel.plan.kind, groups.length);
     if (!total) return h + `<p class="sub warn">Not enough troops there.</p>`;
-    const fc = WAR.forecast(total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()) * boost });
-    h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: the defenders should hold, with about ${fc.left} left. Send more.`}</p>`;
+    const vias = groups.flat().map((x) => x.via), land = TERRAIN.worstLanding(vias, holdsNextW(k)); // a hard landing
+    const fc = WAR.forecast(total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()) * boost, dBoost: TERRAIN.defendMult(k), land });
+    h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: the defenders should hold, with about ${fc.left} left. Send more.`}</p>` + landNoteW(k, vias, land);
     return h + `<p class="sub"><b>Type its name</b> to order the first ${sel.plan.kind === "waves" ? "wave" : "group"} (${gSum(groups[0])} troops, ${gSup(groups[0], dist)} supplies).</p>`;
   }
   function planRunW() {

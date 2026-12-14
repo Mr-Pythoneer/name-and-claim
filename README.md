@@ -187,6 +187,31 @@ It plays like a war simulation:
 - Classic rules have no date and buildings still finish at once. When the host turns World War off, every
   construction under way finishes at once.
 
+### Terrain and hard landings (World War only; rules in `src/data/terrain.js`)
+- Every country has one main terrain. About 100 are written out by hand (Afghanistan, Switzerland, Nepal, the Caucasus,
+  the Andes: mountains; the Congo basin, New Guinea, the Guianas: jungle; the Sahara and Arabia: desert; Finland,
+  Sweden, Russia, Canada: forest; Poland, Ukraine, Hungary, Argentina, Kazakhstan: plains); the rest count as mixed
+  ground.
+
+  | Terrain   | Defenders  | Armies on land          |
+  |-----------|------------|-------------------------|
+  | Mountains | ×1.35      | 30% slower              |
+  | Jungle    | ×1.25      | 30% slower              |
+  | Forest    | ×1.15      | 10% slower              |
+  | Desert    | ×1.0       | 15% slower, and they lose 1% of their troops every 15 s in that country's summer |
+  | Plains    | ×0.95      | 15% faster              |
+  | Mixed     | ×1.0       | normal                  |
+
+- The speed counts on any land leg that starts or ends in that country: if either end slows armies down, the slower one
+  counts, otherwise plains speed them up. It adds to the season's effect (a march into Afghanistan in a hard winter
+  goes at 0.6 × 0.7). Ships and planes don't mind the terrain.
+- **Hard landings.** An army that lands from the sea fights at 70% for the first 15 s of its battle, paratroopers at
+  85%; after that, at full strength. No penalty if the attacker already holds a land neighbour of the target (a
+  beachhead). This works with battle plans and research: each keeps its own share of the attack bonus.
+- The country panel names the terrain and what it does ("Mountains: defenders fight 35% harder, armies on land move 30%
+  slower."). The attack forecast counts the terrain and the landing and says so ("Landing from the sea: your troops
+  fight at 70% for the first 15 s."), and the battle box shows both while they last. Solo rivals plan with them too.
+
 The shared rules are in `src/data/war.js`; the map drawing is `src/warview.js`.
 
 ### Natural disasters

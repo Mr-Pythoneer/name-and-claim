@@ -31,13 +31,14 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/terrain.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
 const WAR = D.WAR;
 const CAL = D.CAL; // World War calendar: the date, seasons and hard winters (src/data/calendar.js, shared with the page)
 const SEASONS = D.SEASONS; // World War seasons' effects and building times (src/data/seasons.js, shared with the page)
+const TERRAIN = D.TERRAIN; // World War terrain and hard landings (src/data/terrain.js, shared with the page)
 const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
 const WONDERS = D.WONDERS; // regional wonders (src/data/wonders.js, shared with the page)
 const DIS = D.DIS; // natural disasters in World War (src/data/disasters.js, shared with the page)
@@ -420,7 +421,7 @@ function warCtx(pid) {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
     port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
     speed: W.players[pid] ? TECH.speedMult(techOf(W.players[pid]).lv) : 1, // Logistics research
-    slow: SEASONS.slow(month()), // hard winter and mud, as it sets off
+    slow: TERRAIN.slow(SEASONS.slow(month())), // hard winter and mud as it sets off, and terrain (src/data/terrain.js)
   };
 }
 // World War constructions, once a second: finished ones change the building; lost land loses them
@@ -516,7 +517,10 @@ function arrive(a, t) {
     start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
     aBoost: TECH.attackMult(techOf(att).lv) * spyBoost(att.id, d ? o : null) * SEASONS.attackMult(k, month()), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment; 75% in a hard winter
     winter: SEASONS.hard(k, month()),
+    ...TERRAIN.battleFields(a.via, TERRAIN.beachhead(LAND[k], (n) => W.owner[n] === a.owner), t), // a hard landing from the sea or air
   });
+  W.battles[k].dBoost *= TERRAIN.defendMult(k); // mountains, jungle, forest and plains (src/data/terrain.js)
+  TERRAIN.landApply(W.battles[k], t);
   if (d) log(`${att.name} attacked land held by ${d.name}.`);
   return true;
 }
@@ -579,6 +583,7 @@ setInterval(() => {
   let changed = false;
   const m = month(); // armies in a hard winter lose troops on the way
   for (const a of Object.values(W.armies)) { const k = SEASONS.armyIn(a, t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
+  TERRAIN.desertTick(Object.values(W.armies), t, m, dt); // and land armies in a desert summer
   for (const a of Object.values(W.armies).sort((x, y) => x.arr - y.arr)) {
     if (t < a.arr) continue;
     if (!W.players[a.owner]) { delete W.armies[a.id]; continue; }
@@ -620,6 +625,7 @@ setInterval(() => {
     }
     if (!W.players[b.att]) { delete W.battles[b.country]; changed = true; continue; }
     if (b.g) { const c = guardCap(W.players[b.def]); if (b.g > c) { b.d = Math.max(0, b.d - (b.g - c)); b.g = c; } } // land lost meanwhile
+    TERRAIN.landApply(b, t); // a hard landing wears off after its first seconds
     const before = b.d, r = WAR.step(b, dt);
     battleGuard(b, before);
     if (b.def) W.garrison[b.country] = b.d - (b.g || 0);
@@ -2026,6 +2032,7 @@ function publicState() {
         country: b.country, att: b.att, def: b.def, a: Math.round(b.a * 10) / 10, d: Math.round(b.d * 10) / 10, aStart: b.aStart, dStart: b.dStart,
         aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort, ...(b.winter ? { winter: true } : {}), ...(b.g ? { g: Math.round(b.g * 10) / 10 } : {}),
         aPlan: b.aPlan || 1, planBonus: PLANS.mult(b, false), noRally: b.noRally || 0, // battle plans (src/data/plans.js)
+        ...(b.landUntil ? { landVia: b.landVia, landMult: b.landMult, landUntil: b.landUntil } : {}), // a hard landing (src/data/terrain.js)
       })),
       // supply lines, public so anyone can raid them; cut: "enemy" or "raid" while it's cut
       lines: Object.entries(lineMap()).filter(([, l]) => l.base).map(([id, l]) => ({ id, owner: l.owner, to: l.to, path: l.path, cut: l.cut || null })),
