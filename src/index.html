@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="disasters.css">
 <link rel="stylesheet" href="occupation.css">
 <link rel="stylesheet" href="study.css">
+<link rel="stylesheet" href="vault.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -192,6 +193,25 @@
         </ol>
       </div>
     </div>
+    <!-- The Vault: video guides, closed until clicked (src/vault.js) -->
+    <section id="vault" class="vault" aria-label="The Vault">
+      <button id="vault-door" class="vault-door" aria-expanded="false" aria-controls="vault-body">
+        <span class="vault-dial" aria-hidden="true"><span></span></span>
+        <span class="vault-label"><b>The Vault</b><small>Video guides: hosting a class world, and how the game plays</small></span>
+        <span class="vault-state">Open</span>
+      </button>
+      <div id="vault-body" class="vault-body" hidden>
+        <figure class="vault-film">
+          <figcaption><b>Hosting a class world</b><small>For teachers. Install Node.js, download the game, start the server, and run the lesson from the terminal. 2 min.</small></figcaption>
+          <video controls preload="none" playsinline poster="media/hosting.jpg" src="media/hosting.mp4"></video>
+        </figure>
+        <figure class="vault-film">
+          <figcaption><b>How the game plays</b><small>A four-player World War game, then the study modes. Captions explain each rule as it happens. 2 min 30 s.</small></figcaption>
+          <video controls preload="none" playsinline poster="media/how-it-plays.jpg" src="media/how-it-plays.mp4"></video>
+        </figure>
+        <p class="sub">No sound: the captions tell the story.</p>
+      </div>
+    </section>
   </div>
 </section>
 
@@ -216,11 +236,12 @@
     </div>
     <div id="join-offline" hidden>
       <p>There's no world server at this address.</p>
-      <p class="sub">One person hosts the world on their computer:</p>
-      <pre class="code">cd world-map-game
+      <p class="sub">One person hosts the world on their computer. Install Node.js from nodejs.org, download the game from github.com/Mr-Pythoneer/name-and-claim (Code, then Download ZIP) and unpack it. Then, in Terminal or Command Prompt:</p>
+      <pre class="code">cd Downloads/name-and-claim-main
 node server/server.js</pre>
       <p class="sub">It prints an address like <b>http://192.168.1.20:8790</b>. Everyone on the same Wi-Fi opens that address and picks Join the shared world.</p>
       <p class="sub">A new world plays World War rules on the entire world map. Add <b>--classic</b> for Classic rules or <b>--map study</b> for the study list.</p>
+      <p class="sub">There's a two-minute video of every step in the Vault at the bottom of the home page. <button id="vault-from-join" class="linkish" data-back>Watch it</button></p>
     </div>
     <div class="row-btns"><button class="ghost" data-back>Back</button></div>
   </div>
@@ -410,5 +431,6 @@ node server/server.js</pre>
 <script src="world.js"></script>
 <script src="tutorial.js"></script>
 <script src="study.js"></script>
+<script src="vault.js"></script>
 </body>
 </html>

@@ -390,6 +390,11 @@ The world is saved to `server/world.json`, so stopping and starting the server k
 
 The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
 
+**The Vault** (bottom of the home page) holds two video guides: *Hosting a class world* (for teachers: Node.js,
+Download ZIP, `node server/server.js`, the admin commands) and *How the game plays* (a four-player World War game
+and the study modes). The videos live in `docs/media/` and are served by GitHub Pages and by the shared-world server
+(`/media/...`). They were recorded from real runs in headless Chrome; there is no sound, the captions carry it.
+
 **Fog of war** (World War): you only see exact enemy troop numbers where your scouts can see them.
 - Exact: your own and your allies' countries and armies; every country that borders one of yours by land, or shares a
   sea you've charted with one of your Port countries; everything of a player your spy ring is on; battles on any of

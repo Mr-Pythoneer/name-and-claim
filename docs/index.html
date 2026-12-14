@@ -1162,6 +1162,38 @@ body.finding #answer-form { justify-content: flex-end; }
 }
 
 </style>
+<style>
+/* The Vault: video guides at the bottom of the home page, behind a door that opens on click */
+.vault { margin: 30px 0 10px; }
+.vault-door { width: 100%; display: flex; align-items: center; gap: 18px; text-align: left; padding: 16px 20px; cursor: pointer;
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, .025) 0 2px, transparent 2px 9px), var(--panel);
+  border: 3px double var(--line); border-radius: 10px; color: var(--ink); font: inherit; transition: border-color .2s; }
+.vault-door:hover, .vault-door:focus-visible { border-color: var(--me); }
+.vault-dial { flex: none; width: 54px; height: 54px; border-radius: 50%; position: relative; border: 2px solid var(--ink-3);
+  background: repeating-conic-gradient(var(--ink-3) 0 2deg, transparent 2deg 30deg); transition: transform .9s cubic-bezier(.3, .1, .2, 1); }
+.vault-dial span { position: absolute; inset: 9px; border-radius: 50%; background: var(--panel-2); border: 2px solid var(--ink-2); }
+.vault-dial span::after { content: ""; position: absolute; left: 50%; top: 3px; width: 3px; height: 12px; margin-left: -1.5px; background: var(--me); border-radius: 2px; }
+.vault-label { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.vault-label b { font: 700 20px var(--display); letter-spacing: .06em; text-transform: uppercase; }
+.vault-label small { color: var(--ink-2); font-size: 13px; }
+.vault-state { flex: none; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); border: 1px solid var(--line); padding: 5px 10px; border-radius: 5px; }
+.vault.open .vault-dial { transform: rotate(270deg); }
+.vault.open .vault-door { border-color: var(--me); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.vault-body { border: 3px double var(--me); border-top: 0; border-radius: 0 0 10px 10px; background: var(--panel); padding: 18px 20px 12px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 20px; animation: vault-in .45s ease-out; }
+.vault-body[hidden] { display: none; }
+.vault-body > .sub { grid-column: 1 / -1; margin: 0; }
+.vault-film { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.vault-film figcaption { display: flex; flex-direction: column; gap: 3px; }
+.vault-film figcaption b { font: 700 16px var(--display); }
+.vault-film figcaption small { color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.vault-film video { width: 100%; aspect-ratio: 16 / 10; background: #000; border: 1px solid var(--line); border-radius: 6px; }
+.linkish { background: none; border: 0; padding: 0; color: var(--me-soft); text-decoration: underline; font: inherit; cursor: pointer; }
+@keyframes vault-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@media (max-width: 760px) { .vault-body { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .vault-dial { transition: none; } .vault-body { animation: none; } }
+
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1338,6 +1370,25 @@ body.finding #answer-form { justify-content: flex-end; }
         </ol>
       </div>
     </div>
+    <!-- The Vault: video guides, closed until clicked (src/vault.js) -->
+    <section id="vault" class="vault" aria-label="The Vault">
+      <button id="vault-door" class="vault-door" aria-expanded="false" aria-controls="vault-body">
+        <span class="vault-dial" aria-hidden="true"><span></span></span>
+        <span class="vault-label"><b>The Vault</b><small>Video guides: hosting a class world, and how the game plays</small></span>
+        <span class="vault-state">Open</span>
+      </button>
+      <div id="vault-body" class="vault-body" hidden>
+        <figure class="vault-film">
+          <figcaption><b>Hosting a class world</b><small>For teachers. Install Node.js, download the game, start the server, and run the lesson from the terminal. 2 min.</small></figcaption>
+          <video controls preload="none" playsinline poster="media/hosting.jpg" src="media/hosting.mp4"></video>
+        </figure>
+        <figure class="vault-film">
+          <figcaption><b>How the game plays</b><small>A four-player World War game, then the study modes. Captions explain each rule as it happens. 2 min 30 s.</small></figcaption>
+          <video controls preload="none" playsinline poster="media/how-it-plays.jpg" src="media/how-it-plays.mp4"></video>
+        </figure>
+        <p class="sub">No sound: the captions tell the story.</p>
+      </div>
+    </section>
   </div>
 </section>
 
@@ -1362,11 +1413,12 @@ body.finding #answer-form { justify-content: flex-end; }
     </div>
     <div id="join-offline" hidden>
       <p>There's no world server at this address.</p>
-      <p class="sub">One person hosts the world on their computer:</p>
-      <pre class="code">cd world-map-game
+      <p class="sub">One person hosts the world on their computer. Install Node.js from nodejs.org, download the game from github.com/Mr-Pythoneer/name-and-claim (Code, then Download ZIP) and unpack it. Then, in Terminal or Command Prompt:</p>
+      <pre class="code">cd Downloads/name-and-claim-main
 node server/server.js</pre>
       <p class="sub">It prints an address like <b>http://192.168.1.20:8790</b>. Everyone on the same Wi-Fi opens that address and picks Join the shared world.</p>
       <p class="sub">A new world plays World War rules on the entire world map. Add <b>--classic</b> for Classic rules or <b>--map study</b> for the study list.</p>
+      <p class="sub">There's a two-minute video of every step in the Vault at the bottom of the home page. <button id="vault-from-join" class="linkish" data-back>Watch it</button></p>
     </div>
     <div class="row-btns"><button class="ghost" data-back>Back</button></div>
   </div>
@@ -11634,6 +11686,28 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   }).observe($("#scr-blank"), { attributes: true, attributeFilter: ["hidden"] });
 
   window.Study = { click };
+})();
+
+</script>
+<script>
+// The Vault (bottom of the home page): two video guides behind a door. Click the door to open or close it.
+(function () {
+  const vault = document.getElementById("vault"), door = document.getElementById("vault-door"), body = document.getElementById("vault-body");
+  if (!vault) return;
+  const videos = [...body.querySelectorAll("video")];
+  function set(open) {
+    vault.classList.toggle("open", open);
+    door.setAttribute("aria-expanded", String(open));
+    door.querySelector(".vault-state").textContent = open ? "Close" : "Open";
+    body.hidden = !open;
+    if (!open) videos.forEach((v) => v.pause());
+  }
+  door.addEventListener("click", () => set(body.hidden));
+  // one film at a time
+  videos.forEach((v) => v.addEventListener("play", () => videos.forEach((o) => o !== v && o.pause())));
+  // "Watch it" in the host-a-world box: back to the home page (data-back does that), then open the vault there
+  const fromJoin = document.getElementById("vault-from-join");
+  if (fromJoin) fromJoin.addEventListener("click", () => setTimeout(() => { set(true); vault.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60));
 })();
 
 </script>
