@@ -169,6 +169,7 @@
     if (warView) warView.clear();
     WONDERS.clear(map);
     map.setShade("frost", []); map.setShade("wet", []); map.setMarks([]); $("#stat-date").hidden = true; myBuilds = {}; // seasons
+    map.setShade("occ", []); map.setShade("cut", []); cutSeenW = null; occSeenT = null; // occupation and cut-off land
     DIS.clear(map); // natural disaster marks
     warBadge.hidden = true;
     warBadge.title = soloTitle;
@@ -491,12 +492,12 @@
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k) || (disAtW(k) && !disAtW(k).named);
       let h = `<h3>${hide || ownUnnamed() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
-      if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)));
+      if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)) * (occW(k) ? occW(k).m : 1) * (cutW(k) ? OCC.cut.output : 1));
       h += SEASONS.line(k, monthW()) + disHTMLW(k);
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;
       if (p && p.home === k && guardOf(k)) h += `<p class="sub">${guardLine(k, g)}. The guard always stays here and fights in every battle here; it grows with the land you hold. If your capital falls, far-off land breaks away.</p>`;
-      h += battleHTML(k) + armiesHTML(k);
+      h += occHTMLW(k) + battleHTML(k) + armiesHTML(k);
       h += moodHTML(k, p) + wonderCardW(k);
       h += pendingFrom === k ? `<button class="wide armed" data-movefrom="">Moving troops: click where they go (click here to cancel)</button>`
         : `<button class="wide" data-movefrom="${k}" ${g >= 2 && !battleAt(k) ? "" : "disabled"}>Move troops from here</button>`;
@@ -515,7 +516,7 @@
     if (o && isAlly(o)) {
       const d = player(o);
       return `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>` +
-        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
+        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + occHTMLW(k) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
     }
     let h;
     if (o) {
@@ -527,6 +528,7 @@
       h += `<p class="sub">Defenders ${defendersOf(k)}${guardOf(k) && !battleAt(k) ? ` (${guardLine(k, pub.garrison[k] || 0)})` : ""}${fortWord(k)}.</p>` + spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. Its guard never leaves and grows with their land. If it falls, their far-off land breaks away.</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
+      h += occHTMLW(k);
     } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
     h += SEASONS.line(k, monthW(), true) + weaponsHTMLW(k) + raidHTMLW(k) + battleHTML(k) + armiesHTML(k);
     if (myRun() && myRun().to === k) return h + planRunW();
@@ -648,6 +650,40 @@
     const why = !range ? "Out of range: it needs to be near your capital or an Airfield" : at > now() ? `Raiders regrouping, ${Math.ceil((at - now()) / 1000)} s` : gold < PL.raid.gold ? `Needs ${PL.raid.gold} gold` : "";
     const names = [...new Set(raidLinesW(k).map((l) => esc(player(l.owner)?.name || "?")))].join(" and ");
     return `<div class="weapons"><button class="wide" data-weapon="raid" ${why ? "disabled" : ""}>Raid the supply line<small>${why || `${names}'s supply line runs through here. Cuts it for ${PL.raid.cut} s. ${PL.raid.gold} gold`}</small></button></div>`;
+  }
+  // ---- occupation and encirclement (rules in src/data/occupation.js; the server works them out and sends pub.occ,
+  // pub.cut and my uprisings in me.occNews). Everyone's is public. ----
+  const OCC = window.OCC;
+  const occW = (k) => { const r = war() && pub && pub.occ && pub.occ[k]; return r && r.o === pub.owner[k] ? r : null; };
+  const cutW = (k) => !!(war() && pub && pub.cut && pub.cut[k] && pub.cut[k] === pub.owner[k]);
+  function occHTMLW(k) {
+    const r = occW(k), m = mine(k);
+    return (r ? OCC.occLine(r.m, r.left, r.min, m ? pub.garrison[k] || 0 : 0, m) : "") + (cutW(k) ? OCC.cutLine(m) : "");
+  }
+  let cutSeenW = null, occSeenT = null; // my countries cut off at the last update; the last uprising shown
+  function occNewsW() {
+    if (!war() || !me) { cutSeenW = null; return; }
+    const now_ = new Set(Object.keys(pub.cut || {}).filter((k) => cutW(k) && mine(k)));
+    if (cutSeenW) {
+      const p = myPlayer(), cut = [...now_].filter((k) => !cutSeenW.has(k));
+      const back = p && p.home && mine(p.home) ? [...cutSeenW].filter((k) => !now_.has(k) && mine(k)) : [];
+      if (cut.length) {
+        snd("beep");
+        N.logWhere(cut.length === 1 ? "One of your countries is cut off from your capital." : `${cut.length} of your countries are cut off from your capital.`, cut, "CUT OFF");
+      }
+      if (back.length) N.logWhere(back.length === 1 ? "One of your countries is reconnected to your capital." : `${back.length} of your countries are reconnected to your capital.`, back, "RECONNECTED", "ok");
+    }
+    cutSeenW = now_;
+    const news = (me.occNews || []).slice().sort((a, b) => a.t - b.t);
+    if (occSeenT === null) occSeenT = news.length ? news[news.length - 1].t : 0; // older ones were shown before a reload
+    for (const n of news) {
+      if (n.t <= occSeenT) continue;
+      occSeenT = n.t;
+      snd("police");
+      map.alarm(N.placeXY(n.k), "UPRISING", 5000);
+      N.logWhere("Partisans rose up in one of your countries. It's unclaimed now.", [n.k], "UPRISING");
+      feedback("Partisans rose up in one of your countries and drove your troops out. It's unclaimed now.", "bad");
+    }
   }
   // my lines that were just cut: an alert, once each time
   const cutSeen = new Map();
@@ -847,6 +883,8 @@
     const keys = on ? map.countryKeys.filter((k) => !nukedW(k)) : [], m = monthW();
     map.setShade("frost", SEASONS.frostKeys(keys, m));
     map.setShade("wet", SEASONS.wetKeys(keys, m));
+    map.setShade("occ", on ? Object.keys(pub.occ || {}).filter((k) => occW(k)) : []); // occupation and cut-off land
+    map.setShade("cut", on ? Object.keys(pub.cut || {}).filter(cutW) : []);
     const mineB = on ? Object.entries(pub.builds || {}).filter(([, b]) => b.owner === myId) : [];
     map.setMarks(mineB.map(([k, b]) => ({ key: k, frac: 1 - b.left / b.total })));
     if (!on) { myBuilds = {}; return; }
@@ -968,6 +1006,7 @@
     if (att) mySieges[att.country] = att;
     warNews();
     if (war()) lineNews();
+    occNewsW(); // cut off, reconnected, partisans rose up
 
     // the end of the simulation
     document.body.classList.toggle("doom", !!pub.doom);

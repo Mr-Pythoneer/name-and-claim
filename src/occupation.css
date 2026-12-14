@@ -1,0 +1,16 @@
+/* World War occupation and encirclement (rules in src/data/occupation.js) */
+
+/* the map: a faint hatch on occupied land, small dark crosses and a dashed red outline on land cut off from its capital */
+.occ-mark { stroke: rgba(255, 222, 170, .38); stroke-width: .4; fill: none; }
+.shade.occ path { stroke: none; }
+.cut-mark { stroke: rgba(20, 6, 0, .6); stroke-width: .55; stroke-linecap: round; fill: none; }
+.shade.cut path { stroke: #ff5a3c; stroke-width: 1.6; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+
+/* panels */
+#panel .occ-note { color: #f3dcb2; }
+#panel .cut-note { color: #ffab96; }
+
+/* a log line with a Show where button (the line never names the country) */
+#log .entry.where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#log .entry.where.bad { border-left-color: #ff6e50; }
+#log .entry button.where { pointer-events: auto; padding: 0 7px; font-size: 11px; line-height: 1.7; border-radius: 2px; }

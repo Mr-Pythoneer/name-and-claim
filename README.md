@@ -216,6 +216,31 @@ World War only (solo, and the shared world while the host has World War on). Cla
 Each country's hazards (written out for about 100 countries, from rules by region and climate for the rest) and the
 numbers are in `src/data/disasters.js`.
 
+### Occupation and encirclement (rules in `src/data/occupation.js`)
+World War only (solo, and the shared world while the host has World War on). Classic is unchanged.
+- **Occupation.** A country you take in battle starts out occupied, whether it was a player's, an AI rival's or
+  unclaimed land. Your founding capital, countries the host gives out with `take` and countries you get in a trade
+  are never occupied.
+- An occupied country makes 25% of its gold, supplies and troops at first, rising evenly to 100% over 4 minutes
+  (2 minutes for land that was unclaimed). Its construction runs at the same reduced speed. The panel says
+  "Occupied: makes 40% now, settles in 2:24." and the map shows a faint hatch.
+- **Partisans** are active while the garrison is below a minimum: 30% of the defenders the country had when it was
+  unclaimed, and never under 3 (3 for small and mid-sized countries, up to 8 for the biggest). While they are active
+  the country trains no troops, and every 10 seconds they kill 1% of the garrison (at least 1 troop). If the garrison
+  reaches 0 the country rises up and goes back to unclaimed land. This is separate from a revolt over happiness. The
+  alert says "Partisans rose up in one of your countries" and never names it; click it to see where.
+- If the country's previous owner takes it back while it is still occupied, it is liberated and the occupation ends
+  at once.
+- **Cut off.** A country is cut off when there is no path from it to your capital through your land or an ally's
+  land over land borders, or across a sea you have charted whose coasts on both sides are yours or an ally's (no
+  Port needed). Your capital is never cut off; without a capital, nothing is.
+- A cut-off country trains no troops, makes half its gold and supplies, loses 1% of its garrison every 10 seconds and
+  its construction pauses. The map gives it a dashed red outline with small dark crosses, and the panel says how to
+  fix it: take a country between. You get an alert when land is cut off and another when it reconnects, each with a
+  **Show where** button.
+- Solo AI rivals follow both rules. In the shared world, which countries are occupied or cut off is public, and a new
+  simulation clears both.
+
 ## Battle plans and supply lines
 World War only (solo and the shared world). Classic is unchanged.
 
