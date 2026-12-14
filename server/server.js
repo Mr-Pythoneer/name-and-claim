@@ -2416,10 +2416,13 @@ setMap(W.map);
   else if (!("war" in W.admin)) { warStart(); console.log("This save never chose its rules, so it now plays World War (the default). Type \"war off\" for Classic."); }
   save();
 }
-server.listen(PORT, "0.0.0.0", () => {
-  const addrs = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a.address);
+// No host: Node listens on both IPv4 and IPv6, so "localhost" works in browsers that try ::1 first.
+server.listen(PORT, () => {
+  // bridge/vmnet/utun adapters belong to VMs and VPNs, not the Wi-Fi classmates are on.
+  const addrs = Object.entries(os.networkInterfaces()).filter(([n]) => !/^(bridge|vmnet|utun|awdl|llw|docker|veth|vEthernet)/i.test(n))
+    .flatMap(([, l]) => l).filter((a) => a && a.family === "IPv4" && !a.internal).map((a) => a.address);
   console.log(`Name & Claim world is running.`);
-  console.log(`  You:      http://localhost:${PORT}`);
+  console.log(`  You:      http://localhost:${PORT}   (or http://127.0.0.1:${PORT})`);
   for (const a of addrs) console.log(`  Friends:  http://${a}:${PORT}   (same Wi-Fi)`);
   console.log(`  Rules:    ${warOn() ? `World War (type "war off", or start with --classic, for Classic rules)` : `Classic (type "war on", or start with --war, for World War)`}`);
   console.log(`  Map:      ${MAP === "full" ? `the entire world, ${TOTAL} countries (type "map study" for the 76 on the study list)` : `the study list, ${TOTAL} countries (type "map full" for the entire world)`}`);
