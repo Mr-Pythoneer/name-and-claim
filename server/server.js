@@ -1560,7 +1560,7 @@ const moves = {
     if (p.gold < cost) return { ok: false, msg: `Needs ${cost} gold.` };
     p.gold -= cost;
     const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name, depot: WAR.depot.name }[type] || type;
-    const where = MAP === "study" ? "" : ` in ${COUNTRIES[country].name}`; // the study map keeps your own countries unnamed
+    const where = ` in ${COUNTRIES[country].name}`;
     if (warOn()) { // World War: it takes time, and works once it's finished (src/data/seasons.js)
       const secs = SEASONS.buildSecs(type, l + 1), rate = buildRate(country);
       W.builds[country] = { type, to: l + 1, left: secs, total: secs, cost, owner: p.id };

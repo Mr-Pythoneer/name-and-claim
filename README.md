@@ -19,9 +19,8 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
   at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
   hints faster. A Fort holds once per level; in the shared world it adds 15 to the siege cost per level. Every level
   costs half as much again as the one before, so a level 10 Plaza costs about 3,400 gold in all.
-- Building or upgrading is one click on the building card. On the study map (not Entire world) your own countries'
-  names aren't shown in their panel, so late in a game, when there's little left to take, you still have to know the
-  land you hold when it revolts or comes under attack.
+- Building or upgrading is one click on the building card. Your own countries are named in their panel on every map;
+  a revolt, attack or disaster still hides the name until you've typed it.
 - A Port lets you chart the water on its coast. Once you name that water, every country on its shores is in reach.
 - Your lands rebel and storms close your sea routes. Name the flashing place before the timer runs out.
   Places you've missed come up more often.
@@ -397,7 +396,7 @@ you now. Sort (needs you first, fewest troops, least happy, name), group (status
 only the ones that need you. **Build across your empire** picks one kind of building and builds or upgrades it in every country that can take
 one, lowest level first, as far as your gold goes; the button shows how many and the total before you click. Click a row to see the country and manage it in its own panel; Festival and Repair work
 straight from the row. A country's name stays hidden whenever its panel would hide it (it's the answer to a revolt,
-disaster, battle or festival, or a Wonder run), so the list never gives answers away. Unlike the country panel, it names your own countries on the study map too. **Find** takes any country
+disaster, battle or festival, or a Wonder run), so the list never gives answers away. **Find** takes any country
 or sea by name, anyone's, with suggestions as you type; it's off during a timed "name the flashing place" alert, and
 a country found this way counts as hinted (no Atlas credit for naming it next). Code: `src/empire.js`, with a
 provider in `game.js` and in `world.js`.

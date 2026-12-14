@@ -165,7 +165,7 @@
   let bonus = false;
   let fest = null; // key of the country waiting for its festival answer
   // On the study map your own countries aren't named in their panel, so late in a game you still practise them.
-  const ownUnnamed = () => window.MAPSET === "study";
+  const ownUnnamed = () => false; // your own countries are named on every map now (they used to stay unnamed on the study map)
   let P = null; // practice state
   let camp = { countries: new Set(), waters: new Set() };
 
@@ -686,7 +686,7 @@
     if (S.war) return startBuild(k, type, l, cost); // World War: building takes time
     S.gold -= cost;
     S.fac[k] = { ...facOf(k), [type]: l + 1 };
-    const where = ownUnnamed() || disHidden(k) ? "" : ` in ${COUNTRIES[k].name}`; // the study map keeps your own countries unnamed
+    const where = ownUnnamed() || disHidden(k) ? "" : ` in ${COUNTRIES[k].name}`;
     log(l ? `Upgraded the ${FAC[type].name}${where} to level ${l + 1}.` : `Built a ${FAC[type].name}${where}.`);
     paint(); hud(true); updatePanel();
     save();

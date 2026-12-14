@@ -1850,7 +1850,7 @@
   }
 
   // On the study map your own countries aren't named in their panel, so late in a game you still practise them.
-  const ownUnnamed = () => window.MAPSET === "study";
+  const ownUnnamed = () => false; // your own countries are named on every map now (they used to stay unnamed on the study map)
 
   async function submit(text) {
     if (!pub) return;
