@@ -31,7 +31,7 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/terrain.js", "src/data/economy.js", "src/data/stats.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/terrain.js", "src/data/economy.js", "src/data/stats.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/data/occupation.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
@@ -43,6 +43,7 @@ const SPY = D.SPY; // spies (src/data/spies.js, shared with the page)
 const WONDERS = D.WONDERS; // regional wonders (src/data/wonders.js, shared with the page)
 const DIS = D.DIS; // natural disasters in World War (src/data/disasters.js, shared with the page)
 const PLANS = D.PLANS; // World War battle plans and supply lines (src/data/plans.js, shared with the page)
+const OCC = D.OCC; // World War occupation and encirclement (src/data/occupation.js, shared with the page)
 const TECH = D.TECH; // World War research in the capital (src/data/tech.js, shared with the page) // World War: armies, routes and battles (src/data/war.js, shared with the page)
 // The map is "study" (the 76 on the list) or "full" (every country, src/data/full.js). These tables are
 // filled in place, so the host can switch maps while the server runs (admin "map").
@@ -115,12 +116,12 @@ function rates(pid) {
   const lands = landsOf(pid);
   let gold = 0.6 + 0.7 * (W.charted[pid] || []).length, troops = 0.5, land = 0;
   for (const k of lands) { // each country pays in by its size and position, and according to its mood
-    const m = E.incomeMult(happyOf(k)) * damageMult(k), f = W.fac[k] || {}, y = yieldOf(k); // damageMult: natural disasters
+    const m = E.incomeMult(happyOf(k)) * damageMult(k) * occMult(k) * cutMult(k), f = W.fac[k] || {}, y = yieldOf(k); // damageMult: natural disasters; occMult, cutMult: occupation and encirclement
     gold += (y.gold + E.marketGold(E.levelOf(f, "market"))) * m;
     troops += (y.troops + E.barracksTroops(E.levelOf(f, "barracks"))) * m;
     land += y.supplies * m;
   }
-  const factories = lands.reduce((a, k) => a + lvOf(k, "factory") * damageMult(k), 0); // levels, not buildings (less in struck land)
+  const factories = lands.reduce((a, k) => a + lvOf(k, "factory") * damageMult(k) * occMult(k) * cutMult(k), 0); // levels, not buildings (less in struck land)
   const im = W.admin.income ?? 1, fx = wfx(pid); // fx: the wonders they hold
   // in World War each country trains its own troops (warGrowth already includes the income setting and the Sun Citadel)
   return { gold: gold * im * fx.gold, troops: warOn() ? warRate(lands) : troops * im * fx.troops, supplies: (E.baseSupplies + land + E.factorySupplies * factories) * fx.supplies - E.upkeep * lands.length };
@@ -188,6 +189,7 @@ function blankWorld() {
     calSecs: 0, // game seconds since this simulation began: the calendar's clock (stops while paused; src/data/calendar.js)
     builds: {}, // World War constructions: country -> { type, to, left (seconds of work at full speed), total, cost, owner }
     guard: {}, // World War: each player's capital guard now (pid -> troops; missing = full)
+    occ: {}, cut: {}, // World War occupation (country -> OCC.occupy record) and cut-off land (country -> { o, at, pt }); src/data/occupation.js
     admin:{ paused: 0, peaceUntil: 0, noRebels: false, income: 1, fatigue: 1, war: false }, // host settings, kept in the save
     map: "study" };
 }
@@ -197,6 +199,7 @@ if (!process.argv.includes("--reset") && fs.existsSync(SAVE)) {
   try { W = { ...blankWorld(), ...JSON.parse(fs.readFileSync(SAVE, "utf8")) }; loaded = true; } catch (e) { console.error("world.json unreadable, starting fresh:", e.message); }
 }
 W.guard = W.guard || {};
+W.occ = W.occ || {}; W.cut = W.cut || {};
 for (const p of Object.values(W.players)) { p.supplies ??= E.startSupplies; p.morale ??= E.moraleStart; }
 // --full-world (or --map full / --map study) picks the map; otherwise the saved world's map is kept
 const mapArg = process.argv.includes("--full-world") ? "full" : process.argv.includes("--map") ? process.argv[process.argv.indexOf("--map") + 1] : null;
@@ -248,8 +251,9 @@ const siegeTime = (att, def, morale = E.moraleRest) =>
   Math.round(Math.min(R.siegeMax, Math.max(R.siegeMin, R.siegeMs * Math.sqrt((def + 10) / (att + 10)) * E.siegeMult(morale))) / 100) * 100;
 // lands by owner: built once and thrown away whenever an owner changes (reads far outnumber writes)
 let landsCache = null;
-function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; replayNote(k); if (W.builds && W.builds[k] && W.builds[k].owner !== pid) delete W.builds[k]; } // a construction is lost with the land
-function dropOwner(k) { delete W.owner[k]; landsCache = null; replayNote(k); if (W.builds) delete W.builds[k]; }
+let cutDirty = true; // ownership, a capital, charting or an alliance changed: work out the cut-off land again (cutUpdate)
+function setOwner(k, pid) { W.owner[k] = pid; landsCache = null; cutDirty = true; replayNote(k); if (W.builds && W.builds[k] && W.builds[k].owner !== pid) delete W.builds[k]; } // a construction is lost with the land
+function dropOwner(k) { delete W.owner[k]; landsCache = null; cutDirty = true; replayNote(k); if (W.builds) delete W.builds[k]; }
 const landsOf = (pid) => {
   if (!landsCache) {
     landsCache = new Map();
@@ -306,6 +310,7 @@ function removeMember(pid) {
   const al = allianceOf(pid);
   if (!al) return null;
   al.members = al.members.filter((m) => m !== pid);
+  cutDirty = true; // an ally's land no longer joins theirs
   for (const m of al.members) W.truces[pairKey(pid, m)] = Date.now() + TRUCE_MS;
   if (!al.members.length) delete W.alliances[al.id];
   else if (al.leader === pid) al.leader = al.members[0];
@@ -352,6 +357,8 @@ function endSimulation(now) {
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {}; W.guard = {};
+  W.occ = {}; W.cut = {}; cutDirty = true; // nothing occupied or cut off (src/data/occupation.js)
+  for (const p of Object.values(W.players)) p.occNews = [];
   W.builds = {}; W.calSecs = 0; // constructions are gone, and the calendar starts again on 1 March
   W.lines = {}; W.raids = {}; for (const p of Object.values(W.players)) { p.planRun = null; p.raidAt = 0; } // battle plans and supply lines
   W.truces = {}; W.invites = {}; // alliances themselves carry on into the next simulation
@@ -404,7 +411,7 @@ const ARMY_MAX = 12; // armies one player can have on the move at once
 const VIA = { land: "by land", sea: "by sea", air: "by air" };
 // a country trains troops up to this many: bigger countries and more Barracks hold more (armies can bring more)
 const warCap = () => Infinity; // no ceiling: every country keeps training (Barracks train faster)
-const warGrowth = (k) => damageMult(k) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) * wfx(W.owner[k]).troops *
+const warGrowth = (k) => damageMult(k) * occMult(k) * (cutOff(k) || partisansOn(k) ? 0 : 1) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) * E.incomeMult(happyOf(k)) * (W.admin.income ?? 1) * wfx(W.owner[k]).troops *
   (W.players[W.owner[k]] ? TECH.growMult(techOf(W.players[W.owner[k]]).lv) : 1); // Conscription research
 const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
 const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
@@ -417,7 +424,7 @@ const friendlyTo = (pid, k) => W.owner[k] === pid || allied(pid, W.owner[k]);
 const calSecs = () => W.calSecs || 0;
 const month = () => CAL.at(calSecs()).m;
 // construction speed in country k (1 = normal): half in a hard winter
-const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k); // winter and disaster damage slow construction
+const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k) * occMult(k) * (cutOff(k) ? 0 : 1); // winter, disaster damage and occupation slow construction; cut-off land builds nothing
 function warCtx(pid) {
   const charted = W.charted[pid] || [];
   return {
@@ -464,6 +471,7 @@ function noRoute(pid, from, to, via) {
 function warStart() {
   W.admin.war = true;
   W.armies = {}; W.battles = {}; W.clashes = {}; W.guard = {}; W.lines = {}; W.raids = {}; // every capital guard starts full
+  W.occ = {}; W.cut = {}; cutDirty = true; // occupation and encirclement (src/data/occupation.js)
   const sieges = Object.keys(W.sieges).length;
   W.sieges = {}; // called off: the defenders keep their land
   for (const p of Object.values(W.players)) {
@@ -482,6 +490,7 @@ function warEnd() {
   W.clashes = {}; W.lines = {}; W.raids = {};
   for (const p of Object.values(W.players)) p.planRun = null;
   buildsFinish();
+  W.occ = {}; W.cut = {}; // occupation and encirclement are World War rules
   W.admin.war = false;
   // troops pool again: each country keeps 5 (a capital also keeps its capital guard), the rest goes back to its owner
   for (const p of Object.values(W.players)) {
@@ -494,6 +503,73 @@ function warEnd() {
   }
   log("World War is over. Troops are pooled again and land is taken by naming it.");
   return [na, nb];
+}
+
+// ---- occupation and encirclement (World War; rules in src/data/occupation.js, shared with the page) ----
+// W.occ: country -> { o, prev, t0, secs, pt } (times in calendar seconds, which stop while paused). W.cut: country ->
+// { o, at, pt } for land cut off from its owner's capital, worked out again whenever ownership, a capital, charting or an
+// alliance changes (cutDirty). Records left behind by a change of hands are stale and count for nothing.
+function occRec(k) { const r = W.occ && W.occ[k]; return r && r.o === W.owner[k] ? r : null; }
+function occMult(k) { return warOn() ? OCC.mult(occRec(k), calSecs()) : 1; } // 0.25-1: what newly taken land makes
+function cutOff(k) { const c = W.cut && W.cut[k]; return warOn() && !!c && c.o === W.owner[k]; }
+function cutMult(k) { return cutOff(k) ? OCC.cut.output : 1; } // half gold and supplies from cut-off land
+function partisansOn(k) { return warOn() && OCC.active(occRec(k), W.garrison[k] || 0, occMin(k)); } // no troops train meanwhile
+const occMin = (k) => OCC.minFor(D.COUNTRY_AREA[k]);
+// one breadth-first search from each capital; true when anything changed
+function cutUpdate() {
+  cutDirty = false;
+  if (!warOn()) { const had = Object.keys(W.cut).length; W.cut = {}; return had > 0; }
+  const t = calSecs(), want = {};
+  for (const p of Object.values(W.players)) {
+    const lands = landsOf(p.id);
+    if (!lands.length) continue;
+    const charted = W.charted[p.id] || [];
+    const g = { friendly: (k) => friendlyTo(p.id, k), land: (k) => LAND[k], seas: (k) => (COAST[k] || []).filter((w) => charted.includes(w)), coasts: (w) => (WATERS[w] || {}).coasts || [] };
+    for (const k of OCC.cutOff(lands, p.home, g)) want[k] = p.id;
+  }
+  let changed = false;
+  for (const k of Object.keys(W.cut)) if (want[k] !== W.cut[k].o) { delete W.cut[k]; changed = true; }
+  for (const k in want) if (!W.cut[k]) { W.cut[k] = { o: want[k], at: t, pt: t + OCC.pulse }; changed = true; }
+  return changed;
+}
+// once a second: occupations settle, partisans strike, cut-off garrisons wear down
+function occTick() {
+  const t = calSecs();
+  for (const k of Object.keys(W.occ)) {
+    const r = occRec(k);
+    if (!r || OCC.settled(r, t)) { delete W.occ[k]; continue; }
+    if (t < r.pt) continue;
+    r.pt = Math.max(r.pt + OCC.pulse, t);
+    if (W.battles[k]) continue; // its troops are in the fight
+    const g = W.garrison[k] || 0, kill = OCC.partisans(g, occMin(k));
+    if (!kill) continue;
+    W.garrison[k] = g - kill;
+    if (W.garrison[k] < 1) occUprising(k);
+  }
+  for (const k of Object.keys(W.cut)) {
+    const c = W.cut[k];
+    if (!cutOff(k) || t < c.pt) continue;
+    c.pt = Math.max(c.pt + OCC.pulse, t);
+    if (!W.battles[k]) W.garrison[k] = Math.max(0, (W.garrison[k] || 0) - OCC.cutLoss(W.garrison[k] || 0));
+  }
+}
+// the garrison of an occupied country is gone: it rises up and goes unclaimed (the log never names it)
+function occUprising(k) {
+  const p = W.players[W.owner[k]], now = Date.now();
+  dropOwner(k);
+  for (const o of [W.garrison, W.fac, W.happy, W.revolts, W.festCool, W.sieges, W.occ, W.cut]) delete o[k];
+  W.changed[k] = now;
+  if (!p) return;
+  bumpMorale(p, "revoltLost");
+  p.occNews = [...(p.occNews || []).filter((n) => now - n.t < 60e3), { t: now, kind: "rose", k }].slice(-6);
+  if (p.home === k) p.home = landsOf(p.id).sort((a, b) => (W.garrison[b] || 0) - (W.garrison[a] || 0))[0] || null;
+  log(`Partisans rose up in land held by ${p.name}. It's free land now.`);
+  if (!landsOf(p.id).length) { log(`${p.name}'s empire has fallen.`); p.home = null; }
+}
+function occPublic() {
+  const t = calSecs(), out = {};
+  for (const k in W.occ) { const r = occRec(k); if (r && !OCC.settled(r, t)) out[k] = { o: r.o, m: Math.round(OCC.mult(r, t) * 100) / 100, left: Math.ceil(OCC.left(r, t)), min: occMin(k) }; }
+  return out;
 }
 
 // an army reaches its target: true when it's done (joined a garrison or a battle, or turned back),
@@ -547,7 +623,9 @@ function battleWon(b, now) {
   const k = b.country, a = W.players[b.att], d = W.players[W.owner[k]];
   delete W.battles[k];
   if (!a) return;
+  const was = occRec(k); // taken back by the previous owner while occupied: liberated, not occupied
   setOwner(k, a.id);
+  if (OCC.liberates(was, a.id)) delete W.occ[k]; else W.occ[k] = OCC.occupy(a.id, d ? d.id : null, calSecs()); // src/data/occupation.js
   W.garrison[k] = Math.max(1, Math.round(b.a));
   W.happy[k] = d ? E.happyConquered : E.happyStart;
   delete W.revolts[k]; delete W.sieges[k];
@@ -584,6 +662,7 @@ setInterval(() => {
   if (!warOn() || W.admin.paused) return;
   const t = now / 1000;
   let changed = false;
+  if (cutDirty && cutUpdate()) changed = true; // encirclement (src/data/occupation.js)
   const m = month(); // armies in a hard winter lose troops on the way
   for (const a of Object.values(W.armies)) { const k = SEASONS.armyIn(a, t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
   TERRAIN.desertTick(Object.values(W.armies), t, m, dt); // and land armies in a desert summer
@@ -1423,6 +1502,7 @@ const moves = {
     if (!res.ok) { p.gold = Math.max(0, p.gold - 5); return miss(p, water, res, "Wrong name. Lost 5 gold."); }
     p.gold -= cost;
     (W.charted[p.id] = W.charted[p.id] || []).push(water);
+    cutDirty = true; // a new sea can join their land
     return { ok: true, msg: `Charted ${WATERS[water].name}. Its coasts are in reach.`, grade: graded(water, res) };
   },
 
@@ -1540,6 +1620,7 @@ const moves = {
     if (allianceOf(p.id)) return { ok: false, msg: "Leave your alliance first." };
     if (al.members.length >= ALLY_MAX) return { ok: false, msg: `${al.name} is full.` };
     al.members.push(p.id);
+    cutDirty = true; // allies' land joins theirs
     delete W.invites[p.id];
     for (const k in W.sieges) if (allied(W.sieges[k].attacker, W.sieges[k].defender)) delete W.sieges[k]; // no fighting inside
     for (const b of Object.values(W.battles)) if (allied(b.att, b.def)) battleHeld(b);
@@ -1892,6 +1973,7 @@ setInterval(() => {
   lastTick = now;
   if (W.admin.paused) { broadcast(); return; } // the host stopped the clock: no income, no timers
   W.calSecs = calSecs() + dt; // the calendar (World War shows it)
+  if (warOn()) { if (cutDirty) cutUpdate(); occTick(); } // occupation, partisans, cut-off land (src/data/occupation.js)
   if (warOn()) buildTick(dt); // constructions
   for (const p of Object.values(W.players)) {
     if (!landsOf(p.id).length) continue;
@@ -2037,6 +2119,9 @@ function publicState() {
         aPlan: b.aPlan || 1, planBonus: PLANS.mult(b, false), noRally: b.noRally || 0, // battle plans (src/data/plans.js)
         ...(b.landUntil ? { landVia: b.landVia, landMult: b.landMult, landUntil: b.landUntil } : {}), // a hard landing (src/data/terrain.js)
       })),
+      // occupation and cut-off land, public: country -> { o: owner, m: share it makes now, left: seconds to settle, min: troops
+      // the partisans want }, and country -> owner (src/data/occupation.js)
+      occ: occPublic(), cut: Object.fromEntries(Object.keys(W.cut).filter(cutOff).map((k) => [k, W.cut[k].o])),
       // supply lines, public so anyone can raid them; cut: "enemy" or "raid" while it's cut
       lines: Object.entries(lineMap()).filter(([, l]) => l.base).map(([id, l]) => ({ id, owner: l.owner, to: l.to, path: l.path, cut: l.cut || null })),
     } : {}),
@@ -2066,6 +2151,7 @@ function privateState(pid) {
     // World War: what each of my countries trains a second, and up to how many
     spy: spyView(p), // spy rings, the spy at work, spies caught in my land (src/data/spies.js)
     disasters: disPrivate(p), // natural disasters on my land: naming, damage, repair
+    occNews: (p.occNews || []).filter((n) => Date.now() - n.t < 60e3), // uprisings on my land (src/data/occupation.js)
     ...(warOn() ? { tech: techView(p), plans: planView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }

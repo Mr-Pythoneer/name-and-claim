@@ -72,6 +72,9 @@
       `<pattern id="${svg.id}-frost" class="shade-pat" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" class="frost-tint"/>` +
       `<path d="M1.5 0.6v1.8M0.6 1.5h1.8M4.5 3.6v1.8M3.6 4.5h1.8" class="frost-mark"/></pattern>` +
       `<pattern id="${svg.id}-wet" class="shade-pat" patternUnits="userSpaceOnUse" width="5" height="5"><path d="M0 5 5 0M-1 1 1-1M4 6 6 4" class="wet-mark"/></pattern>`;
+    // World War occupation (a faint hatch) and cut-off land (small dark crosses under a dashed red outline; src/data/occupation.js)
+    defs.innerHTML += `<pattern id="${svg.id}-occ" class="shade-pat" patternUnits="userSpaceOnUse" width="5" height="5"><path d="M0 0 5 5M4-1 6 1M-1 4 1 6" class="occ-mark"/></pattern>` +
+      `<pattern id="${svg.id}-cut" class="shade-pat" patternUnits="userSpaceOnUse" width="5" height="5"><path d="M1.6 1.6 3.4 3.4M3.4 1.6 1.6 3.4" class="cut-mark"/></pattern>`;
     const root = el("g", { class: "world" }, svg);
     el("path", { d: G.sphere, class: "sea" }, root);
     el("path", { d: G.grat, class: "grat" }, root);

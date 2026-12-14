@@ -191,7 +191,7 @@
     if (CAMPAIGNS[campaign].training) Object.assign(S, { training: true, gold: 60, troops: 40 });
     // World War: troops live in countries (gar), attacks travel as armies and end in battles
     S.war = war;
-    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {}, builds: {}, guard: {} });
+    if (war) Object.assign(S, { troops: 0, gar: {}, armies: [], battles: [], clashes: [], nextArmy: 1, tech: newTech(), nuked: {}, builds: {}, guard: {}, occ: {}, cut: {} });
     setCamp();
     startCampaignView();
     feedback("Choose your homeland. Click any lit country, then type its name.", "info");
@@ -208,7 +208,7 @@
     $("#s-lands-t").textContent = "/" + camp.countries.size;
     $("#s-waters-t").textContent = "/" + camp.waters.size;
     $("#s-troops").parentNode.title = S.war ? "Troops: every country trains its own and keeps them there. The total of your garrisons" : "Troops: spent to claim countries";
-    order = null; moving = null; shownMonth = -1;
+    order = null; moving = null; shownMonth = -1; cutDirty = true;
     if (!S.replay) S.replay = freshReplay();
     warSync();
     buildJump();
@@ -238,7 +238,9 @@
   function repWho(rp, o) {
     if (o && o !== "x" && !rp.owners[o]) rp.owners[o] = { name: o === "p" ? "You" : rivalName(o), color: cssColor(o) || "#888" };
   }
+  let cutDirty = true; // ownership, a capital or charting changed: work out the cut-off land again (src/data/occupation.js)
   function note(k) {
+    cutDirty = true;
     const rp = S && S.replay;
     if (!rp) return;
     let cur = repNow.get(rp);
@@ -308,7 +310,7 @@
     const lands = myLands();
     let gold = 0.6 + 0.7 * chartedCount(), troops = 0.5, land = 0;
     for (const k of lands) {
-      const m = ECON.incomeMult(happyOf(k)) * damageMult(k), f = facOf(k), y = yieldOf(k); // damageMult: natural disasters
+      const m = ECON.incomeMult(happyOf(k)) * damageMult(k) * occMult(k) * cutMult(k), f = facOf(k), y = yieldOf(k); // damageMult: natural disasters; occMult, cutMult: occupation and encirclement
       gold += m * (y.gold + ECON.marketGold(ECON.levelOf(f, "market")));
       troops += m * (y.troops + ECON.barracksTroops(ECON.levelOf(f, "barracks")));
       land += m * y.supplies;
@@ -316,7 +318,7 @@
     const fx = wfx(); // wonders you hold
     troops *= fx.troops;
     if (S.war) troops = lands.reduce((a, k) => a + (battleAt(k) ? 0 : warGrowth(k)), 0); // each country grows its own garrison
-    return { gold: gold * fx.gold, troops, supplies: (ECON.baseSupplies + land + lands.reduce((a, k) => a + ECON.factoryAt(lvOf(k, "factory")) * damageMult(k), 0)) * fx.supplies - ECON.upkeep * lands.length };
+    return { gold: gold * fx.gold, troops, supplies: (ECON.baseSupplies + land + lands.reduce((a, k) => a + ECON.factoryAt(lvOf(k, "factory")) * damageMult(k) * occMult(k) * cutMult(k), 0)) * fx.supplies - ECON.upkeep * lands.length };
   }
 
   // ---------- happiness, morale, administration ----------
@@ -396,6 +398,7 @@
     const keys = on ? [...camp.countries].filter((k) => !nukedAt(k)) : [];
     map.setShade("frost", SEASONS.frostKeys(keys, m));
     map.setShade("wet", SEASONS.wetKeys(keys, m));
+    occPaint();
     buildMarks();
   }
   function buildMarks() {
@@ -565,7 +568,7 @@
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
-      h += `<p class="sub">${hidden ? "" : yieldLine(k, ECON.incomeMult(happyOf(k)) * damageMult(k), !unnamed)}</p>`;
+      h += `<p class="sub">${hidden ? "" : yieldLine(k, ECON.incomeMult(happyOf(k)) * damageMult(k) * occMult(k) * cutMult(k), !unnamed)}</p>`;
       if (S.war) h += SEASONS.line(k, month()) + TERRAIN.line(k, month()) + disHTML(k) + warMineHTML(k);
       const bk = S.war && S.builds[k]; // a construction under way here
       h += moodHTML(k) + wonderCardHTML(k) + (S.war && !bk ? `<p class="sub">${SEASONS.buildNote}</p>` : "") + `<div class="facs">`;
@@ -862,6 +865,7 @@
     delete S.misses[w]; delete S.scouted[w]; delete S.hinted[w];
     S.gold -= cost;
     S.charted[w] = true;
+    cutDirty = true; // a new sea can join your land
     snd("claim");
     const n = WATERS[w].coasts.filter((c) => camp.countries.has(c) && !mine(c)).length;
     feedback(`Charted ${theName(w)}. ${n} new ${n === 1 ? "coast is" : "coasts are"} in reach by sea.${res.typo ? " (Spelling: " + WATERS[w].name + ")" : ""}`, "ok");
@@ -989,6 +993,7 @@
     map.ping(placeXY(k), name, "reveal", 4500);
     if (ev.type === "water") {
       S.charted[k] = false;
+      cutDirty = true; // the sea no longer joins your land
       feedback(`${prefix}It was ${theName(k)}. The route is closed until you chart it again.`, "bad");
     } else if (lvOf(k, "fort")) {
       const left = lvOf(k, "fort") - 1;
@@ -1189,7 +1194,7 @@
   const calSecs = () => (S ? S.t + (S.calOff || 0) : 0); // the calendar's clock: game time, plus any jump from the test hook
   const month = () => CAL.at(calSecs()).m;
   // construction speed in country k (1 = normal): half in a hard winter
-  const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k); // winter and disaster damage slow construction
+  const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k) * occMult(k) * (cutOff(k) ? 0 : 1); // winter, disaster damage and occupation slow construction; cut-off land builds nothing
   const seasonSlow = () => (S && S.war ? TERRAIN.slow(SEASONS.slow(month())) : null); // and terrain (src/data/terrain.js)
   const holdsNext = (o, k) => TERRAIN.beachhead(LAND[k], (n) => S.owner[n] === o); // o holds a land neighbour of k: no hard landing
   const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
@@ -1219,12 +1224,12 @@
 
   // ---- garrisons grow ----
   function warGrowth(k) {
-    return damageMult(k) * wfx().troops * TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
+    return damageMult(k) * occMult(k) * (cutOff(k) || partisansOn(k) ? 0 : 1) * wfx().troops * TECH.growMult(techLv()) * (ECON.incomeMult(happyOf(k)) * WAR.growth(yieldOf(k).troops, lvOf(k, "barracks")) + (k === S.homeland ? CAPITAL_LEVY : 0));
   }
   function rivalHome(k) { const r = S.rivals.find((x) => x.start === k); return r && S.owner[k] === r.id ? r : null; }
   function rivalGrowth(k) {
     const D = DIFF[S.diff], home = !!rivalHome(k);
-    return damageMult(k) * wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
+    return damageMult(k) * occMult(k) * (cutOff(k) || partisansOn(k) ? 0 : 1) * wfx(S.owner[k]).troops * D.warGrow * (aiOf(rivalOf(S.owner[k])).grow || 1) * (WAR.growth(yieldOf(k).troops, home ? D.rivalBarracks : 0) + (home ? CAPITAL_LEVY : 0));
   }
   const capOf = (k) => garCap(mine(k) ? lvOf(k, "barracks") : rivalHome(k) ? DIFF[S.diff].rivalBarracks : 0);
   // ---- the capital guard (ECON.capitalGuard): your homeland's and every rival capital's. It never moves, fights in
@@ -1515,14 +1520,18 @@
     paint(); updatePanel(); save();
   }
   function takeCountry(k, who, prev) {
+    const was = occRec(k), freed = OCC.liberates(was, who); // the previous owner taking it back: liberated, not occupied
     S.owner[k] = who; note(k);
+    S.occ = S.occ || {};
+    if (freed) delete S.occ[k]; else S.occ[k] = OCC.occupy(who, prev, S.t);
     if (who === "p") {
       S.stats.claimed++;
       S.happy[k] = prev ? ECON.happyConquered : ECON.happyStart;
       if (prev) { addMorale("siegeWon"); angered(prev); checkRivalAlive(prev); }
       snd("held");
       map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
-      feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.`, "ok");
+      feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.` +
+        (freed ? " You liberated it, so it isn't occupied." : ` It's occupied: it makes ${Math.round(OCC.start * 100)}% at first. Keep at least ${occMin(k)} troops here against partisans.`), "ok");
     } else if (prev === "p") {
       delete S.fac[k]; delete S.happy[k];
       if (S.builds) delete S.builds[k]; // a construction there is lost with it
@@ -1542,6 +1551,7 @@
   }
   function warTick(dt) {
     growTick(dt);
+    occTick(); if (S.over) return; // occupation, partisans and cut-off land (src/data/occupation.js)
     guardTick(dt);
     techTick();
     buildTick(dt);
@@ -1808,6 +1818,7 @@
   function warMineHTML(k) {
     const b = battleAt(k), g = garOf(k);
     let h = b ? battleHTML(b) : `<p class="sub">Garrison <b>${Math.floor(g)}</b>, +${warGrowth(k).toFixed(1)} a second.</p>`;
+    h += occHTML(k); // occupied, cut off
     if (k === S.homeland && guardCap("p") && !b) { // in a battle the guard shows in the battle box
       const gd = Math.floor(guardOf("p")), c = guardCap("p");
       h += `<p class="sub">Capital guard ${gd}${gd < c ? ` (refilling to ${c})` : ""}, garrison ${Math.floor(g)}. The guard never leaves and fights in every battle here; it grows with the land you hold.</p>`;
@@ -1837,6 +1848,7 @@
     const b = battleAt(k), owner = S.owner[k];
     let h = b ? battleHTML(b) : `<p class="sub">Defenders: ${owner ? aboutN(garOf(k), owner) : Math.round(garOf(k))}${guardAt(k) ? `, plus a capital guard of ${Math.floor(guardAt(k))}` : ""}.</p>`;
     if (rivalHome(k)) h += `<p class="sub">${rivalName(owner)}'s capital. Its guard never leaves and grows with their land.</p>`;
+    h += occHTML(k); // occupied, cut off
     h += weaponsHTML(k) + raidHTML(k);
     if (S.planRun && S.planRun.key === k) return h + planRunHTML();
     if (!reach(k)) return h + `<p class="sub">Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.</p>`;
@@ -2599,6 +2611,7 @@
   function warOff() {
     if (warView) warView.clear();
     map.setShade("frost", []); map.setShade("wet", []); map.setMarks([]); // seasons and constructions
+    map.setShade("occ", []); map.setShade("cut", []); // occupation and cut-off land
     $("#stat-date").hidden = true;
     markAlarms(new Map());
     if (warShown && !event) $("#alert").hidden = true;
@@ -2658,6 +2671,110 @@
   const disHidden = (k) => { const r = disAt(k); return !!r && r.o === "p" && !r.named; }; // its name is still the question
   const disMarks = () => (S && S.war && S.disasters ? Object.entries(S.disasters.hits).map(([k, r]) => ({ k, state: r.fix ? "fix" : r.o === "p" && !r.named ? (r.missed ? "missed" : "new") : "named" })) : []);
   const disFade = (r) => (r.peak ? (r.dmg * DIS.fadeSecs) / r.peak : 0); // seconds until it fades by itself
+  // ---------- occupation and encirclement (World War; rules in src/data/occupation.js) ----------
+  // S.occ: country -> OCC.occupy record (times in game seconds, S.t). S.cut: country -> { o, at, pt } for land cut off
+  // from its owner's capital: yours over seas you've charted, every rival's over any sea of the campaign (none for a
+  // rival that never sails). Worked out again whenever ownership, a capital or charting changes (cutDirty, set in note).
+  // A record left behind by a change of hands is stale and counts for nothing.
+  const OCC = window.OCC;
+  function occRec(k) { const r = S && S.war && S.occ && S.occ[k]; return r && r.o === S.owner[k] ? r : null; }
+  function occMult(k) { return OCC.mult(occRec(k), S.t); } // 0.25-1: what newly taken land makes
+  function cutOff(k) { const c = S && S.war && S.cut && S.cut[k]; return !!c && c.o === S.owner[k]; }
+  function cutMult(k) { return cutOff(k) ? OCC.cut.output : 1; } // half gold and supplies from cut-off land
+  function occMin(k) { return OCC.minFor((window.COUNTRY_AREA || {})[k]); } // troops that keep the partisans quiet
+  function partisansOn(k) { return OCC.active(occRec(k), garOf(k), occMin(k)); } // no troops train meanwhile
+  function cutUpdate() {
+    cutDirty = false;
+    S.cut = S.cut || {};
+    const want = {};
+    for (const o of ["p", ...S.rivals.filter((r) => r.alive).map((r) => r.id)]) {
+      const sails = o === "p" ? (w) => !!S.charted[w] : aiOf(rivalOf(o)).sea === false ? () => false : () => true;
+      const g = { friendly: (k) => S.owner[k] === o, land: (k) => LAND[k], seas: (k) => campCoasts(k).filter(sails), coasts: (w) => WATERS[w].coasts };
+      for (const k of OCC.cutOff(o === "p" ? myLands() : rivalLands(o), capitalKey(o), g)) want[k] = o;
+    }
+    const before = new Set(Object.keys(S.cut).filter((k) => S.cut[k].o === "p"));
+    for (const k of Object.keys(S.cut)) if (want[k] !== S.cut[k].o) delete S.cut[k];
+    for (const k in want) if (!S.cut[k]) S.cut[k] = { o: want[k], at: S.t, pt: S.t + OCC.pulse };
+    // tell the player, never naming the country
+    const cut = Object.keys(want).filter((k) => want[k] === "p" && !before.has(k));
+    const back = capitalKey("p") ? [...before].filter((k) => mine(k) && want[k] !== "p") : [];
+    if (cut.length) {
+      snd("beep");
+      logWhere(cut.length === 1 ? "One of your countries is cut off from your capital." : `${cut.length} of your countries are cut off from your capital.`, cut, "CUT OFF");
+    }
+    if (back.length) logWhere(back.length === 1 ? "One of your countries is reconnected to your capital." : `${back.length} of your countries are reconnected to your capital.`, back, "RECONNECTED", "ok");
+    if (cut.length || back.length) { paint(); updatePanel(true); }
+  }
+  // every tick: occupations settle, partisans strike every 10 s, cut-off garrisons wear down
+  function occTick() {
+    if (cutDirty) cutUpdate();
+    let changed = false;
+    for (const k of Object.keys(S.occ || {})) {
+      const r = occRec(k);
+      if (!r || OCC.settled(r, S.t)) { delete S.occ[k]; changed = true; continue; }
+      if (S.t < r.pt) continue;
+      r.pt = Math.max(r.pt + OCC.pulse, S.t);
+      if (battleAt(k)) continue; // its troops are in the fight
+      const g = garOf(k), kill = OCC.partisans(g, occMin(k));
+      if (!kill) continue;
+      S.gar[k] = g - kill;
+      if (S.gar[k] < 1) { occUprising(k); changed = true; if (S.over) return; }
+    }
+    for (const k of Object.keys(S.cut || {})) {
+      const c = S.cut[k];
+      if (!cutOff(k) || S.t < c.pt) continue;
+      c.pt = Math.max(c.pt + OCC.pulse, S.t);
+      if (!battleAt(k)) S.gar[k] = Math.max(0, garOf(k) - OCC.cutLoss(garOf(k)));
+    }
+    if (changed) { paint(); updatePanel(true); }
+  }
+  // the garrison of an occupied country is gone: it rises up and goes unclaimed, with its own defenders again
+  function occUprising(k) {
+    const o = S.owner[k];
+    delete S.owner[k]; note(k);
+    delete S.occ[k]; delete S.cut[k]; delete S.gar[k];
+    if (o !== "p") { log(`Partisans rose up in land held by ${rivalName(o)}. It's unclaimed now.`); checkRivalAlive(o); return; }
+    delete S.fac[k]; delete S.happy[k];
+    if (S.builds) delete S.builds[k];
+    if (moving && moving.from === k) moving = null;
+    if (event && event.key === k) endEvent();
+    S.stats.lost++; addMorale("revoltLost"); snd("police");
+    map.alarm(placeXY(k), "UPRISING", 5000);
+    logWhere("Partisans rose up in one of your countries. It's unclaimed now.", [k], "UPRISING");
+    feedback("Partisans rose up in one of your countries and drove your troops out. It's unclaimed now.", "bad");
+    hud(true);
+    if (wiped()) lose();
+  }
+  function occPaint() { // a faint hatch on occupied land, a dashed red outline on cut-off land (everyone's)
+    const on = mode === "campaign" && S && S.war && !S.over;
+    map.setShade("occ", on ? Object.keys(S.occ || {}).filter((k) => occRec(k)) : []);
+    map.setShade("cut", on ? Object.keys(S.cut || {}).filter(cutOff) : []);
+  }
+  function occHTML(k) {
+    if (!S.war || !S.owner[k]) return "";
+    const m = mine(k);
+    const r = occRec(k);
+    return (r ? OCC.occLine(OCC.mult(r, S.t), OCC.left(r, S.t), occMin(k), m ? garOf(k) : 0, m) : "") + (cutOff(k) ? OCC.cutLine(m) : "");
+  }
+  // a log line about your countries that doesn't name them, with a button that shows where they are
+  function logWhere(text, keys, label, cls = "bad") {
+    const d = document.createElement("div"), b = document.createElement("button");
+    d.className = "entry where " + cls;
+    d.append(text + " ");
+    b.type = "button"; b.className = "where"; b.textContent = "Show where";
+    b.addEventListener("click", () => {
+      const ks = keys.filter((k) => map.countryKeys.includes(k));
+      if (!ks.length) return;
+      if (ks.length === 1) { map.focusCountry(ks[0], { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ks[0]); }
+      else map.fitBounds(map.boundsOf(ks), { pad: 1.6, maxZoom: 4 });
+      for (const k of ks) map.alarm(placeXY(k), label, 4000);
+    });
+    d.append(b);
+    ui.log.prepend(d);
+    while (ui.log.children.length > 4) ui.log.lastChild.remove();
+    setTimeout(() => d.classList.add("fade"), 14000);
+    setTimeout(() => d.remove(), 15100);
+  }
   // strike country k (held by o): damage, maybe dead soldiers and a wrecked building, and an alert if it's yours
   function disStrike(o, k, type, sev) {
     const D = disS(), T = DIS.get(type);
@@ -3053,7 +3170,7 @@
     // saves from before World War are classic campaigns
     s.war = s.war === true;
     s.wonders = s.wonders || {}; s.wonderCd = s.wonderCd || {}; s.wonderRun = s.wonderRun || null;
-    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; s.guard = s.guard || {}; s.lines = s.lines || {}; s.raids = s.raids || []; s.planRun = s.planRun || null; }
+    if (s.war) { s.gar = s.gar || {}; s.armies = s.armies || []; s.battles = s.battles || []; s.clashes = s.clashes || []; s.nextArmy = s.nextArmy || 1; s.tech = s.tech || newTech(); s.nuked = s.nuked || {}; s.builds = s.builds || {}; s.guard = s.guard || {}; s.lines = s.lines || {}; s.raids = s.raids || []; s.planRun = s.planRun || null; s.occ = s.occ || {}; s.cut = s.cut || {}; }
     return s;
   }
 
@@ -3318,7 +3435,7 @@
 
   // shared pieces for world.js (multiplayer)
   window.NC = {
-    facCard, buildCard,
+    facCard, buildCard, logWhere,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
     theName, letterHint, placeXY, coarse, buildJump, toTitle, switchMap,
     get mode() { return mode; },
@@ -3402,6 +3519,8 @@
     // natural disasters: strike country k now (type from src/data/disasters.js, default one of its hazards this month)
     disaster(k, type, sev) { if (!S || !S.war || !S.owner[k]) return null; return disStrike(S.owner[k], k, type || DIS.pickType(k, CAL.at(S.t).m) || "flood", sev); },
     damageMult: (k) => damageMult(k),
+    // occupation and encirclement (src/data/occupation.js)
+    occMult: (k) => occMult(k), cutOff: (k) => cutOff(k), occMin: (k) => occMin(k), get occ() { return S && S.occ; }, get cut() { return S && S.cut; },
     // run the game forward by `secs` game seconds in 0.2 s ticks, as if unpaused
     advance(secs) { for (let t = 0; t < secs && S && !S.over; t += 0.2) step(0.2); },
     // World War seasons: jump the calendar to the 1st of month m (0 = January), this year or next. Only the date
