@@ -877,6 +877,7 @@ body.training #side { display: none; }
 #panel button.danger:not(:disabled):hover { background: rgba(255, 90, 60, .15); }
 [data-state="nuked"].land { fill: #1d1a16; stroke: #5a3a2a; stroke-dasharray: 2 2; cursor: default; }
 [data-state="nuked"].ring { stroke: #5a3a2a; }
+#panel .src-all { margin-top: 6px; font-size: 12px; padding: 5px 8px; }
 
 </style>
 <style>
@@ -1194,6 +1195,74 @@ body.finding #answer-form { justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) { .vault-dial { transition: none; } .vault-body { animation: none; } }
 
 </style>
+<style>
+/* The Empire list (src/empire.js): your countries, the ones that need you first */
+#btn-empire { position: relative; }
+#btn-empire.on { border-color: var(--sim, var(--me)); color: var(--sim, var(--me)); }
+.emp-badge { position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--bad); color: #fff; font: 700 11px/18px var(--display, sans-serif); text-align: center; }
+#btn-empire.alarm { border-color: var(--bad); }
+#empire { position: absolute; top: 12px; left: 12px; z-index: 6; width: 360px; max-height: calc(100% - 70px); display: flex; flex-direction: column;
+  background: var(--sim-panel, rgba(15, 34, 49, .97)); border: 1px solid var(--sim-line, var(--line)); border-radius: 4px; padding: 10px 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+#empire[hidden] { display: none; }
+.emp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.emp-head b { font: 700 15px var(--display, sans-serif); letter-spacing: .08em; text-transform: uppercase; color: var(--sim, var(--ink)); }
+.emp-head button { padding: 3px 9px; font-size: 12px; }
+#emp-sum { margin: 4px 0 8px; }
+.emp-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; color: var(--ink-2); margin-bottom: 8px; }
+.emp-tools select { background: transparent; color: var(--ink); border: 1px solid var(--sim-line, var(--line)); border-radius: 3px; padding: 2px 4px; font: inherit; }
+.emp-tools select option { background: #071820; }
+.emp-only { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+#emp-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 60px; }
+.emp-group { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--sim-2, var(--ink-3)); margin: 10px 2px 4px; }
+.emp-group small { color: var(--ink-3); }
+.emp-row { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 7px 6px; margin-bottom: 4px; cursor: pointer;
+  border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 3px; background: rgba(255, 255, 255, .02); }
+.emp-row:hover { background: rgba(255, 255, 255, .06); }
+.emp-row.sel { border-color: var(--sim-line, var(--line)); }
+.emp-row.lv3 { border-left-color: var(--bad); background: rgba(239, 111, 83, .08); }
+.emp-row.lv2 { border-left-color: var(--r1, #d9a22b); }
+.emp-pin { width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--ink-3); }
+.emp-pin svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1; }
+.emp-pin:hover, .emp-row.pinned .emp-pin { color: var(--r1, #d9a22b); }
+.emp-row.pinned .emp-pin svg { fill: currentColor; }
+.emp-shape { width: 40px; height: 32px; display: flex; }
+.emp-shape svg { width: 100%; height: 100%; }
+.emp-shape path { fill: var(--sim, var(--land)); opacity: .8; stroke: none; }
+.emp-row.lv3 .emp-shape path { fill: var(--bad); }
+.emp-main { display: flex; flex-direction: column; min-width: 0; }
+.emp-main b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.emp-main b i { font-style: normal; color: var(--ink-2); }
+.emp-main b .tag { font-size: 10px; }
+.emp-main > small { font-size: 11px; color: var(--ink-3); }
+.emp-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.emp-chip { font-size: 10.5px; padding: 1px 6px; border-radius: 2px; border: 1px solid; white-space: nowrap; }
+.emp-chip.l3 { color: #ffb3a1; border-color: rgba(239, 111, 83, .7); background: rgba(239, 111, 83, .15); }
+.emp-chip.l2 { color: #f2cf7a; border-color: rgba(217, 162, 43, .6); }
+.emp-chip.l1 { color: var(--ink-2); border-color: var(--sim-line, var(--line)); }
+.emp-chip.l0 { color: var(--ink-3); border-color: transparent; padding-left: 0; }
+.emp-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.emp-tr { font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
+.emp-tr small { display: block; font-size: 10px; color: var(--ink-3); }
+.emp-mood { width: 46px; height: 4px; background: rgba(255, 255, 255, .1); border-radius: 2px; overflow: hidden; }
+.emp-mood i { display: block; height: 100%; background: var(--good); }
+.emp-mood i.mid { background: var(--r1, #d9a22b); }
+.emp-mood i.bad { background: var(--bad); }
+.emp-act { font-size: 11px; padding: 2px 7px; }
+.emp-empty { color: var(--ink-3); font-size: 13px; padding: 10px 4px; }
+.emp-foot { margin: 8px 0 0; font-size: 11.5px; }
+@media (max-width: 760px) {
+  #empire { top: 8px; left: 8px; right: 8px; width: auto; max-height: 60%; }
+}
+.emp-find { margin: 0 0 8px; }
+.emp-find input { width: 100%; box-sizing: border-box; background: rgba(0, 0, 0, .25); color: var(--ink); border: 1px solid var(--sim-line, var(--line)); border-radius: 3px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.emp-find input:focus { outline: none; border-color: var(--sim, var(--me)); }
+.emp-sug { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.emp-sug:empty { display: none; }
+.emp-sug button { font-size: 11.5px; padding: 2px 8px; }
+#emp-find-msg { margin: 4px 0 0; font-size: 12px; }
+#emp-find-msg:empty { display: none; }
+
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1224,6 +1293,7 @@ body.finding #answer-form { justify-content: flex-end; }
     </div>
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
+      <button id="btn-empire" class="ghost" hidden aria-expanded="false" aria-controls="empire" title="Every country you hold, the ones that need you first">Empire<span id="empire-badge" class="emp-badge" hidden></span></button>
       <button id="btn-atlas" class="ghost">Atlas</button>
       <button id="btn-ally" class="ghost" hidden title="Make alliances">Alliance</button>
       <button id="btn-surrender" class="ghost" hidden title="Give up all your land and start again">Surrender</button>
@@ -1251,6 +1321,22 @@ body.finding #answer-form { justify-content: flex-end; }
       <div class="doom-bar"><i id="doom-bar"></i></div>
     </div>
     <aside id="panel" hidden></aside>
+    <aside id="empire" hidden aria-label="Your empire">
+      <div class="emp-head"><b>Your empire</b><button id="emp-close" class="ghost" aria-label="Close the empire list">Close</button></div>
+      <p id="emp-sum" class="sub"></p>
+      <form id="emp-find-form" class="emp-find" autocomplete="off">
+        <input id="emp-find" placeholder="Find any country: type its name" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Find any country by name">
+        <div id="emp-sug" class="emp-sug"></div>
+        <p id="emp-find-msg" class="sub"></p>
+      </form>
+      <div class="emp-tools">
+        <label>Sort <select id="emp-sort"><option value="need">Needs you first</option><option value="troops">Fewest troops</option><option value="happy">Least happy</option><option value="name">Name</option></select></label>
+        <label>Group <select id="emp-group"><option value="none">None</option><option value="status">By status</option><option value="region">By region</option></select></label>
+        <label class="emp-only"><input type="checkbox" id="emp-only"> Only ones that need me</label>
+      </div>
+      <ul id="emp-list"></ul>
+      <p class="sub emp-foot">Click a country to see it and manage it in its panel. The star pins it to the top.</p>
+    </aside>
     <div id="side">
       <div id="players" hidden></div>
       <div id="log" aria-live="polite"></div>
@@ -4400,6 +4486,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
         for (const g of [...markLayer.children]) if (!seen.has(g.dataset.mark)) g.remove();
       },
       centroid: (key) => G.countries[key].centroid,
+      bounds: (key) => G.countries[key].bounds, bigBounds: (key) => G.countries[key].bigBounds, // [[x0, y0], [x1, y1]]
       waterPoint(key) {
         // the marker closest to the current view centre
         const pts = G.waters[key].points;
@@ -6196,10 +6283,19 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     return Math.max(0, Math.min(cap || Infinity, Math.floor(f(g))));
   }
   // defaults: the source with the most troops, its fastest route, and "most"
+  // the nearest of your countries whose army ("Most") is about 1.6 times the defenders (as far as you know them,
+  // terrain counted), so a far-off big army isn't picked over a close one that can do the job; else the biggest
+  function nearestStrong(k, srcs) {
+    const owner = S.owner[k], def = ((owner ? scout(garOf(k), owner) : garOf(k)) + (owner ? guardAt(k) : 0)) * TERRAIN.defendMult(k);
+    const fast = (x) => (x.routes.find((r) => !r.cap) || x.routes[0]).secs;
+    const ok = srcs.filter((x) => x.routes.some((r) => !r.cap) && amountOf(x.g, "most") >= def * 1.6).sort((a, b) => fast(a) - fast(b));
+    return (ok[0] || srcs[0]).k;
+  }
   function planAttack(k) {
     const srcs = attackSources(k).filter((s) => !s.busy);
     if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most", extra: [], stops: [], planning: false };
     if (!srcs.length) return { srcs, legs: [] };
+    if (!order.from) order.from = nearestStrong(k, srcs); // first look: the nearest country that can win it
     const s = srcs.find((x) => x.k === order.from) || srcs[0];
     if (s.k !== order.from) order.stops = []; // a route is planned from one country
     order.stops = order.stops.filter((x) => mine(x));
@@ -6637,6 +6733,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   let shiftHeld = false;
   function warPanelClick(d) {
     if (d.tech) { startResearch(d.tech); return updatePanel(); }
+    if (d.act === "src-all" && order) { order.allSrc = !order.allSrc; return updatePanel(); }
     if (planPanelClick(d)) return; // battle plans and raids
     if (d.act === "strike") { strike = { k: sel.key }; nukeRun = null; feedback("Name the country to send the bombers.", "info"); updatePanel(); return focusInput(); }
     if (d.act === "nuke") return startNuke(sel.key);
@@ -6773,10 +6870,13 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     if (!p.s) return h + `<p class="sub">Every country of yours that can reach it is fighting. Wait for those battles to end.</p>`;
     h += `<div class="war-order"><div class="wo-h">Send an army from</div><div class="war-pick">`;
     const picked = (k2) => k2 === p.s.k || order.extra.includes(k2);
-    const shown = p.srcs.slice(0, 6);
-    for (const x of order.extra) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
+    // nearest first; "Show all" lists every country of yours that can reach it, and the picked ones always show
+    const fast = (s) => (s.routes.find((r) => !r.cap) || s.routes[0]).secs, whole = (s) => (s.routes.some((r) => !r.cap) ? 0 : 1);
+    const near = p.srcs.slice().sort((a, b) => whole(a) - whole(b) || fast(a) - fast(b));
+    const shown = order.allSrc ? near : near.slice(0, 6);
+    for (const x of [p.s.k, ...order.extra]) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
     for (const s of shown) h += `<button data-from="${s.k}" class="${picked(s.k) ? "on" : ""}" title="Shift-click to add or remove"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
-    h += `</div>` + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
+    h += `</div>` + (p.srcs.length > 6 ? `<button class="wide ghost src-all" data-act="src-all">${order.allSrc ? "Show only the nearest" : `Show all ${p.srcs.length} countries that can reach it`}</button>` : "") + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
     if (p.broken) return h + `</div>`;
     if (!b) h += planBoxHTML();
@@ -8351,6 +8451,46 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   });
 
   // shared pieces for world.js (multiplayer)
+  // The Empire list (src/empire.js): your countries and what each needs. A name stays hidden whenever the
+  // country panel would hide it (it's the answer to something), and on the study map.
+  (window.EmpireProviders = window.EmpireProviders || {}).campaign = {
+    active: () => mode === "campaign" && !!S && S.started && !S.over,
+    rows() {
+      const K = window.EmpireKit, out = [];
+      for (const k of myLands()) {
+        const hidden = (event && event.key === k) || fest === k || (S.war && (threatened(k) || disHidden(k)));
+        const flags = [], acts = [];
+        if (event && event.key === k) flags.push({ lv: 3, t: `${event.kind === "disaster" ? "Disaster" : event.kind === "invasion" ? "Invasion" : event.kind === "revolt" ? "Revolt" : "Unrest"}: name it now` });
+        if (S.war) {
+          if (battleAt(k)) flags.push({ lv: 3, t: "Battle: name it to rally" });
+          else if (S.armies.some((a) => a.to === k && a.owner !== "p")) flags.push({ lv: 3, t: "Enemy army on the way" });
+          const d = disAt(k);
+          if (d && d.o === "p" && !d.named) { if (!(event && event.key === k)) flags.push({ lv: 3, t: "Disaster: name it" }); }
+          else if (d && damageMult(k) < 1) { flags.push({ lv: 2, t: `Damaged: ${Math.round((1 - damageMult(k)) * 100)}% less` }); if (!d.fix) acts.push({ a: "repair", label: "Repair" }); }
+          if (partisansOn(k)) flags.push({ lv: 3, t: "Partisans: send troops" });
+          else if (occRec(k)) flags.push({ lv: 1, t: `Occupied: ${Math.round(occMult(k) * 100)}% output` });
+          if (cutOff(k)) flags.push({ lv: 3, t: "Cut off from your capital" });
+          if (!battleAt(k) && garOf(k) < 5 && [...LAND[k]].some((n) => S.owner[n] && S.owner[n] !== "p")) flags.push({ lv: 2, t: "Few troops on a border" });
+          if (S.builds[k]) flags.push({ lv: 1, t: `Building: ${FAC[S.builds[k].type] ? FAC[S.builds[k].type].name : "under way"}` });
+        }
+        const h = happyOf(k), m = K.mood(h, ECON.revoltBelow);
+        if (m) flags.push(m);
+        if (h < 50 && fest !== k && (S.festCd[k] || 0) <= S.t) acts.push({ a: "festival", label: "Festival" });
+        out.push({ k, named: !hidden && !ownUnnamed() && !S.wonderRun, capital: S.homeland === k, troops: S.war ? garOf(k) : null, rate: S.war && !battleAt(k) ? warGrowth(k) : 0, happy: h, flags, acts });
+      }
+      return out;
+    },
+    open(k) { if (mode !== "campaign" || !mine(k)) return; map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
+    act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    busy: () => !!event, // a timed "name the flashing place" alert
+    // the Find box: any country or sea in this campaign, yours or not. Found this way, it counts as hinted.
+    find(k) {
+      if (WATERS[k]) { if (!camp.waters.has(k)) return `${WATERS[k].name} isn't part of this campaign.`; map.focusPoint(map.waterPoint(k), 3); select("water", k); }
+      else { if (!camp.countries.has(k)) return `${COUNTRIES[k].name} isn't part of this campaign.`; map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); }
+      S.hinted[k] = true;
+      return null;
+    },
+  };
   window.NC = {
     facCard, buildCard, logWhere,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
@@ -9106,6 +9246,15 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     srcCache.map.set(k, out);
     return out;
   }
+  // the nearest of my countries (the list is nearest first) whose army ("Most") is about 1.6 times the defenders as
+  // far as I can see them, terrain counted, so a far-off big army isn't picked over a close one that can do the job;
+  // else the biggest. Sending to my own or an ally's land: simply the nearest.
+  function nearestStrongW(k, list) {
+    if (guarded(k)) return list[0].s;
+    const def = defendersOf(k) * TERRAIN.defendMult(k);
+    const ok = list.find((x) => x.routes.some((r) => !r.cap) && amountOf("most", x.g) >= def * 1.6);
+    return (ok || list.reduce((a, b) => (b.g > a.g ? b : a))).s;
+  }
   const AMT = [["half", "Half"], ["most", "Most"], ["all", "All but 1"]];
   // amt: "half" | "most" | "all", or an exact number typed in the panel
   const amountOf = (amt, g, cap) => Math.max(1, Math.min(g - 1, cap || Infinity, typeof amt === "number" ? amt : amt === "half" ? Math.floor(g / 2) : amt === "all" ? g - 1 : Math.floor(g * 0.75)));
@@ -9113,6 +9262,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   function order(k) {
     const list = sourcesFor(k);
     if (!list.length) return null;
+    if (!sel.src || !list.some((x) => x.s === sel.src)) sel.src = nearestStrongW(k, list); // first look: the nearest that can win it
     const o = list.find((x) => x.s === sel.src) || list[0];
     let r = o.routes.find((x) => x.via === sel.via) || o.routes.find((x) => !x.cap) || o.routes[0], broken = false;
     // a planned route (sel.stops, my countries in order) for the main army
@@ -9194,14 +9344,16 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
     let h = `<div class="wo"><div class="wo-h">${friendly ? "Send troops from" : "Attack from"}</div>`;
-    const shown = list.slice(0, 6);
+    // nearest first; "Show all" lists every country of yours that can reach it, and the one you picked always shows
+    const shown = sel.allSrc ? list.slice() : list.slice(0, 6);
+    if (!shown.some((x) => x.s === o.from)) shown.push(list.find((x) => x.s === o.from));
     for (const a of o.also) if (!shown.some((x) => x.s === a.from)) shown.push(list.find((x) => x.s === a.from));
     for (const x of shown) {
       const ex = o.also.find((a) => a.from === x.s);
       h += `<div class="wo-src${x.s === o.from || ex ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
         x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
     }
-    if (list.length > shown.length) h += `<p class="sub">And ${list.length - shown.length} more further away.</p>`;
+    if (list.length > 6) h += `<button class="wide ghost src-all" data-allsrc="1">${sel.allSrc ? "Show only the nearest" : `Show all ${list.length} countries that can reach it`}</button>`;
     h += routeHTML(o, k);
     const exact = typeof sel.amt === "number";
     h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") +
@@ -10098,6 +10250,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       if (d.plan === "clear") { sel.stops = []; sel.planning = false; }
       return render();
     }
+    else if (d.allsrc) { sel.allSrc = !sel.allSrc; return render(); }
     else if (d.src) { // World War order: where from, and how (shift-click adds the country alongside)
       if (e.shiftKey) return toggleSrc(d.src);
       sel.stops = []; sel.planning = false; // picking a route by hand replaces a planned one
@@ -10942,6 +11095,51 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     ui.panel.querySelector('[data-tr-act="send"]:not(:disabled)')?.click();
   });
 
+  // The Empire list (src/empire.js): your countries and what each needs. A name stays hidden whenever the
+  // country panel would hide it (it's the answer to something), and on the study map.
+  (window.EmpireProviders = window.EmpireProviders || {}).world = {
+    active: () => active && !!pub && myLands().length > 0,
+    rows() {
+      const K = window.EmpireKit, out = [], t = now(), p = myPlayer();
+      const revolts = (pub.revolts || []).filter((v) => v.owner === myId && v.ends > t && v.tries < 2);
+      const sieges = war() ? [] : (pub.sieges || []).filter((s) => s.defender === myId && s.ends > t && s.tries < 2);
+      const coming = war() ? incomingAll() : [];
+      for (const k of myLands()) {
+        const g = pub.garrison[k] || 0, b = battleAt(k), d = war() && disAtW(k), r = occW(k);
+        const flags = [], acts = [];
+        const rv = revolts.some((v) => v.country === k), sg = sieges.some((s) => s.country === k), inc = coming.some((a) => a.to === k);
+        const hidden = rv || sg || (sel && sel.fest && sel.key === k) || !!b || inc || (d && !d.named);
+        if (rv) flags.push({ lv: 3, t: "Revolt: name it now" });
+        if (sg) flags.push({ lv: 3, t: "Under siege: name it now" });
+        if (b) flags.push({ lv: 3, t: "Battle: name it to rally" });
+        else if (inc) flags.push({ lv: 3, t: "Enemy army on the way" });
+        if (d && !d.named) flags.push({ lv: 3, t: "Disaster: name it" });
+        else if (d && d.dmg > 0) { flags.push({ lv: 2, t: `Damaged: ${Math.round(d.dmg * 100)}% less` }); if (!d.fixUntil) acts.push({ a: "repair", label: "Repair" }); }
+        if (r && OCC.active(r, g, r.min)) flags.push({ lv: 3, t: "Partisans: send troops" });
+        else if (r) flags.push({ lv: 1, t: `Occupied: ${Math.round(r.m * 100)}% output` });
+        if (cutW(k)) flags.push({ lv: 3, t: "Cut off from your capital" });
+        if (war() && !b && g < 5 && [...N.LAND[k]].some((n) => pub.owner[n] && pub.owner[n] !== myId && !isAlly(pub.owner[n]))) flags.push({ lv: 2, t: "Few troops on a border" });
+        const bk = pub.builds && pub.builds[k];
+        if (bk) flags.push({ lv: 1, t: `Building: ${FAC[bk.type] || "under way"}` });
+        const h = happy(k), m = K.mood(h, ECON.revoltBelow);
+        if (m) flags.push(m);
+        if (h < 50) acts.push({ a: "festival", label: "Festival" });
+        const grow = me && me.war && me.war.grow[k];
+        out.push({ k, named: !hidden && !ownUnnamed() && !wRun(), capital: !!p && p.home === k, troops: war() ? g : null, rate: grow || 0, happy: h, flags, acts });
+      }
+      return out;
+    },
+    open(k) { if (!active || !mine(k)) return; N.map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
+    act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    busy: () => !!(myRevolt() || defending() || disNewW()), // a timed "name the flashing place" alert
+    // the Find box: any country or sea, anyone's. Found this way, naming it doesn't count toward the Atlas.
+    find(k) {
+      if (WATERS[k]) { N.map.focusPoint(N.map.waterPoint(k), 3); select("water", k); }
+      else { N.map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); }
+      assisted.add(k);
+      return null;
+    },
+  };
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint, escKey };
   probe();
@@ -11708,6 +11906,183 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   // "Watch it" in the host-a-world box: back to the home page (data-back does that), then open the vault there
   const fromJoin = document.getElementById("vault-from-join");
   if (fromJoin) fromJoin.addEventListener("click", () => setTimeout(() => { set(true); vault.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60));
+})();
+
+</script>
+<script>
+// The Empire list: every country you hold, the ones that need you first. Opened from the Empire button in the
+// top bar, in a solo campaign (game.js) and in the shared world (world.js). Each mode registers a provider in
+// window.EmpireProviders[mode]:
+//   active()    -> bool: you're playing and hold land
+//   rows()      -> [{ k, named, capital, troops, rate, happy, flags: [{ lv: 3|2|1, t }], acts: [{ a, label }] }]
+//                  named is false while the country's name is the answer to something (a revolt, a disaster to
+//                  name, a battle, a festival) and on the study map, where your own land stays unnamed so you
+//                  keep practising it. Those rows show the country's outline instead of its name.
+//   open(k)     -> select the country and bring it into view (its own panel does the managing)
+//   act(k, a)   -> open it and press that button in its panel (festival, repair)
+(function () {
+  const N = window.NC;
+  if (!N) return;
+  const P = (window.EmpireProviders = window.EmpireProviders || {});
+  const $ = (s) => document.getElementById(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* blocked */ } } };
+  const PINS = "nameclaim.empire.pins", PREFS = "nameclaim.empire.prefs";
+  let pins = new Set(); try { pins = new Set(JSON.parse(store.get(PINS) || "[]")); } catch { /* none */ }
+  let prefs = { sort: "need", group: "none", only: false }; try { prefs = { ...prefs, ...JSON.parse(store.get(PREFS) || "{}") }; } catch { /* none */ }
+  const savePrefs = () => store.set(PREFS, JSON.stringify(prefs));
+  const REGION = Object.fromEntries(window.REGIONS.map((r) => [r.key, r.name]));
+
+  const btn = $("btn-empire"), badge = $("empire-badge"), box = $("empire"), list = $("emp-list"), sum = $("emp-sum");
+  const prov = () => { const p = P[N.mode]; return p && p.active() ? p : null; };
+  let open = false, last = [];
+
+  // the country's outline, drawn from its own path on the map
+  const shapes = {};
+  function shape(k) {
+    if (shapes[k]) return shapes[k];
+    const p = document.querySelector(`#map path.land[data-key="${k}"]`);
+    if (!p) return "";
+    // the whole country, unless far-off pieces (French Guiana, Alaska) would shrink the main one to a dot
+    const all = N.map.bounds(k), big = N.map.bigBounds(k), area = (q) => (q[1][0] - q[0][0]) * (q[1][1] - q[0][1]);
+    const q = area(all) > 6 * area(big) ? big : all, w = q[1][0] - q[0][0], hgt = q[1][1] - q[0][1];
+    const grow = q === big ? 0.25 : 0.06, b = { x: q[0][0], y: q[0][1], width: w, height: hgt };
+    const pad = Math.max(w, hgt) * grow;
+    return (shapes[k] = `<svg overflow="hidden" viewBox="${b.x - pad} ${b.y - pad} ${b.width + 2 * pad} ${b.height + 2 * pad}" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path d="${p.getAttribute("d")}"/></svg>`);
+  }
+  const need = (r) => r.flags.reduce((s, f) => s + (f.lv === 3 ? 100 : f.lv === 2 ? 10 : 1), 0);
+  const top = (r) => r.flags.reduce((m, f) => Math.max(m, f.lv), 0);
+
+  function order(rows) {
+    const s = prefs.sort, anyNamed = rows.some((r) => r.named);
+    const by = {
+      need: (a, b) => need(b) - need(a) || (a.happy ?? 100) - (b.happy ?? 100),
+      troops: (a, b) => (a.troops ?? 0) - (b.troops ?? 0),
+      happy: (a, b) => (a.happy ?? 100) - (b.happy ?? 100),
+      name: (a, b) => (anyNamed ? (a.named ? N.COUNTRIES[a.k].name : "~").localeCompare(b.named ? N.COUNTRIES[b.k].name : "~") : 0),
+    }[s] || (() => 0);
+    return rows.slice().sort((a, b) => (pins.has(b.k) - pins.has(a.k)) || by(a, b) || (b.capital - a.capital));
+  }
+  function groups(rows) {
+    if (prefs.group === "region") {
+      const g = {};
+      for (const r of rows) (g[N.COUNTRIES[r.k].region] = g[N.COUNTRIES[r.k].region] || []).push(r);
+      return Object.entries(g).sort((a, b) => b[1].reduce((s, r) => s + need(r), 0) - a[1].reduce((s, r) => s + need(r), 0)).map(([k, rs]) => [REGION[k] || k, rs]);
+    }
+    if (prefs.group === "status") {
+      const out = [["Needs you now", rows.filter((r) => top(r) === 3)], ["Worth a look", rows.filter((r) => top(r) === 2)], ["Doing fine", rows.filter((r) => top(r) < 2)]];
+      return out.filter(([, rs]) => rs.length);
+    }
+    return [["", rows]];
+  }
+
+  const chip = (f) => `<span class="emp-chip l${f.lv}">${esc(f.t)}</span>`;
+  function rowHTML(r) {
+    const name = r.named ? esc(N.COUNTRIES[r.k].name) : `<i>Your land</i>`;
+    const where = esc(REGION[N.COUNTRIES[r.k].region] || "");
+    const h = r.happy == null ? "" : `<span class="emp-mood" title="Happiness ${Math.round(r.happy)}"><i class="${r.happy >= 60 ? "" : r.happy >= 30 ? "mid" : "bad"}" style="width:${Math.max(4, Math.round(r.happy))}%"></i></span>`;
+    const t = r.troops == null ? "" : `<span class="emp-tr" title="Troops here">${Math.floor(r.troops)}${r.rate ? `<small>+${r.rate.toFixed(1)}/s</small>` : ""}</span>`;
+    const acts = (r.acts || []).map((a) => `<button class="emp-act" data-act="${a.a}" data-k="${r.k}">${esc(a.label)}</button>`).join("");
+    return `<li class="emp-row lv${top(r)}${pins.has(r.k) ? " pinned" : ""}" data-k="${r.k}">
+      <button class="emp-pin" data-pin="${r.k}" title="${pins.has(r.k) ? "Unpin" : "Pin to the top"}" aria-pressed="${pins.has(r.k)}"><svg viewBox="0 0 12 12"><path d="M6 1l1.5 3.2 3.5.4-2.6 2.4.7 3.5L6 8.8 2.9 10.5l.7-3.5L1 4.6l3.5-.4z"/></svg></button>
+      <span class="emp-shape">${shape(r.k)}</span>
+      <span class="emp-main"><b>${name}${r.capital ? ' <em class="tag">Capital</em>' : ""}</b><small>${where}</small>
+        <span class="emp-chips">${r.flags.length ? r.flags.slice().sort((a, b) => b.lv - a.lv).map(chip).join("") : '<span class="emp-chip l0">All quiet</span>'}</span></span>
+      <span class="emp-side">${t}${h}${acts}</span>
+    </li>`;
+  }
+
+  function draw() {
+    const p = prov();
+    if (!p) { btn.hidden = true; if (open) setOpen(false); return; }
+    const rows = p.rows();
+    btn.hidden = !rows.length;
+    const urgent = rows.filter((r) => top(r) === 3).length;
+    badge.hidden = !urgent; badge.textContent = urgent;
+    btn.classList.toggle("alarm", urgent > 0);
+    if (!open) return;
+    last = rows;
+    const shown = order(prefs.only ? rows.filter((r) => top(r) >= 2 || pins.has(r.k)) : rows);
+    $("emp-sort").querySelector('option[value="name"]').disabled = !rows.some((r) => r.named);
+    const warn = rows.filter((r) => top(r) === 2).length;
+    sum.textContent = `${rows.length} ${rows.length === 1 ? "country" : "countries"}. ${urgent ? `${urgent} need${urgent === 1 ? "s" : ""} you now` : "Nothing urgent"}${warn ? `, ${warn} worth a look` : ""}.`;
+    let html = "";
+    for (const [title, rs] of groups(shown)) html += (title ? `<li class="emp-group">${esc(title)} <small>${rs.length}</small></li>` : "") + rs.map(rowHTML).join("");
+    if (!shown.length) html = `<li class="emp-empty">${prefs.only ? "Nothing needs you right now." : "No land yet."}</li>`;
+    if (html !== list.dataset.sig) { const y = list.scrollTop; list.innerHTML = html; list.dataset.sig = html; list.scrollTop = y; }
+  }
+  function setOpen(v) {
+    open = v;
+    box.hidden = !v;
+    btn.setAttribute("aria-expanded", String(v));
+    btn.classList.toggle("on", v);
+    if (v) { list.dataset.sig = ""; draw(); }
+  }
+
+  btn.addEventListener("click", () => setOpen(!open));
+  $("emp-close").addEventListener("click", () => setOpen(false));
+  $("emp-sort").value = prefs.sort; $("emp-group").value = prefs.group; $("emp-only").checked = prefs.only;
+  $("emp-sort").addEventListener("change", (e) => { prefs.sort = e.target.value; savePrefs(); draw(); });
+  $("emp-group").addEventListener("change", (e) => { prefs.group = e.target.value; savePrefs(); draw(); });
+  $("emp-only").addEventListener("change", (e) => { prefs.only = e.target.checked; savePrefs(); draw(); });
+  const narrow = () => window.matchMedia("(max-width: 760px)").matches;
+  list.addEventListener("click", (e) => {
+    const p = prov(); if (!p) return;
+    const pin = e.target.closest("[data-pin]");
+    if (pin) { const k = pin.dataset.pin; pins.has(k) ? pins.delete(k) : pins.add(k); store.set(PINS, JSON.stringify([...pins])); list.dataset.sig = ""; return draw(); }
+    const act = e.target.closest(".emp-act");
+    if (act) { p.act(act.dataset.k, act.dataset.act); if (narrow()) setOpen(false); return; }
+    const row = e.target.closest(".emp-row");
+    if (row) { list.querySelectorAll(".emp-row.sel").forEach((r) => r.classList.remove("sel")); row.classList.add("sel"); p.open(row.dataset.k); if (narrow()) setOpen(false); }
+  });
+  // Find any country (or sea) by typing its name: suggestions as you type, Enter takes the best match.
+  // Paused while a timed "name the flashing place" alert runs, and a country found this way counts as hinted.
+  const findBox = $("emp-find"), sug = $("emp-sug"), fmsg = $("emp-find-msg");
+  const say = (t, bad) => { fmsg.textContent = t; fmsg.classList.toggle("warn", !!bad); };
+  function matches(text) {
+    const t = Answer.norm(text);
+    if (t.length < 2) return [];
+    const seen = new Set(), out = [];
+    for (const f of N.INDEX.forms) if (f.form.startsWith(t) && !seen.has(f.key) && N.PLACES[f.key]) { seen.add(f.key); out.push(f.key); }
+    for (const f of N.INDEX.forms) if (!seen.has(f.key) && f.form.includes(" " + t) && N.PLACES[f.key]) { seen.add(f.key); out.push(f.key); }
+    return out.slice(0, 6);
+  }
+  function find(k) {
+    const p = prov(); if (!p) return;
+    if (p.busy && p.busy()) return say("Name the flashing place first. Search is off until then.", true);
+    const r = p.find(k);
+    if (r) say(r, true); else { say(`${N.PLACES[k].name}: on the map now. Found this way, it counts as a hint.`); findBox.value = ""; sug.innerHTML = ""; }
+  }
+  findBox.addEventListener("input", () => {
+    const ks = matches(findBox.value);
+    sug.innerHTML = ks.map((k) => `<button type="button" data-find="${k}">${esc(N.PLACES[k].name)}</button>`).join("");
+    if (!findBox.value.trim()) say("");
+  });
+  sug.addEventListener("click", (e) => { const b = e.target.closest("[data-find]"); if (b) find(b.dataset.find); });
+  $("emp-find-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = findBox.value.trim(); if (!text) return;
+    const r = Answer.check(N.INDEX, text, null), k = r.exactKey || matches(text)[0];
+    if (!k) return say(`No country or sea called "${text}".`, true);
+    find(k);
+  });
+  findBox.addEventListener("keydown", (e) => { if (e.key === "Escape") { findBox.value = ""; sug.innerHTML = ""; say(""); findBox.blur(); e.preventDefault(); } e.stopPropagation(); });
+
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open && !e.defaultPrevented && document.activeElement && document.activeElement.id !== "answer" && document.activeElement.id !== "emp-find") setOpen(false); });
+  setInterval(draw, 1000);
+  window.Empire = { refresh: draw, get open() { return open; }, setOpen };
+
+  // shared helpers for the providers
+  window.EmpireKit = {
+    // press a button in the country's own panel once it has drawn
+    press(a) { setTimeout(() => { const b = document.querySelector(`#panel [data-act="${a}"]`); if (b && !b.disabled) b.click(); }, 90); },
+    mood(h, revolt) {
+      if (h < revolt) return { lv: 3, t: "Revolting" };
+      if (h < 30) return { lv: 2, t: "Angry" };
+      if (h < 50) return { lv: 1, t: "Restless" };
+      return null;
+    },
+  };
 })();
 
 </script>

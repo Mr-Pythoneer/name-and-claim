@@ -390,6 +390,21 @@ The world is saved to `server/world.json`, so stopping and starting the server k
 
 The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
 
+**Empire list** (the Empire button in the top bar, solo and shared world): every country you hold, the ones that
+need you first. Each row shows the country's outline, troops, happiness and what's wrong: a revolt, battle, enemy
+army on the way, disaster, partisans, cut off, a thin border, unrest; a red count on the button says how many need
+you now. Sort (needs you first, fewest troops, least happy, name), group (status, region), pin with the star, or show
+only the ones that need you. Click a row to see the country and manage it in its own panel; Festival and Repair work
+straight from the row. A country's name stays hidden whenever its panel would hide it (it's the answer to a revolt,
+disaster, battle or festival) and on the study map, so the list never gives answers away. **Find** takes any country
+or sea by name, anyone's, with suggestions as you type; it's off during a timed "name the flashing place" alert, and
+a country found this way counts as hinted (no Atlas credit for naming it next). Code: `src/empire.js`, with a
+provider in `game.js` and in `world.js`.
+
+**Attack from** lists your countries nearest first, with Show all for every one that can reach the target. The first
+pick is the nearest country whose army is about 1.6 times the defenders (as far as you know them, terrain counted),
+else your biggest army.
+
 **The Vault** (bottom of the home page) holds two video guides: *Hosting a class world* (for teachers: Node.js,
 Download ZIP, `node server/server.js`, the admin commands) and *How the game plays* (a four-player World War game
 and the study modes). The videos live in `docs/media/` and are served by GitHub Pages and by the shared-world server

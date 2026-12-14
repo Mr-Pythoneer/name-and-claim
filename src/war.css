@@ -107,3 +107,4 @@
 #panel button.danger:not(:disabled):hover { background: rgba(255, 90, 60, .15); }
 [data-state="nuked"].land { fill: #1d1a16; stroke: #5a3a2a; stroke-dasharray: 2 2; cursor: default; }
 [data-state="nuked"].ring { stroke: #5a3a2a; }
+#panel .src-all { margin-top: 6px; font-size: 12px; padding: 5px 8px; }

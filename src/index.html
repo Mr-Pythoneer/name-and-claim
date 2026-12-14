@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="occupation.css">
 <link rel="stylesheet" href="study.css">
 <link rel="stylesheet" href="vault.css">
+<link rel="stylesheet" href="empire.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -47,6 +48,7 @@
     </div>
     <div class="hud-btns">
       <button id="btn-pause" class="ghost">Pause</button>
+      <button id="btn-empire" class="ghost" hidden aria-expanded="false" aria-controls="empire" title="Every country you hold, the ones that need you first">Empire<span id="empire-badge" class="emp-badge" hidden></span></button>
       <button id="btn-atlas" class="ghost">Atlas</button>
       <button id="btn-ally" class="ghost" hidden title="Make alliances">Alliance</button>
       <button id="btn-surrender" class="ghost" hidden title="Give up all your land and start again">Surrender</button>
@@ -74,6 +76,22 @@
       <div class="doom-bar"><i id="doom-bar"></i></div>
     </div>
     <aside id="panel" hidden></aside>
+    <aside id="empire" hidden aria-label="Your empire">
+      <div class="emp-head"><b>Your empire</b><button id="emp-close" class="ghost" aria-label="Close the empire list">Close</button></div>
+      <p id="emp-sum" class="sub"></p>
+      <form id="emp-find-form" class="emp-find" autocomplete="off">
+        <input id="emp-find" placeholder="Find any country: type its name" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Find any country by name">
+        <div id="emp-sug" class="emp-sug"></div>
+        <p id="emp-find-msg" class="sub"></p>
+      </form>
+      <div class="emp-tools">
+        <label>Sort <select id="emp-sort"><option value="need">Needs you first</option><option value="troops">Fewest troops</option><option value="happy">Least happy</option><option value="name">Name</option></select></label>
+        <label>Group <select id="emp-group"><option value="none">None</option><option value="status">By status</option><option value="region">By region</option></select></label>
+        <label class="emp-only"><input type="checkbox" id="emp-only"> Only ones that need me</label>
+      </div>
+      <ul id="emp-list"></ul>
+      <p class="sub emp-foot">Click a country to see it and manage it in its panel. The star pins it to the top.</p>
+    </aside>
     <div id="side">
       <div id="players" hidden></div>
       <div id="log" aria-live="polite"></div>
@@ -432,5 +450,6 @@ node server/server.js</pre>
 <script src="tutorial.js"></script>
 <script src="study.js"></script>
 <script src="vault.js"></script>
+<script src="empire.js"></script>
 </body>
 </html>

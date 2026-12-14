@@ -312,6 +312,7 @@
         for (const g of [...markLayer.children]) if (!seen.has(g.dataset.mark)) g.remove();
       },
       centroid: (key) => G.countries[key].centroid,
+      bounds: (key) => G.countries[key].bounds, bigBounds: (key) => G.countries[key].bigBounds, // [[x0, y0], [x1, y1]]
       waterPoint(key) {
         // the marker closest to the current view centre
         const pts = G.waters[key].points;

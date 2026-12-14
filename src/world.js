@@ -372,6 +372,15 @@
     srcCache.map.set(k, out);
     return out;
   }
+  // the nearest of my countries (the list is nearest first) whose army ("Most") is about 1.6 times the defenders as
+  // far as I can see them, terrain counted, so a far-off big army isn't picked over a close one that can do the job;
+  // else the biggest. Sending to my own or an ally's land: simply the nearest.
+  function nearestStrongW(k, list) {
+    if (guarded(k)) return list[0].s;
+    const def = defendersOf(k) * TERRAIN.defendMult(k);
+    const ok = list.find((x) => x.routes.some((r) => !r.cap) && amountOf("most", x.g) >= def * 1.6);
+    return (ok || list.reduce((a, b) => (b.g > a.g ? b : a))).s;
+  }
   const AMT = [["half", "Half"], ["most", "Most"], ["all", "All but 1"]];
   // amt: "half" | "most" | "all", or an exact number typed in the panel
   const amountOf = (amt, g, cap) => Math.max(1, Math.min(g - 1, cap || Infinity, typeof amt === "number" ? amt : amt === "half" ? Math.floor(g / 2) : amt === "all" ? g - 1 : Math.floor(g * 0.75)));
@@ -379,6 +388,7 @@
   function order(k) {
     const list = sourcesFor(k);
     if (!list.length) return null;
+    if (!sel.src || !list.some((x) => x.s === sel.src)) sel.src = nearestStrongW(k, list); // first look: the nearest that can win it
     const o = list.find((x) => x.s === sel.src) || list[0];
     let r = o.routes.find((x) => x.via === sel.via) || o.routes.find((x) => !x.cap) || o.routes[0], broken = false;
     // a planned route (sel.stops, my countries in order) for the main army
@@ -460,14 +470,16 @@
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
     let h = `<div class="wo"><div class="wo-h">${friendly ? "Send troops from" : "Attack from"}</div>`;
-    const shown = list.slice(0, 6);
+    // nearest first; "Show all" lists every country of yours that can reach it, and the one you picked always shows
+    const shown = sel.allSrc ? list.slice() : list.slice(0, 6);
+    if (!shown.some((x) => x.s === o.from)) shown.push(list.find((x) => x.s === o.from));
     for (const a of o.also) if (!shown.some((x) => x.s === a.from)) shown.push(list.find((x) => x.s === a.from));
     for (const x of shown) {
       const ex = o.also.find((a) => a.from === x.s);
       h += `<div class="wo-src${x.s === o.from || ex ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
         x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
     }
-    if (list.length > shown.length) h += `<p class="sub">And ${list.length - shown.length} more further away.</p>`;
+    if (list.length > 6) h += `<button class="wide ghost src-all" data-allsrc="1">${sel.allSrc ? "Show only the nearest" : `Show all ${list.length} countries that can reach it`}</button>`;
     h += routeHTML(o, k);
     const exact = typeof sel.amt === "number";
     h += `<div class="wo-amt">` + AMT.map(([a, l]) => `<button data-amt="${a}" class="${(sel.amt || "most") === a ? "on" : ""}">${l} <small>${amountOf(a, o.g, o.route.cap)}</small></button>`).join("") +
@@ -1364,6 +1376,7 @@
       if (d.plan === "clear") { sel.stops = []; sel.planning = false; }
       return render();
     }
+    else if (d.allsrc) { sel.allSrc = !sel.allSrc; return render(); }
     else if (d.src) { // World War order: where from, and how (shift-click adds the country alongside)
       if (e.shiftKey) return toggleSrc(d.src);
       sel.stops = []; sel.planning = false; // picking a route by hand replaces a planned one
@@ -2208,6 +2221,51 @@
     ui.panel.querySelector('[data-tr-act="send"]:not(:disabled)')?.click();
   });
 
+  // The Empire list (src/empire.js): your countries and what each needs. A name stays hidden whenever the
+  // country panel would hide it (it's the answer to something), and on the study map.
+  (window.EmpireProviders = window.EmpireProviders || {}).world = {
+    active: () => active && !!pub && myLands().length > 0,
+    rows() {
+      const K = window.EmpireKit, out = [], t = now(), p = myPlayer();
+      const revolts = (pub.revolts || []).filter((v) => v.owner === myId && v.ends > t && v.tries < 2);
+      const sieges = war() ? [] : (pub.sieges || []).filter((s) => s.defender === myId && s.ends > t && s.tries < 2);
+      const coming = war() ? incomingAll() : [];
+      for (const k of myLands()) {
+        const g = pub.garrison[k] || 0, b = battleAt(k), d = war() && disAtW(k), r = occW(k);
+        const flags = [], acts = [];
+        const rv = revolts.some((v) => v.country === k), sg = sieges.some((s) => s.country === k), inc = coming.some((a) => a.to === k);
+        const hidden = rv || sg || (sel && sel.fest && sel.key === k) || !!b || inc || (d && !d.named);
+        if (rv) flags.push({ lv: 3, t: "Revolt: name it now" });
+        if (sg) flags.push({ lv: 3, t: "Under siege: name it now" });
+        if (b) flags.push({ lv: 3, t: "Battle: name it to rally" });
+        else if (inc) flags.push({ lv: 3, t: "Enemy army on the way" });
+        if (d && !d.named) flags.push({ lv: 3, t: "Disaster: name it" });
+        else if (d && d.dmg > 0) { flags.push({ lv: 2, t: `Damaged: ${Math.round(d.dmg * 100)}% less` }); if (!d.fixUntil) acts.push({ a: "repair", label: "Repair" }); }
+        if (r && OCC.active(r, g, r.min)) flags.push({ lv: 3, t: "Partisans: send troops" });
+        else if (r) flags.push({ lv: 1, t: `Occupied: ${Math.round(r.m * 100)}% output` });
+        if (cutW(k)) flags.push({ lv: 3, t: "Cut off from your capital" });
+        if (war() && !b && g < 5 && [...N.LAND[k]].some((n) => pub.owner[n] && pub.owner[n] !== myId && !isAlly(pub.owner[n]))) flags.push({ lv: 2, t: "Few troops on a border" });
+        const bk = pub.builds && pub.builds[k];
+        if (bk) flags.push({ lv: 1, t: `Building: ${FAC[bk.type] || "under way"}` });
+        const h = happy(k), m = K.mood(h, ECON.revoltBelow);
+        if (m) flags.push(m);
+        if (h < 50) acts.push({ a: "festival", label: "Festival" });
+        const grow = me && me.war && me.war.grow[k];
+        out.push({ k, named: !hidden && !ownUnnamed() && !wRun(), capital: !!p && p.home === k, troops: war() ? g : null, rate: grow || 0, happy: h, flags, acts });
+      }
+      return out;
+    },
+    open(k) { if (!active || !mine(k)) return; N.map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
+    act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    busy: () => !!(myRevolt() || defending() || disNewW()), // a timed "name the flashing place" alert
+    // the Find box: any country or sea, anyone's. Found this way, naming it doesn't count toward the Atlas.
+    find(k) {
+      if (WATERS[k]) { N.map.focusPoint(N.map.waterPoint(k), 3); select("water", k); }
+      else { N.map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); }
+      assisted.add(k);
+      return null;
+    },
+  };
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint };
   window.WorldMode = { probe, openJoin, leave, onCountry, onWater, onWild, onEmpty, submit, hint, escKey };
   probe();

@@ -1328,10 +1328,19 @@
     return Math.max(0, Math.min(cap || Infinity, Math.floor(f(g))));
   }
   // defaults: the source with the most troops, its fastest route, and "most"
+  // the nearest of your countries whose army ("Most") is about 1.6 times the defenders (as far as you know them,
+  // terrain counted), so a far-off big army isn't picked over a close one that can do the job; else the biggest
+  function nearestStrong(k, srcs) {
+    const owner = S.owner[k], def = ((owner ? scout(garOf(k), owner) : garOf(k)) + (owner ? guardAt(k) : 0)) * TERRAIN.defendMult(k);
+    const fast = (x) => (x.routes.find((r) => !r.cap) || x.routes[0]).secs;
+    const ok = srcs.filter((x) => x.routes.some((r) => !r.cap) && amountOf(x.g, "most") >= def * 1.6).sort((a, b) => fast(a) - fast(b));
+    return (ok[0] || srcs[0]).k;
+  }
   function planAttack(k) {
     const srcs = attackSources(k).filter((s) => !s.busy);
     if (!order || order.key !== k) order = { key: k, from: null, via: null, amt: "most", extra: [], stops: [], planning: false };
     if (!srcs.length) return { srcs, legs: [] };
+    if (!order.from) order.from = nearestStrong(k, srcs); // first look: the nearest country that can win it
     const s = srcs.find((x) => x.k === order.from) || srcs[0];
     if (s.k !== order.from) order.stops = []; // a route is planned from one country
     order.stops = order.stops.filter((x) => mine(x));
@@ -1769,6 +1778,7 @@
   let shiftHeld = false;
   function warPanelClick(d) {
     if (d.tech) { startResearch(d.tech); return updatePanel(); }
+    if (d.act === "src-all" && order) { order.allSrc = !order.allSrc; return updatePanel(); }
     if (planPanelClick(d)) return; // battle plans and raids
     if (d.act === "strike") { strike = { k: sel.key }; nukeRun = null; feedback("Name the country to send the bombers.", "info"); updatePanel(); return focusInput(); }
     if (d.act === "nuke") return startNuke(sel.key);
@@ -1905,10 +1915,13 @@
     if (!p.s) return h + `<p class="sub">Every country of yours that can reach it is fighting. Wait for those battles to end.</p>`;
     h += `<div class="war-order"><div class="wo-h">Send an army from</div><div class="war-pick">`;
     const picked = (k2) => k2 === p.s.k || order.extra.includes(k2);
-    const shown = p.srcs.slice(0, 6);
-    for (const x of order.extra) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
+    // nearest first; "Show all" lists every country of yours that can reach it, and the picked ones always show
+    const fast = (s) => (s.routes.find((r) => !r.cap) || s.routes[0]).secs, whole = (s) => (s.routes.some((r) => !r.cap) ? 0 : 1);
+    const near = p.srcs.slice().sort((a, b) => whole(a) - whole(b) || fast(a) - fast(b));
+    const shown = order.allSrc ? near : near.slice(0, 6);
+    for (const x of [p.s.k, ...order.extra]) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
     for (const s of shown) h += `<button data-from="${s.k}" class="${picked(s.k) ? "on" : ""}" title="Shift-click to add or remove"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
-    h += `</div>` + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
+    h += `</div>` + (p.srcs.length > 6 ? `<button class="wide ghost src-all" data-act="src-all">${order.allSrc ? "Show only the nearest" : `Show all ${p.srcs.length} countries that can reach it`}</button>` : "") + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
     if (p.broken) return h + `</div>`;
     if (!b) h += planBoxHTML();
@@ -3483,6 +3496,46 @@
   });
 
   // shared pieces for world.js (multiplayer)
+  // The Empire list (src/empire.js): your countries and what each needs. A name stays hidden whenever the
+  // country panel would hide it (it's the answer to something), and on the study map.
+  (window.EmpireProviders = window.EmpireProviders || {}).campaign = {
+    active: () => mode === "campaign" && !!S && S.started && !S.over,
+    rows() {
+      const K = window.EmpireKit, out = [];
+      for (const k of myLands()) {
+        const hidden = (event && event.key === k) || fest === k || (S.war && (threatened(k) || disHidden(k)));
+        const flags = [], acts = [];
+        if (event && event.key === k) flags.push({ lv: 3, t: `${event.kind === "disaster" ? "Disaster" : event.kind === "invasion" ? "Invasion" : event.kind === "revolt" ? "Revolt" : "Unrest"}: name it now` });
+        if (S.war) {
+          if (battleAt(k)) flags.push({ lv: 3, t: "Battle: name it to rally" });
+          else if (S.armies.some((a) => a.to === k && a.owner !== "p")) flags.push({ lv: 3, t: "Enemy army on the way" });
+          const d = disAt(k);
+          if (d && d.o === "p" && !d.named) { if (!(event && event.key === k)) flags.push({ lv: 3, t: "Disaster: name it" }); }
+          else if (d && damageMult(k) < 1) { flags.push({ lv: 2, t: `Damaged: ${Math.round((1 - damageMult(k)) * 100)}% less` }); if (!d.fix) acts.push({ a: "repair", label: "Repair" }); }
+          if (partisansOn(k)) flags.push({ lv: 3, t: "Partisans: send troops" });
+          else if (occRec(k)) flags.push({ lv: 1, t: `Occupied: ${Math.round(occMult(k) * 100)}% output` });
+          if (cutOff(k)) flags.push({ lv: 3, t: "Cut off from your capital" });
+          if (!battleAt(k) && garOf(k) < 5 && [...LAND[k]].some((n) => S.owner[n] && S.owner[n] !== "p")) flags.push({ lv: 2, t: "Few troops on a border" });
+          if (S.builds[k]) flags.push({ lv: 1, t: `Building: ${FAC[S.builds[k].type] ? FAC[S.builds[k].type].name : "under way"}` });
+        }
+        const h = happyOf(k), m = K.mood(h, ECON.revoltBelow);
+        if (m) flags.push(m);
+        if (h < 50 && fest !== k && (S.festCd[k] || 0) <= S.t) acts.push({ a: "festival", label: "Festival" });
+        out.push({ k, named: !hidden && !ownUnnamed() && !S.wonderRun, capital: S.homeland === k, troops: S.war ? garOf(k) : null, rate: S.war && !battleAt(k) ? warGrowth(k) : 0, happy: h, flags, acts });
+      }
+      return out;
+    },
+    open(k) { if (mode !== "campaign" || !mine(k)) return; map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
+    act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    busy: () => !!event, // a timed "name the flashing place" alert
+    // the Find box: any country or sea in this campaign, yours or not. Found this way, it counts as hinted.
+    find(k) {
+      if (WATERS[k]) { if (!camp.waters.has(k)) return `${WATERS[k].name} isn't part of this campaign.`; map.focusPoint(map.waterPoint(k), 3); select("water", k); }
+      else { if (!camp.countries.has(k)) return `${COUNTRIES[k].name} isn't part of this campaign.`; map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); }
+      S.hinted[k] = true;
+      return null;
+    },
+  };
   window.NC = {
     facCard, buildCard, logWhere,
     map, ui, feedback, log, show, Mastery, INDEX, PLACES, COUNTRIES, WATERS, LAND, COAST, ALL_REGIONS,
