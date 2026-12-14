@@ -6,7 +6,9 @@
 // const view = WarView(map, { color(owner), name(owner), me, now(), })
 //   color(owner) -> CSS colour (owner null = unclaimed land), name(owner) -> label, me = my owner id,
 //   now() -> the clock armies' dep/arr use, in seconds (call it as often as you like; it should move smoothly)
-// view.set(armies, battles)  armies: [{ id, owner, n, via, path, dep, arr, from, to }]
+// view.set(armies, battles)  armies: [{ id, owner, n, via, path, dep, arr, from, to, retreat?, est? }]
+//                            (retreat: survivors falling back after their side broke, drawn dimmer;
+//                            est: n is only an estimate under fog of war, labelled "about N"; a battle can have est too)
 //                            battles: [{ country, att, def, a, d, aStart, dStart, aRally, dRally, start }]
 //                            (a clash between two armies that met on the way has field: true, id and xy instead of country)
 // view.clear()
@@ -91,19 +93,19 @@
         let n = aNodes.get(a.id);
         if (!n) {
           const mineA = a.owner === opts.me;
-          const g = el("g", { class: `army via-${a.via}${mineA ? " mine" : ""}` }, units);
+          const g = el("g", { class: `army via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, units);
           const s = el("g", {}, g);
           const rot = el("g", { class: "rot" }, s);
           rot.innerHTML = GLYPH[a.via] || GLYPH.land;
           const lbl = el("text", { y: -9, "text-anchor": "middle", class: "n" }, s);
-          const line = el("polyline", { class: `war-route via-${a.via}${mineA ? " mine" : ""}` }, routes);
+          const line = el("polyline", { class: `war-route via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, routes);
           const dot = el("circle", { r: 2.2, class: "war-dest" }, routes);
           n = { g, s, rot, lbl, line, dot, key: "" };
           aNodes.set(a.id, n);
         }
         const c = color(a.owner);
         n.g.style.setProperty("--c", c); n.line.style.stroke = c; n.dot.style.fill = c;
-        n.lbl.textContent = Math.round(a.n);
+        n.lbl.textContent = a.est ? `about ${window.WAR.rough(a.n)}` : Math.round(a.n);
         const end = a.path[a.path.length - 1];
         n.dot.setAttribute("cx", end[0]); n.dot.setAttribute("cy", end[1]);
       }
@@ -230,8 +232,8 @@
         n.clock.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
         n.nA.textContent = nameOf(b.att); n.nA.style.fill = ca;
         n.nD.textContent = nameOf(b.def); n.nD.style.fill = cd;
-        n.cA.textContent = Math.round(n.shownA); n.cA.style.fill = ca;
-        n.cD.textContent = Math.round(n.shownD); n.cD.style.fill = cd;
+        n.cA.textContent = b.est ? `about ${window.WAR.rough(n.shownA)}` : Math.round(n.shownA); n.cA.style.fill = ca;
+        n.cD.textContent = b.est ? `about ${window.WAR.rough(n.shownD)}` : Math.round(n.shownD); n.cD.style.fill = cd;
         n.rA.textContent = b.aRally ? "RALLIED" : ""; n.rD.textContent = b.dRally ? "RALLIED" : "";
         // one square per `unit` troops, so the bigger army never needs more than 48 squares
         n.unit = Math.max(1, Math.ceil(Math.max(b.aStart || 1, b.dStart || 1) / 48));

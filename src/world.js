@@ -141,6 +141,7 @@
       if (!d.me && active) return gone();
       if (d.pub.map && d.pub.map !== window.MAPSET && followMap(d.pub.map)) return;
       pub = d.pub; me = d.me;
+      fogMerge();
       skew = Date.now() - pub.now;
       syncWar();
       if (firstState) {
@@ -181,6 +182,24 @@
     for (const k of map.countryKeys) map.setCountry(k, { "data-state": "plain", style: null, "data-sel": false, "data-src": false, "data-siege": false, "data-flash": false, "data-fort": false });
     for (const w of window.WATER_ROWS) map.setWater(w.key, { "data-state": "plain", "data-sel": false, "data-flash": false });
   }
+
+  // ---------- fog of war (World War) ----------
+  // The server sends enemy troop numbers rounded (WAR.rough) in pub, and the exact ones I may see in me.seen: my own
+  // and my allies' land and armies, countries next to mine by land or across a sea I sail, a spied owner's, and the
+  // battles I or an ally fight in. They go over pub's here; whatever is left is an estimate, shown as "about N".
+  let seenG = new Set();
+  function fogMerge() {
+    seenG = new Set();
+    if (!pub || !pub.fog) return;
+    const s = (me && me.seen) || { garrison: {}, armies: {}, battles: {}, clashes: {}, troops: {} };
+    for (const k in s.garrison) { pub.garrison[k] = s.garrison[k]; seenG.add(k); }
+    for (const a of pub.armies || []) if (s.armies[a.id] != null) a.n = s.armies[a.id]; else a.est = true;
+    for (const b of pub.battles || []) { const x = s.battles[b.country]; if (x) [b.a, b.d, b.aStart, b.dStart] = x; else b.est = true; }
+    for (const c of pub.clashes || []) { const x = s.clashes[c.id]; if (x) [c.a, c.d, c.aStart, c.dStart] = x; else c.est = true; }
+    for (const p of pub.players || []) if (s.troops[p.id] != null) p.troops = s.troops[p.id]; else p.est = true;
+  }
+  const exactG = (k) => !pub || !pub.fog || seenG.has(k); // do I see country k's troops exactly?
+  const aboutW = (n, exact) => (exact ? `${Math.round(n)}` : `about ${WAR.rough(n)}`);
 
   // ---------- reading the world ----------
   const now = () => Date.now() - skew;
@@ -433,6 +452,10 @@
   // the forecast's landing note (src/data/terrain.js); land: the worst landing, or null
   const landNoteW = (k, vias, land) => (land ? `<p class="sub warn">${TERRAIN.landWord(land)}</p>` : vias.some((v) => v === "sea" || v === "air") && holdsNextW(k) ? `<p class="sub">${TERRAIN.beachWord}</p>` : "");
   const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? (pub.garrison[k] || 0) + guardAt(k) : pub.garrison[k] ?? (war() ? STATS.neutralGarrison(k) : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k])); }; // a capital's guard fights too
+  const defExact = (k) => { const b = battleAt(k); return b ? !b.est : exactG(k); }; // false: defendersOf is an estimate (fog of war)
+  // a forecast's words: "likely" when the defenders' numbers are an estimate. head: "Forecast" or "Forecast with the plan's +20%"
+  const fcText = (fc, exact, head, more) => (exact ? `${head}: ` : `${head}, from an estimate of their numbers: `) +
+    (fc.win ? `you ${exact ? "should" : "will likely"} win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `the defenders ${exact ? "should" : "will likely"} hold, with about ${fc.left} left. ${more}`) + ` ${WAR.breakNote}`;
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
@@ -463,8 +486,8 @@
       else {
         if (!(sel.stops && sel.stops.length)) h += planBoxW();
         const vias = [o.route.via, ...o.also.map((a) => a.via)], land = TERRAIN.worstLanding(vias, holdsNextW(k)); // a hard landing
-        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()), dBoost: TERRAIN.defendMult(k), land });
-        h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast: the defenders should hold, with about ${fc.left} left. Send more, or rally once it starts.`}</p>` + landNoteW(k, vias, land);
+        const fc = WAR.forecast(o.total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()), dBoost: TERRAIN.defendMult(k), land, g: guardAt(k) });
+        h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fcText(fc, defExact(k), "Forecast", "Send more, or rally once it starts.")}</p>` + landNoteW(k, vias, land);
       }
       h += `<p class="sub"><b>Type its name</b> and press Enter to send them.</p>`;
     } else h += `<button class="wide" data-go>Send ${o.total} ${o.total === 1 ? "troop" : "troops"}</button>`;
@@ -477,16 +500,16 @@
     return `<div class="wa">` + list.slice(0, 6).map((a) => {
       const when = etaOf(a) ? `arrives in ${fmtS(etaOf(a))}` : "waiting for the battle there to end";
       if (a.owner === myId && a.to !== k) return `<div>${a.n} of yours leaving ${VIA[a.via]} for ${guarded(a.to) ? COUNTRIES[a.to].name : "an attack"}, ${when}</div>`;
-      if (a.owner === myId) return `<div>${a.n} of yours ${a.back ? "coming home" : "coming"} ${VIA[a.via]}${mine(a.from) ? ` from ${COUNTRIES[a.from].name}` : ""}, ${when}</div>`;
+      if (a.owner === myId) return `<div>${a.n} of yours ${a.retreat ? "falling back" : a.back ? "coming home" : "coming"} ${VIA[a.via]}${mine(a.from) ? ` from ${COUNTRIES[a.from].name}` : ""}, ${when}</div>`;
       const p = player(a.owner);
-      return `<div class="${hostile(a.owner) ? "foe" : ""}"><i class="sw" style="background:${p?.color || "#888"}"></i>${esc(p?.name || "?")}: ${a.n} ${VIA[a.via]}, ${when}</div>`;
+      return `<div class="${hostile(a.owner) ? "foe" : ""}"><i class="sw" style="background:${p?.color || "#888"}"></i>${esc(p?.name || "?")}: ${aboutW(a.n, !a.est)} ${a.retreat ? "falling back " : ""}${VIA[a.via]}, ${when}</div>`;
     }).join("") + (list.length > 6 ? `<div>and ${list.length - 6} more</div>` : "") + `</div>`;
   }
   function battleHTML(k) {
     const b = battleAt(k);
     if (!b) return "";
     const s = sideIn(b), an = esc(player(b.att)?.name || "?"), dn = b.def ? esc(player(b.def)?.name || "?") : "the defenders";
-    let h = `<p class="sub warn"><b>Battle:</b> ${an} ${Math.round(b.a)} against ${dn} ${Math.round(b.d)}${b.g ? ` (capital guard ${Math.round(b.g)})` : ""}.`;
+    let h = `<p class="sub warn"><b>Battle:</b> ${an} ${aboutW(b.a, !b.est)} against ${dn} ${aboutW(b.d, !b.est)}${b.g ? ` (capital guard ${Math.round(b.g)})` : ""}.`;
     if (s) h += canRally(b) ? ` <b>Type its name</b> to rally your side (${WAR.rally} times as strong, once).` : b[s + "Rally"] ? " Your side has rallied." : (b.noRally || 0) > tNow() ? "" : " No rally left for your side.";
     return h + `</p>` + (b.winter ? `<p class="sub season winter">${SEASONS.battleNote}</p>` : "") + TERRAIN.battleHTML(b, tNow()) + planNoteW(b);
   }
@@ -522,7 +545,7 @@
     if (o && isAlly(o)) {
       const d = player(o);
       return `<h3><i class="sw" style="background:${d?.color}"></i>${esc(d?.name || "?")} <span class="tag ally">Ally</span></h3>` +
-        `<p class="sub">Troops here ${g}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + TERRAIN.line(k, monthW()) + occHTMLW(k) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
+        `<p class="sub">Troops here ${aboutW(g, exactG(k))}${fortWord(k)}. You can send troops to help hold it.</p>` + SEASONS.line(k, monthW(), true) + TERRAIN.line(k, monthW()) + occHTMLW(k) + battleHTML(k) + armiesHTML(k) + orderHTML(k, true);
     }
     let h;
     if (o) {
@@ -531,11 +554,11 @@
       if (al) h += `<p class="sub">In the alliance ${esc(al.name)}.</p>`;
       else if (mineA && mineA.members.length < pub.allyMax) h += `<button class="wide" data-invite="${o}">Invite ${esc(d?.name || "")} to ${esc(mineA.name)}</button>`;
       h += worth(k);
-      h += `<p class="sub">Defenders ${defendersOf(k)}${guardOf(k) && !battleAt(k) ? ` (${guardLine(k, pub.garrison[k] || 0)})` : ""}${fortWord(k)}.</p>` + spyHTMLW(k);
+      h += `<p class="sub">Defenders ${aboutW(defendersOf(k), defExact(k))}${guardOf(k) && !battleAt(k) ? ` (${guardLine(k, aboutW(pub.garrison[k] || 0, exactG(k)))})` : ""}${fortWord(k)}.</p>` + spyHTMLW(k);
       if (d && d.home === k) h += `<p class="sub">Their capital. Its guard never leaves and grows with their land. If it falls, their far-off land breaks away.</p>`;
       if ((pub.revolts || []).some((v) => v.country === k)) h += `<p class="sub warn">Rebellion here. If they don't put it down, it becomes free land.</p>`;
       h += occHTMLW(k);
-    } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">About ${defendersOf(k)} defenders would fight for it.</p>`;
+    } else h = `<h3>Unclaimed land</h3>${worth(k)}<p class="sub">${defExact(k) ? defendersOf(k) : `About ${WAR.rough(defendersOf(k))}`} defenders would fight for it.</p>`;
     h += SEASONS.line(k, monthW(), true) + TERRAIN.line(k, monthW()) + weaponsHTMLW(k) + raidHTMLW(k) + battleHTML(k) + armiesHTML(k);
     if (myRun() && myRun().to === k) return h + planRunW();
     const why = o && whyNot(k);
@@ -628,8 +651,8 @@
     const total = groups.reduce((t, g) => t + gSum(g), 0), boost = PL.planBoost(sel.plan.kind, groups.length);
     if (!total) return h + `<p class="sub warn">Not enough troops there.</p>`;
     const vias = groups.flat().map((x) => x.via), land = TERRAIN.worstLanding(vias, holdsNextW(k)); // a hard landing
-    const fc = WAR.forecast(total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()) * boost, dBoost: TERRAIN.defendMult(k), land });
-    h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fc.win ? `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: you should win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `Forecast with the plan's +${Math.round((boost - 1) * 100)}%: the defenders should hold, with about ${fc.left} left. Send more.`}</p>` + landNoteW(k, vias, land);
+    const fc = WAR.forecast(total, defendersOf(k), { fort: ECON.levelOf(fac(k), "fort"), aMorale: me ? me.morale : ECON.moraleRest, aBoost: TECH.attackMult(techLvW()) * spyBoostW(pub.owner[k]) * SEASONS.attackMult(k, monthW()) * boost, dBoost: TERRAIN.defendMult(k), land, g: guardAt(k) });
+    h += `<p class="sub fc ${fc.win ? "win" : "lose"}">${fcText(fc, defExact(k), `Forecast with the plan's +${Math.round((boost - 1) * 100)}%`, "Send more.")}</p>` + landNoteW(k, vias, land);
     return h + `<p class="sub"><b>Type its name</b> to order the first ${sel.plan.kind === "waves" ? "wave" : "group"} (${gSum(groups[0])} troops, ${gSup(groups[0], dist)} supplies).</p>`;
   }
   function planRunW() {
@@ -815,7 +838,11 @@
       const b = battleAt(k);
       if (b && b.att === myId) continue;
       delete myBattles[k];
-      if (mine(k)) { snd("held"); feedback(`Victory. ${COUNTRIES[k].name} is yours.`, "ok"); map.ping(N.placeXY(k), COUNTRIES[k].name, "claim", 2500); }
+      const back = armiesList().find((a) => a.retreat && a.from === k); // a side that broke, falling back (WAR.broken)
+      if (mine(k)) {
+        snd("held"); map.ping(N.placeXY(k), COUNTRIES[k].name, "claim", 2500);
+        feedback(`Victory. ${COUNTRIES[k].name} is yours.` + (back && back.owner !== myId ? ` The defenders broke; ${aboutW(back.n, !back.est)} fell back to one of their countries.` : ""), "ok");
+      } else if (back && back.owner === myId) { snd("lost"); feedback(`Your army broke and is falling back (${back.n} troops).`, "bad"); }
       else { snd("lost"); feedback(`Your attack on ${COUNTRIES[k].name} failed. The defenders held.`, "bad"); }
     }
     for (const b of pub.battles || []) if (b.att === myId) myBattles[b.country] = b;
@@ -872,7 +899,9 @@
       if (now_[k]) continue;
       const t = troubles[k], ok = t.ally ? isAlly(pub.owner[k]) : mine(k);
       snd(ok ? "held" : "lost");
-      if (!t.ally) feedback(ENDED[t.kind][ok ? 0 : 1], ok ? "ok" : "bad");
+      const back = t.kind === "battle" && armiesList().find((a) => a.retreat && a.from === k); // a side that broke (WAR.broken)
+      const why = !back ? "" : back.owner === myId ? ` Your defenders broke; ${back.n} fell back to ${ownUnnamed() ? "one of your countries" : COUNTRIES[back.to].name}.` : ok ? " The attackers broke and are falling back." : "";
+      if (!t.ally) feedback(ENDED[t.kind][ok ? 0 : 1] + why, ok ? "ok" : "bad");
       if (k === alarmKey) clearTrouble();
     }
     for (const k in now_) if (!troubles[k] && now_[k].kind === "revolt") snd("police");
@@ -1039,7 +1068,7 @@
       live.add(c.id);
       if (seenClash.has(c.id)) continue;
       const s = clashSide(c), foe = player(s === "a" ? c.def : c.att)?.name || "an enemy";
-      seenClash.set(c.id, { army: s === "a" ? c.aArmy : c.dArmy, foe });
+      seenClash.set(c.id, { army: s === "a" ? c.aArmy : c.dArmy, foe, dest: s === "a" ? c.aTo : c.dTo }); // dest: to find its retreat
       snd("raid");
       map.alarm(c.xy, "CLASH", 3000, { below: true });
       feedback(`Your troops (${Math.round(s === "a" ? c.a : c.d)}) ran into ${foe}'s army (${Math.round(s === "a" ? c.d : c.a)}) on the way. Name ${clashPlace(c)} where they're fighting to rally your side.`, "bad");
@@ -1047,8 +1076,10 @@
     for (const [id, v] of seenClash) {
       if (live.has(id)) continue;
       seenClash.delete(id);
-      const w = armiesList().find((a) => a.id === v.army && a.owner === myId);
+      const w = armiesList().find((a) => a.id === v.army && a.owner === myId && !a.retreat);
+      const back = !w && armiesList().find((a) => a.retreat && a.owner === myId && a.from === v.dest); // it broke and falls back
       if (w) { snd("held"); feedback(`Your troops beat ${v.foe}'s on the way. ${w.n} carry on.`, "ok"); }
+      else if (back) { snd("lost"); feedback(`${v.foe}'s army beat your troops on the way. Your army broke and is falling back (${back.n} troops).`, "bad"); }
       else { snd("lost"); feedback(`${v.foe}'s army beat your troops on the way.`, "bad"); }
     }
     for (const b of war() ? pub.battles || [] : []) {
@@ -1125,7 +1156,7 @@
       A.hidden = false;
       A.dataset.kind = "siege";
       const an = player(inc.owner)?.name || "Someone", more = incomingAll().length - 1;
-      $("#alert-kind").textContent = `${mine(inc.to) ? "Incoming" : "Ally attacked"}: ${an} is sending ${inc.n} troops ${VIA[inc.via]}`;
+      $("#alert-kind").textContent = `${mine(inc.to) ? "Incoming" : "Ally attacked"}: ${an} is sending ${aboutW(inc.n, !inc.est)} troops ${VIA[inc.via]}`;
       $("#alert-text").textContent = (etaOf(inc) ? `They reach the flashing country in ${fmtS(etaOf(inc))}. Click here, then bring troops in to hold it.` : "They're at its border, waiting for another battle there to end.") +
         (more > 0 ? ` ${more} more ${more === 1 ? "army is" : "armies are"} on the way.` : "");
       $("#alert-bar").style.width = Math.max(0, (100 * (inc.arr - tNow())) / Math.max(0.1, inc.arr - inc.dep)) + "%";
@@ -2019,14 +2050,14 @@
       const g = p.home && mine(p.home) ? pub.garrison[p.home] || 0 : 0;
       set('[data-tr-have="give"]', `You have ${p.gold} gold and ${me.supplies} supplies. Troops leave from your capital, which has ${g} besides its capital guard (the guard can't be traded).`);
       const dg = d.home && pub.owner[d.home] === d.id ? pub.garrison[d.home] || 0 : 0;
-      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold. Troops come from their capital, which has ${dg}.`);
+      set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold. Troops come from their capital, which has ${aboutW(dg, !d.home || exactG(d.home))}.`);
     } else {
       set('[data-tr-have="give"]', `You have ${p.gold} gold, ${p.troops} troops and ${me.supplies} supplies.`);
       set('[data-tr-have="ask"]', `${d.name} has ${d.gold} gold and ${d.troops} troops.`);
     }
     for (const side of ["give", "ask"]) {
       const k = f[side].country, why = k && tradeLandWhy(k, side === "give" ? myId : f.with), g = k ? pub.garrison[k] || 0 : 0;
-      set(`[data-tr-land="${side}"]`, !k ? "" : why ? `Can't be traded now: ${why}.` : `Outlined on the map. ${g} ${g === 1 ? "troop" : "troops"} there, and they go with it.`);
+      set(`[data-tr-land="${side}"]`, !k ? "" : why ? `Can't be traded now: ${why}.` : `Outlined on the map. ${aboutW(g, exactG(k))} ${g === 1 && exactG(k) ? "troop" : "troops"} there, and they go with it.`);
     }
   }
   // offers to me and from me, at the top of the left column

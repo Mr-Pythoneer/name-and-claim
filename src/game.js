@@ -1466,6 +1466,12 @@
   // an army at its destination: joins a garrison, joins a battle, starts one, or waits out someone else's
   function arrive(a) {
     const k = a.to, b = battleAt(k);
+    if (a.retreat && S.owner[k] !== a.owner) { // where they fell back to was lost on the way: the nearest land they still hold
+      const h = nearestOf(a.owner, k), hb = h && battleAt(h);
+      if (hb && hb.def === a.owner) { hb.d += a.n; hb.dStart += a.n; } else if (h) S.gar[h] = garOf(h) + a.n;
+      else if (a.owner === "p") log(`${Math.round(a.n)} of your troops had nowhere to go and surrendered.`, "bad");
+      return true;
+    }
     if (b) {
       if (a.owner === b.att) { b.a += a.n; b.aStart += a.n; return true; }
       if (a.owner === b.def) { b.d += a.n; b.dStart += a.n; return true; }
@@ -1488,7 +1494,7 @@
   function startBattle(k, a) {
     const def = S.owner[k] || null, g = def ? guardAt(k) : 0; // a capital's guard fights too (b.g: its share of b.d)
     const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k) + g, g, fort: def === "p" ? lvOf(k, "fort") : 0,
-      aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
+      aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t, from: a.from, aVia: a.via, aPath: a.path, // the way back if they break
       aBoost: (a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1) * SEASONS.attackMult(k, month()), dBoost: (def === "p" ? TECH.defendMult(techLv()) : 1) * TERRAIN.defendMult(k),
       winter: SEASONS.hard(k, month()), ...TERRAIN.battleFields(a.via, holdsNext(a.owner, k), S.t) }); // attackers fight at 75% in a hard winter; terrain and landings
     TERRAIN.landApply(b, S.t);
@@ -1506,20 +1512,24 @@
   function endBattle(b, r) {
     S.battles = S.battles.filter((x) => x !== b);
     const k = b.country, prev = S.owner[k] || null;
-    if (r === "att") { S.gar[k] = b.a; if (b.g) S.guard[b.def] = 0; takeCountry(k, b.att, prev); return; }
+    if (r === "att") {
+      const fb = b.broke === "d" ? defendersBack(b) : ""; // the defenders broke: they fall back, surrender or scatter
+      S.gar[k] = b.a; if (b.g) S.guard[b.def] = 0; takeCountry(k, b.att, prev, fb); return;
+    }
+    const back = b.broke === "a" ? attackersBack(b) : 0; // the attackers broke: troops on their way home
     S.gar[k] = b.d - (b.g || 0);
     if (b.g) S.guard[b.def] = b.g; // the guard goes back to guarding
     if (prev === "p") {
       S.stats.defended++; addMorale("defended"); snd("held");
-      feedback(`Held ${theName(k)} against ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.`, "ok");
+      feedback(`Held ${theName(k)} against ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.${back ? " Their army broke and is falling back." : ""}`, "ok");
     } else if (b.att === "p") {
       snd("lost");
-      feedback(`Your attack on ${theName(k)} failed. Its defenders held.`, "bad");
+      feedback(back > 0 ? `Your army broke and is falling back (${back} troops).` : back < 0 ? `Your army broke and ${-back} troops surrendered.` : `Your attack on ${theName(k)} failed. Its defenders held.`, "bad");
       if (wiped()) return lose();
     }
     paint(); updatePanel(); save();
   }
-  function takeCountry(k, who, prev) {
+  function takeCountry(k, who, prev, extra = "") { // extra: what happened to the defenders (defendersBack)
     const was = occRec(k), freed = OCC.liberates(was, who); // the previous owner taking it back: liberated, not occupied
     S.owner[k] = who; note(k);
     S.occ = S.occ || {};
@@ -1530,7 +1540,7 @@
       if (prev) { addMorale("siegeWon"); angered(prev); checkRivalAlive(prev); }
       snd("held");
       map.ping(map.centroid(k), COUNTRIES[k].name, "claim", 2200);
-      feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.` +
+      feedback(`Took ${theName(k)}${prev ? ` from ${rivalName(prev)}` : ""}. ${Math.round(S.gar[k])} troops hold it.${extra}` +
         (freed ? " You liberated it, so it isn't occupied." : ` It's occupied: it makes ${Math.round(OCC.start * 100)}% at first. Keep at least ${occMin(k)} troops here against partisans.`), "ok");
     } else if (prev === "p") {
       delete S.fac[k]; delete S.happy[k];
@@ -1539,7 +1549,7 @@
       if (S.homeland === k) S.homeland = null;
       if (moving && moving.from === k) moving = null;
       map.ping(placeXY(k), COUNTRIES[k].name, "reveal", 4500);
-      feedback(`${rivalName(who)} took ${theName(k)}.`, "bad");
+      feedback(`${rivalName(who)} took ${theName(k)}.${extra}`, "bad");
       if (event && event.key === k) endEvent();
     } else {
       map.ping(map.centroid(k), "", "rival-" + who, 1600);
@@ -1588,6 +1598,44 @@
     warAlert();
   }
 
+  // ---- retreat (WAR.broken): a side that drops below 30% of its most troops in a battle or clash falls back ----
+  // as an army on the map (WAR.retreatArmy): it can't be given orders and fights no clashes on the way.
+  const nearestOf = (o, k) => { const l = o === "p" ? myLands() : rivalLands(o); return l.length ? l.reduce((m, c) => (gap(c, k) < gap(m, k) ? c : m)) : null; };
+  const fallBackArmy = (owner, n, from, to, path, via) => { const a = WAR.retreatArmy({ id: "a" + S.nextArmy++, owner, n, via, path, from, to }, S.t); S.armies.push(a); return a; };
+  // defenders who broke in b.country: to the nearest country of theirs next door, or two land hops away through their
+  // own land; nowhere to go and they surrender. Unclaimed land's defenders scatter. Returns the words for the news.
+  function defendersBack(b) {
+    const o = b.def, n = Math.floor(b.d), k = b.country;
+    if (!o || n < 1) return o ? "" : " The defenders scattered.";
+    const own = (c) => S.owner[c] === o && camp.countries.has(c) && !nukedAt(c);
+    const way = WAR.fallback(k, (c) => LAND[c] || [], own, own);
+    if (!way) { if (o === "p") log(`${n} troops surrendered.`, "bad"); return o === "p" ? ` Your defenders broke and ${n} troops surrendered.` : ` The defenders broke and ${n} troops surrendered.`; }
+    const to = way[way.length - 1];
+    fallBackArmy(o, n, k, to, way.map(XY), "land");
+    if (o === "p") log(`Your defenders broke; ${n} fell back to ${ownWord(to)}.`, "bad");
+    return o === "p" ? ` Your defenders broke; ${n} fell back to ${ownWord(to)}.` : ` The defenders broke; ${b.att === "p" ? aboutN(n, o) : n} fell back to one of their countries.`;
+  }
+  // attackers who broke go home the way they came, or to the nearest country they still hold. Returns the troops on
+  // their way, or minus the troops that surrendered (nothing left to go to), or 0
+  function attackersBack(b) {
+    const o = b.att, n = Math.floor(b.a), k = b.country;
+    if (n < 1) return 0;
+    const home = S.owner[b.from] === o ? b.from : nearestOf(o, k);
+    if (!home) { if (o === "p") log(`${n} troops surrendered.`, "bad"); return -n; }
+    const same = home === b.from && b.aPath && b.aPath.length > 1;
+    fallBackArmy(o, n, k, home, same ? b.aPath.slice().reverse() : [XY(k), XY(home)], same ? b.aVia : LAND[k].has(home) ? "land" : b.aVia || "land");
+    if (o === "p") log(`Your army broke and is falling back (${n} troops).`, "bad");
+    return n;
+  }
+  // the loser of a clash goes back the way it came, from where they met
+  function clashBack(c, side) {
+    const army = side === "a" ? c.armyA : c.armyB, n = Math.floor(side === "a" ? c.a : c.d);
+    if (n < 1) return 0;
+    const path = WAR.backPath(army, c.start);
+    path[0] = c.xy;
+    fallBackArmy(army.owner, n, army.to, army.from, path, army.via);
+    return n;
+  }
   // ---- clashes: armies that met on the way ----
   const clashSide = (c) => (c.att === "p" ? "a" : c.def === "p" ? "d" : null);
   const placeKind = (c) => (WATERS[c.place] ? "the water" : "the country");
@@ -1606,13 +1654,14 @@
     S.clashes = S.clashes.filter((x) => x !== c);
     const won = r === "att" ? "a" : "d", w = WAR.resume(c, won, S.t);
     S.armies.push(w);
+    const back = c.broke ? clashBack(c, c.broke) : 0; // the loser broke: what's left goes back the way it came
     const s = clashSide(c), foe = s === "a" ? c.def : c.att;
     if (won === s) {
       addMorale("defended"); snd("held");
-      feedback(`Your troops won the clash with ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.`, "ok");
+      feedback(`Your troops won the clash with ${rivalName(foe)}. ${w.n} carry on to ${placeWord(w.to)}.${back ? " Their army broke and is falling back." : ""}`, "ok");
     } else {
       addMorale("lost"); snd("lost");
-      feedback(`${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.`, "bad");
+      feedback(`${rivalName(foe)} beat your troops on the way. Their ${w.n} carry on to ${placeWord(w.to)}.${back ? ` Your army broke and is falling back (${back} troops).` : ""}`, "bad");
       if (wiped()) return lose();
     }
     hud(true); updatePanel(); save();
@@ -1810,7 +1859,7 @@
     for (const a of S.armies) {
       const left = a.arr > S.t ? `in ${secsWord(a.arr - S.t)}` : "waiting for a battle to end";
       if (a.owner === "p" && a.from === k) rows.push(`${Math.round(a.n)} sent to ${placeWord(a.to)} ${VIA[a.via]}, arriving ${left}`);
-      else if (a.owner === "p" && a.to === k) rows.push(`${Math.round(a.n)} of yours arriving ${left}`);
+      else if (a.owner === "p" && a.to === k) rows.push(`${Math.round(a.n)} of yours ${a.retreat ? "falling back here" : "arriving"} ${left}`);
       else if (a.to === k) rows.push(`<span class="bad">${rivalName(a.owner)}: ${aboutN(a.n, a.owner)} arriving ${left}${(lineOf(a.owner, k) || {}).cut ? ", supply line cut" : ""}</span>`);
     }
     return rows.length ? `<ul class="war-moves">${rows.map((r) => `<li>${r}</li>`).join("")}</ul>` : "";
@@ -1875,9 +1924,9 @@
     else {
       // rivals' numbers are only a guess, so the forecast is too
       const land = TERRAIN.worstLanding(p.legs.map((l) => l.route.via), holdsNext("p", k)); // a hard landing (src/data/terrain.js)
-      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()), dBoost: TERRAIN.defendMult(k), land });
-      const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
-      h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>` + landNoteHTML(k, p.legs.map((l) => l.route.via), land);
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()), dBoost: TERRAIN.defendMult(k), land, g: owner ? guardAt(k) : 0 });
+      const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.5 ? "Likely win." : "Close: a narrow win at best.";
+      h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${WAR.breakNote}</p>` + landNoteHTML(k, p.legs.map((l) => l.route.via), land);
     }
     return h + `<p class="sub">Type the country's name and press Enter to send them.</p></div>`;
   }
@@ -2063,7 +2112,7 @@
     S.lines = S.lines || {};
     S.raids = (S.raids || []).filter((r) => r.until > S.t);
     const want = new Map();
-    for (const a of S.armies) if (S.owner[a.to] !== a.owner) want.set(lineKey(a.owner, a.to), [a.owner, a.to]);
+    for (const a of S.armies) if (S.owner[a.to] !== a.owner && !a.retreat) want.set(lineKey(a.owner, a.to), [a.owner, a.to]);
     for (const b of S.battles) want.set(lineKey(b.att, b.country), [b.att, b.country]);
     for (const id of Object.keys(S.lines)) if (!want.has(id)) delete S.lines[id];
     const share = 1 - PL.attrition.share;
@@ -2258,9 +2307,9 @@
     first = groups[0] || [];
     if (!total) return h + `<p class="sub warn">Not enough troops there. Wait for the garrisons to grow, or move troops in.</p>`;
     const vias = groups.flat().map((x) => x.route.via), land = TERRAIN.worstLanding(vias, holdsNext("p", k)); // a hard landing
-    const fc = WAR.forecast(total, defenders, { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: boost * PL.planBoost(order.plan.kind, count), dBoost: TERRAIN.defendMult(k), land });
-    const word = !fc.win ? "Likely loss: send more troops." : fc.left >= total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
-    h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${total} troops with the plan's +${Math.round((PL.planBoost(order.plan.kind, count) - 1) * 100)}%.</p>` + landNoteHTML(k, vias, land);
+    const fc = WAR.forecast(total, defenders, { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: boost * PL.planBoost(order.plan.kind, count), dBoost: TERRAIN.defendMult(k), land, g: owner ? guardAt(k) : 0 });
+    const word = !fc.win ? "Likely loss: send more troops." : fc.left >= total * 0.5 ? "Likely win." : "Close: a narrow win at best.";
+    h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${total} troops with the plan's +${Math.round((PL.planBoost(order.plan.kind, count) - 1) * 100)}%. ${WAR.breakNote}</p>` + landNoteHTML(k, vias, land);
     return h + `<p class="sub">Type the country's name to order the first ${order.plan.kind === "waves" ? "wave" : "group"} (${groupSum(first)} troops, ${groupSup(first, dist)} supplies).</p>`;
   }
   function planRunHTML() {

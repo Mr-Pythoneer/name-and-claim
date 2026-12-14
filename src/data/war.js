@@ -129,7 +129,7 @@
     // b = { country, att, def (owner id or null for unclaimed), a, d (troops), aStart, dStart, start,
     //       fort (level), aMorale, dMorale, aRally, dRally (true once that side named the country) }
     newBattle(o) {
-      return { a: 0, d: 0, fort: 0, aMorale: E.moraleRest, dMorale: E.moraleRest, aRally: false, dRally: false, ...o, aStart: o.a, dStart: o.d };
+      return { a: 0, d: 0, fort: 0, aMorale: E.moraleRest, dMorale: E.moraleRest, aRally: false, dRally: false, ...o, aStart: o.a, dStart: o.d, aPeak: o.a || 0, dPeak: o.d || 0 };
     },
     power(b) {
       const morale = (m) => 1 / E.costMult(m);          // 1.33 at 100 morale, 0.73 at 0
@@ -142,8 +142,11 @@
     defend: 1.25,     // dug-in defenders
     fortBonus: 0.3,   // per Fort level
     lossRate: 0.05,   // share of the enemy's strength lost each second
-    // advance a battle by dt seconds; returns "att", "def" or null while it goes on
+    // advance a battle by dt seconds; returns "att", "def" or null while it goes on. A side that breaks (WAR.broken)
+    // loses with troops left: b.broke is "a" or "d", and the caller sends the survivors back (WAR.fallback, retreatArmy)
     step(b, dt) {
+      b.aPeak = Math.max(b.aPeak || 0, b.a); // reinforcements and waves that joined count
+      b.dPeak = Math.max(b.dPeak || 0, b.d);
       const { ap, dp } = WAR.power(b);
       const hitA = Math.max(0.35, WAR.lossRate * b.d * dp) * dt; // what the attackers lose
       const hitD = Math.max(0.35, WAR.lossRate * b.a * ap) * dt;
@@ -151,18 +154,68 @@
       b.d = Math.max(0, b.d - hitD);
       if (b.d < 0.5) { b.d = 0; return "att"; }
       if (b.a < 0.5) { b.a = 0; return "def"; }
+      const br = WAR.broken(b);
+      if (br) { b.broke = br; return br === "d" ? "att" : "def"; }
       return null;
     },
+    // ---- retreat ----
+    // A side breaks when its troops fall below `breakAt` of the most it has had in this battle (b.aPeak, b.dPeak).
+    // The capital guard never breaks: while it still stands (b.g) the defenders fight on to the last man.
+    breakAt: 0.3,
+    breakNote: "The losing side falls back when it drops below 30% of its troops.",
+    // "a" or "d": the side that has broken (the one further down if both have), or null
+    broken(b) {
+      const ra = b.a / Math.max(1, b.aPeak || b.a), rd = b.d / Math.max(1, b.dPeak || b.d);
+      const ba = ra < WAR.breakAt, bd = rd < WAR.breakAt && !(b.g > 0);
+      return ba && bd ? (ra <= rd ? "a" : "d") : ba ? "a" : bd ? "d" : null;
+    },
+    // where defenders who broke in country k fall back to: the nearest country of their own (`own(c)`) next to it by
+    // land, else the nearest one two land hops away through their own or allied land (`pass(c)`).
+    // Returns the countries on the way, [k, ..., there], or null: nowhere to go, so they surrender.
+    fallback(k, land, own, pass) {
+      const p = (c) => XY()[c] || [0, 0];
+      let best = null, bd = Infinity;
+      for (const n of land(k)) if (own(n) && dist(p(k), p(n)) < bd) { bd = dist(p(k), p(n)); best = [k, n]; }
+      if (best) return best;
+      for (const n of land(k)) if (pass(n)) for (const m of land(n)) {
+        if (m === k || !own(m)) continue;
+        const l = dist(p(k), p(n)) + dist(p(n), p(m));
+        if (l < bd) { bd = l; best = [k, n, m]; }
+      }
+      return best;
+    },
+    // the survivors of a side that broke, on their way back along `path` (map points). They set off at once, can't
+    // be given new orders and fight no clashes on the way (WAR.meetings leaves them out). back: true, so an army whose
+    // destination was lost meanwhile goes to the nearest land its owner still holds.
+    retreatArmy({ id, owner, n, via, path, from, to }, t) {
+      let d = 0;
+      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      return { id, owner, n, via: via || "land", path, dep: t - WAR.mobilize[via || "land"], arr: t + Math.max(0.5, d / WAR.speed[via || "land"]), from, to, retreat: true, back: true };
+    },
+    // the way an army came, from where it is at time t back to where it set off: [[x, y], ..., start]
+    backPath(army, t) {
+      const p = army.path, go = WAR.mobilize[army.via];
+      const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
+      let L = 0;
+      const cum = [0];
+      for (let i = 1; i < p.length; i++) { L += dist(p[i - 1], p[i]); cum.push(L); }
+      const [x, y] = WAR.posAt(army, t), out = [[x, y]];
+      for (let i = p.length - 1; i >= 0; i--) if (cum[i] < f * L - 1e-6) out.push(p[i]);
+      if (out.length < 2) out.push(p[0]);
+      return out;
+    },
+    // what an enemy number looks like to someone who can't see it exactly: rounded to 5, never under 5 (fog of war)
+    rough(n) { return Math.max(5, Math.round((n || 0) / 5) * 5); },
     // ---- armies that meet on the way ----
     // Two enemy armies on the same kind of route (tanks and tanks, ships and ships, planes and planes) that come this
     // close stop where they are and fight a clash: a battle in the open, with no defenders' bonus. The winner goes on
-    // to where it was heading with whoever is left; the loser is gone. Either side can rally once by naming the place
+    // to where it was heading with whoever is left; the loser falls back the way it came once it breaks (WAR.broken). Either side can rally once by naming the place
     // it's fought over (the sea for ships, otherwise the nearest country either army is going to or coming from).
     meetDist: 9, // map units
     moving(a, t) { return !a.wait && t >= a.dep + WAR.mobilize[a.via] && t < a.arr; },
     // armies that have just met: [[armyA, armyB, [x, y]], ...]; foe(ownerA, ownerB) says whether they'd fight
     meetings(armies, t, foe) {
-      const live = armies.filter((a) => WAR.moving(a, t)).map((a) => ({ a, p: WAR.posAt(a, t) }));
+      const live = armies.filter((a) => WAR.moving(a, t) && !a.retreat).map((a) => ({ a, p: WAR.posAt(a, t) }));
       const out = [], used = new Set();
       for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
         const A = live[i], B = live[j];
@@ -219,8 +272,9 @@
 
     // a rough guess for the order screen: who wins, and roughly how long it takes
     // land: { mult, secs } (src/data/terrain.js): the attackers fight at mult for the first secs, landing from the sea or air
-    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest, aBoost = 1, dBoost = 1, land = null } = {}) {
-      const b = WAR.newBattle({ a, d, fort, aMorale, dMorale, aBoost, dBoost });
+    // g: a capital guard among the defenders (they don't break while it stands)
+    forecast(a, d, { fort = 0, aMorale = E.moraleRest, dMorale = E.moraleRest, aBoost = 1, dBoost = 1, land = null, g = 0 } = {}) {
+      const b = WAR.newBattle({ a, d, fort, aMorale, dMorale, aBoost, dBoost, g });
       let t = 0, r = null;
       while (!r && t < 600) { if (land) b.aBoost = aBoost * (t < land.secs ? land.mult : 1); r = WAR.step(b, 0.5); t += 0.5; }
       return { win: r === "att", secs: t, left: Math.round(r === "att" ? b.a : b.d) };
