@@ -1346,7 +1346,8 @@
     const s = srcs.find((x) => x.k === order.from) || srcs[0];
     if (s.k !== order.from) order.stops = []; // a route is planned from one country
     order.stops = order.stops.filter((x) => mine(x));
-    let route = s.routes.find((r) => r.via === order.via) || s.routes[0], broken = false;
+    // unless you pick one, a whole army (march or sail) before an airlift of a few, even when the airlift is faster
+    let route = s.routes.find((r) => r.via === order.via) || s.routes.find((r) => !r.cap) || s.routes[0], broken = false;
     order.from = s.k; order.via = route.via;
     if (order.stops.length) { // the planned route: through each stop in turn, then on to the target
       const c = WAR.chain([s.k, ...order.stops, k], myCtx);
