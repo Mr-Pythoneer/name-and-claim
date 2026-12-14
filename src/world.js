@@ -190,7 +190,9 @@
   const fac = (k) => (pub && pub.fac[k]) || {};
   // size, seas and neighbours decide what a country pays in (same rule as the server)
   const geoOf = (k) => ({ area: (window.COUNTRY_AREA || {})[k], coasts: COAST[k].length, neighbours: LAND[k].size });
-  const worth = (k, mult) => `<p class="sub">${ECON.yieldLine(geoOf(k), mult)}</p>`;
+  // World War yields come from real population and economy (STATS); named: the panel shows the country's name, so
+  // its real figures can show too
+  const worth = (k, mult, named) => `<p class="sub">${war() ? STATS.yieldLine(k, geoOf(k), mult, named) : ECON.yieldLine(geoOf(k), mult)}</p>`;
   const fortWord = (k) => { const l = ECON.levelOf(fac(k), "fort"); return l > 1 ? `, level ${l} fort` : l ? ", fort" : ""; };
   const charted = () => (pub && pub.charted[myId]) || [];
   const siegeOn = (k) => pub && pub.sieges.find((s) => s.country === k);
@@ -267,7 +269,7 @@
   function joinRules(on) {
     if (!howList) return;
     howList.innerHTML = !on ? classicHow : [
-      "<b>World War is on.</b> Troops live in countries, and each country trains its own: bigger countries and a Barracks train more.",
+      "<b>World War is on.</b> Troops live in countries, and each country trains its own: countries with more people train more, and so does a Barracks. Rich economies make more gold.",
       "To attack, click a country, pick which of your countries the troops come from and how many, then type its name. Armies march to a neighbour by land, sail from a Port across a sea you've charted, or fly from an Airfield.",
       "When an army arrives, a battle starts. Zoom in on it to watch. Anyone in the battle can type the country's name once to rally their side, and they fight harder.",
       "Moving troops between your own countries (or to an ally) needs no name. A Fort makes defenders fight harder.",
@@ -426,7 +428,7 @@
     render();
     if (!N.coarse) ui.input.focus();
   }
-  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? (pub.garrison[k] || 0) + guardAt(k) : pub.garrison[k] ?? WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]); }; // a capital's guard fights too
+  const defendersOf = (k) => { const b = battleAt(k); return b ? Math.round(b.d) : pub.owner[k] ? (pub.garrison[k] || 0) + guardAt(k) : pub.garrison[k] ?? (war() ? STATS.neutralGarrison(k) : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k])); }; // a capital's guard fights too
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
     if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
@@ -491,7 +493,7 @@
       // its name stays hidden while you may have to type it (a revolt, a festival, a battle or an army on its way)
       const rv = myRevolt(), hide = (rv && rv.country === k) || sel.fest || battleAt(k) || incomingAll().some((a) => a.to === k) || (disAtW(k) && !disAtW(k).named);
       let h = `<h3>${hide || ownUnnamed() || wRun() ? "Your land" : COUNTRIES[k].name}${p && p.home === k ? ' <span class="tag">Capital</span>' : ""}</h3>`;
-      if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)));
+      if (!hide) h += worth(k, ECON.incomeMult(happy(k)) * (1 - (disAtW(k) ? disAtW(k).dmg : 0)), !(ownUnnamed() || wRun()));
       h += SEASONS.line(k, monthW()) + disHTMLW(k);
       const cap = me && me.war && me.war.cap[k], grow = me && me.war && me.war.grow[k];
       h += `<p class="sub">Troops here: <b>${g}</b>${grow ? `, training ${grow.toFixed(2)} a second` : ""}${cap ? (grow ? ` up to ${cap}` : g >= cap ? `, full (${cap}): it only grows past that with troops sent in` : "") : ""}.</p>`;

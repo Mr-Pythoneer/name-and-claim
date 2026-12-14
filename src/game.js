@@ -285,9 +285,12 @@
   const geoOf = (k) => ({ area: (window.COUNTRY_AREA || {})[k], coasts: campCoasts(k).length, neighbours: [...LAND[k]].filter((n) => camp.countries.has(n)).length });
   let yieldCache = { camp: null, y: {} };
   function yieldOf(k) {
-    if (yieldCache.camp !== camp) yieldCache = { camp, y: {} };
-    return yieldCache.y[k] || (yieldCache.y[k] = ECON.yieldOf(geoOf(k)));
+    const war = !!(S && S.war); // World War: from real population and economy (STATS); Classic: size, seas, neighbours
+    if (yieldCache.camp !== camp || yieldCache.war !== war) yieldCache = { camp, war, y: {} };
+    return yieldCache.y[k] || (yieldCache.y[k] = war ? STATS.yieldOf(k, geoOf(k)) : ECON.yieldOf(geoOf(k)));
   }
+  // the panel's yield line; named: the panel shows the country's name, so World War can show its real figures too
+  const yieldLine = (k, mult, named) => (S && S.war ? STATS.yieldLine(k, geoOf(k), mult, named) : ECON.yieldLine(geoOf(k), mult));
   const facCost = (type, k) => { const l = k ? lvOf(k, type) : 0; return ECON.levelCost(FAC[type].cost, l, countFac(type) - (l ? 1 : 0)); };
   function facDesc(type, l) {
     if (type === "port") return S.war ? "Lets you chart the seas on this coast and send armies by sea" : FAC.port.desc;
@@ -562,7 +565,7 @@
       const f = facOf(k);
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
-      h += `<p class="sub">${hidden ? "" : ECON.yieldLine(geoOf(k), ECON.incomeMult(happyOf(k)) * damageMult(k))}</p>`;
+      h += `<p class="sub">${hidden ? "" : yieldLine(k, ECON.incomeMult(happyOf(k)) * damageMult(k), !unnamed)}</p>`;
       if (S.war) h += SEASONS.line(k, month()) + disHTML(k) + warMineHTML(k);
       const bk = S.war && S.builds[k]; // a construction under way here
       h += moodHTML(k) + wonderCardHTML(k) + (S.war && !bk ? `<p class="sub">${SEASONS.buildNote}</p>` : "") + `<div class="facs">`;
@@ -578,7 +581,7 @@
     const owner = S.owner[k];
     const how = reach(k);
     let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
-    h += `<p class="sub">${ECON.yieldLine(geoOf(k))}</p>`;
+    h += `<p class="sub">${yieldLine(k)}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
     if (S.war) return h + SEASONS.line(k, month(), true) + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
     if (!how) return h + `<p class="sub">Out of reach.</p>` + spyHTML(k) + wonderLineHTML(k);
@@ -1202,9 +1205,11 @@
                      //   stops: [your countries the main army passes through on the way], planning: true while picking them }
   let moving = null; // troops being moved: { from, to, via, amt }
 
+  // troops guarding unclaimed land: World War counts its people (STATS), Classic its size
+  const neutralOf = (k) => (S.war ? STATS.neutralGarrison(k) : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]));
   // unclaimed land gets its defenders the first time anyone needs to know
   function garOf(k) {
-    if (S.gar[k] == null) S.gar[k] = S.owner[k] ? 0 : WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]);
+    if (S.gar[k] == null) S.gar[k] = S.owner[k] ? 0 : neutralOf(k);
     return S.gar[k];
   }
   // your garrisons, counting defenders fighting in a battle
@@ -1251,7 +1256,7 @@
       if (battleAt(k) || nukedAt(k)) continue; // its troops are in the fight (or it's gone)
       const o = S.owner[k];
       if (!o) { // unclaimed land slowly refills what it lost
-        const base = WAR.neutralGarrison((window.COUNTRY_AREA || {})[k]);
+        const base = neutralOf(k);
         if (S.gar[k] != null && S.gar[k] < base) S.gar[k] = Math.min(base, S.gar[k] + 0.1 * dt);
         continue;
       }
