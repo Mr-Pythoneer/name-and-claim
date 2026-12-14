@@ -566,7 +566,7 @@
       const coasts = campCoasts(k).length;
       let h = `<h3>${unnamed ? "Your land" : COUNTRIES[k].name}${S.homeland === k ? ' <span class="tag">Homeland</span>' : ""}</h3>`;
       h += `<p class="sub">${hidden ? "" : yieldLine(k, ECON.incomeMult(happyOf(k)) * damageMult(k), !unnamed)}</p>`;
-      if (S.war) h += SEASONS.line(k, month()) + disHTML(k) + warMineHTML(k);
+      if (S.war) h += SEASONS.line(k, month()) + TERRAIN.line(k, month()) + disHTML(k) + warMineHTML(k);
       const bk = S.war && S.builds[k]; // a construction under way here
       h += moodHTML(k) + wonderCardHTML(k) + (S.war && !bk ? `<p class="sub">${SEASONS.buildNote}</p>` : "") + `<div class="facs">`;
       for (const type in FAC) {
@@ -583,7 +583,7 @@
     let h = `<h3>${owner ? `Held by ${rivalName(owner)}` : S.started ? "Unclaimed land" : "Homeland?"}</h3>`;
     h += `<p class="sub">${yieldLine(k)}</p>`;
     if (!S.started) return h + `<p class="sub">Found your empire here. You get a Barracks free, plus a Port if it's on the coast.${S.war ? ` It starts with ${WAR.startGarrison} troops.` : ""}</p>`;
-    if (S.war) return h + SEASONS.line(k, month(), true) + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
+    if (S.war) return h + SEASONS.line(k, month(), true) + TERRAIN.line(k, month()) + warTargetHTML(k) + (S.scouted[k] ? `<p class="sub">Scouted. You've seen its name.</p>` : "") + spyHTML(k) + wonderLineHTML(k);
     if (!how) return h + `<p class="sub">Out of reach.</p>` + spyHTML(k) + wonderLineHTML(k);
     h += `<p class="sub">Reachable by ${how}. Costs ${claimCost(k, how)} troops and ${supplyCost(k)} supplies.${owner ? ` Rival lands cost double${spyOn(owner) ? ", less 20% for your spy ring" : ""}.` : ""}</p>`;
     if (S.scouted[k]) h += `<p class="sub">Scouted. You've seen its name.</p>`;
@@ -1190,7 +1190,8 @@
   const month = () => CAL.at(calSecs()).m;
   // construction speed in country k (1 = normal): half in a hard winter
   const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k); // winter and disaster damage slow construction
-  const seasonSlow = () => (S && S.war ? SEASONS.slow(month()) : null);
+  const seasonSlow = () => (S && S.war ? TERRAIN.slow(SEASONS.slow(month())) : null); // and terrain (src/data/terrain.js)
+  const holdsNext = (o, k) => TERRAIN.beachhead(LAND[k], (n) => S.owner[n] === o); // o holds a land neighbour of k: no hard landing
   const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
     get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
@@ -1303,7 +1304,7 @@
     const out = WAR.routes(from, to, myCtx).filter((r) => r.via !== "land");
     const t = tree || landTree(from, "p");
     if (t.dist[to] != null) {
-      const keys = pathOf(t, from, to), season = S.war ? SEASONS.pathSpeed(keys, "land", month()) : 1;
+      const keys = pathOf(t, from, to), season = S.war ? SEASONS.pathSpeed(keys, "land", month()) * TERRAIN.pathSpeed(keys) : 1;
       out.push({ ...WAR.route("land", keys.map(XY), null, WAR.depotMult(lvOf(from, "depot")) * TECH.speedMult(techLv()) * season), keys });
     }
     return out.sort((a, b) => a.secs - b.secs);
@@ -1483,8 +1484,9 @@
     const def = S.owner[k] || null, g = def ? guardAt(k) : 0; // a capital's guard fights too (b.g: its share of b.d)
     const b = WAR.newBattle({ country: k, att: a.owner, def, a: a.n, d: garOf(k) + g, g, fort: def === "p" ? lvOf(k, "fort") : 0,
       aMorale: a.owner === "p" ? S.morale : RIVAL_MORALE, dMorale: def === "p" ? S.morale : RIVAL_MORALE, start: S.t,
-      aBoost: (a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1) * SEASONS.attackMult(k, month()), dBoost: def === "p" ? TECH.defendMult(techLv()) : 1,
-      winter: SEASONS.hard(k, month()) }); // attackers fight at 75% in a hard winter
+      aBoost: (a.owner === "p" ? TECH.attackMult(techLv()) * spyBoost(def) : 1) * SEASONS.attackMult(k, month()), dBoost: (def === "p" ? TECH.defendMult(techLv()) : 1) * TERRAIN.defendMult(k),
+      winter: SEASONS.hard(k, month()), ...TERRAIN.battleFields(a.via, holdsNext(a.owner, k), S.t) }); // attackers fight at 75% in a hard winter; terrain and landings
+    TERRAIN.landApply(b, S.t);
     S.gar[k] = 0; // the garrison is in the fight now
     S.battles.push(b);
     if (def === "p") battleOnMine(k, b);
@@ -1545,6 +1547,7 @@
     buildTick(dt);
     const m = month(); // armies in a hard winter lose troops on the way
     for (const a of S.armies) { const k = SEASONS.armyIn(a, S.t); if (k && SEASONS.hard(k, m)) a.n = SEASONS.attrit(a.n, dt); }
+    TERRAIN.desertTick(S.armies, S.t, m, dt); // and land armies in a desert summer
     S.armies = S.armies.filter((a) => !(S.t >= a.arr && arrivePlan(a)));
     // your armies that run into a rival's on the way stop and fight (rivals' armies leave each other alone)
     for (const [A, B, xy] of WAR.meetings(S.armies, S.t, (x, y) => x === "p" || y === "p")) {
@@ -1565,6 +1568,7 @@
       if (b.att === "p") b.aMorale = S.morale; // your morale counts as it changes
       if (b.def === "p") b.dMorale = S.morale;
       if (b.g) { const c = guardCap(b.def); if (b.g > c) { b.d = Math.max(0, b.d - (b.g - c)); b.g = c; } } // land lost meanwhile
+      TERRAIN.landApply(b, S.t); // a hard landing wears off after its first seconds
       const before = b.d, r = WAR.step(b, dt);
       battleGuard(b, before);
       if (r) endBattle(b, r);
@@ -1779,11 +1783,17 @@
       `<div class="wb-row"><span>${side(b.att)}${b.aRally ? " (rallied)" : ""}</span><b>${Math.round(b.a)}</b></div>` +
       `<div class="wb-row"><span>${side(b.def)}${b.dRally ? " (rallied)" : ""}${b.g ? `, capital guard ${Math.round(b.g)}` : ""}</span><b>${Math.round(b.d)}</b></div></div>`;
     if (b.winter) h += `<p class="sub season winter">${SEASONS.battleNote}</p>`;
+    h += TERRAIN.battleHTML(b, S.t);
     if (b.att === "p" && PL.mult(b, false) > 1) h += `<p class="sub">Battle plan: +${Math.round((PL.mult(b, false) - 1) * 100)}% attack.</p>`;
     h += lineNoteHTML(b.att, b.country);
     if (me && !b[me + "Rally"]) h += `<p class="sub warn">Name this country to rally ${me === "a" ? "your attack" : "its defenders"}. Once per battle: they fight ${WAR.rally} times as hard.</p>`;
     else if (me) h += `<p class="sub">Rallied until this battle ends. Zoom in to watch it.</p>`;
     return h;
+  }
+  // the attack panel's note on landing from the sea or air (src/data/terrain.js); land: the worst landing, or null
+  function landNoteHTML(k, vias, land) {
+    if (land) return `<p class="sub warn">${TERRAIN.landWord(land)}</p>`;
+    return vias.some((v) => v === "sea" || v === "air") && holdsNext("p", k) ? `<p class="sub">${TERRAIN.beachWord}</p>` : "";
   }
   function armiesHTML(k) {
     const rows = [];
@@ -1852,9 +1862,10 @@
     else if (b) h += `<p class="sub warn">A battle is on there. Your army will wait, then fight whoever wins.</p>`;
     else {
       // rivals' numbers are only a guess, so the forecast is too
-      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()) });
+      const land = TERRAIN.worstLanding(p.legs.map((l) => l.route.via), holdsNext("p", k)); // a hard landing (src/data/terrain.js)
+      const fc = WAR.forecast(p.total, owner ? scout(garOf(k), owner) + guardAt(k) : garOf(k), { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: TECH.attackMult(techLv()) * spyBoost(owner) * SEASONS.attackMult(k, month()), dBoost: TERRAIN.defendMult(k), land });
       const word = !fc.win ? "Likely loss: send more troops." : fc.left >= p.total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
-      h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>`;
+      h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b></p>` + landNoteHTML(k, p.legs.map((l) => l.route.via), land);
     }
     return h + `<p class="sub">Type the country's name and press Enter to send them.</p></div>`;
   }
@@ -2234,9 +2245,10 @@
     total = groups.reduce((t, g) => t + groupSum(g), 0);
     first = groups[0] || [];
     if (!total) return h + `<p class="sub warn">Not enough troops there. Wait for the garrisons to grow, or move troops in.</p>`;
-    const fc = WAR.forecast(total, defenders, { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: boost * PL.planBoost(order.plan.kind, count) });
+    const vias = groups.flat().map((x) => x.route.via), land = TERRAIN.worstLanding(vias, holdsNext("p", k)); // a hard landing
+    const fc = WAR.forecast(total, defenders, { aMorale: S.morale, dMorale: RIVAL_MORALE, aBoost: boost * PL.planBoost(order.plan.kind, count), dBoost: TERRAIN.defendMult(k), land });
     const word = !fc.win ? "Likely loss: send more troops." : fc.left >= total * 0.3 ? "Likely win." : "Close: a narrow win at best.";
-    h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${total} troops with the plan's +${Math.round((PL.planBoost(order.plan.kind, count) - 1) * 100)}%.</p>`;
+    h += `<p class="sub${fc.win ? "" : " warn"}"><b>${word}</b> ${total} troops with the plan's +${Math.round((PL.planBoost(order.plan.kind, count) - 1) * 100)}%.</p>` + landNoteHTML(k, vias, land);
     return h + `<p class="sub">Type the country's name to order the first ${order.plan.kind === "waves" ? "wave" : "group"} (${groupSum(first)} troops, ${groupSup(first, dist)} supplies).</p>`;
   }
   function planRunHTML() {
@@ -2521,7 +2533,8 @@
         if (n < d) continue; // dug-in defenders: it can't win with fewer
         const route = WAR.routes(k, to, rivalCtx).find((r) => r.via === "land" || P.sea !== false);
         if (!route) continue;
-        const fc = WAR.forecast(n, d, { fort: mine(to) ? lvOf(to, "fort") : 0, aMorale: RIVAL_MORALE, dMorale: mine(to) ? S.morale : RIVAL_MORALE, aBoost: SEASONS.attackMult(to, month()) });
+        const fc = WAR.forecast(n, d, { fort: mine(to) ? lvOf(to, "fort") : 0, aMorale: RIVAL_MORALE, dMorale: mine(to) ? S.morale : RIVAL_MORALE, aBoost: SEASONS.attackMult(to, month()),
+          dBoost: TERRAIN.defendMult(to), land: TERRAIN.landingFor(route.via, holdsNext(rv.id, to)) }); // terrain and hard landings too
         if (!fc.win || fc.left < n * margin) continue;
         const score = fc.left / n - route.secs / 120 + Math.log(preferOf(rv, to));
         if (!best || score > best.score) best = { k, to, route, n, score };
@@ -2542,7 +2555,7 @@
     const dst = lands.filter((k) => k !== src && tree.dist[k] != null && faces(k) && garOf(k) < garOf(src) / 2).sort((a, b) => garOf(a) - garOf(b))[0];
     if (!dst) return false;
     const keys = pathOf(tree, src, dst);
-    launchArmy(rv.id, src, dst, { ...WAR.route("land", keys.map(XY), null, SEASONS.pathSpeed(keys, "land", month())), keys }, Math.floor(garOf(src) * rand(0.5, 0.7)));
+    launchArmy(rv.id, src, dst, { ...WAR.route("land", keys.map(XY), null, SEASONS.pathSpeed(keys, "land", month()) * TERRAIN.pathSpeed(keys)), keys }, Math.floor(garOf(src) * rand(0.5, 0.7)));
     return true;
   }
   function rivalWarTick(rv, D) {

@@ -180,5 +180,22 @@ for (const f of ["src/data/calendar.js", "src/data/seasons.js"]) vm.runInContext
   if (!(ST.neutralGarrison("china") > ST.neutralGarrison("iceland"))) fail("stats: China should be harder to take than Iceland");
   for (const k of all) for (const f of ["troops", "gold", "supplies"]) if (!(y(k)[f] > 0)) fail(`stats: ${k} yields no ${f}`);
 }
+// terrain (src/data/terrain.js): every country on either map has one, hand-written keys are real and listed once
+vm.runInContext(fs.readFileSync(path.join(root, "src/data/terrain.js"), "utf8"), ctx);
+{
+  const T = W.TERRAIN, all = W.COUNTRY_ROWS.concat(W.EXTRA_ROWS).map((r) => r[0]), keys = new Set(all), seen = new Set(), count = {};
+  if (all.length !== 198) fail(`terrain: expected 198 countries, found ${all.length}`);
+  for (const [kind, list] of Object.entries(T.HAND)) {
+    if (!T.KINDS[kind]) fail(`terrain: unknown kind ${kind}`);
+    for (const k of list) { if (!keys.has(k)) fail(`terrain: written for unknown country ${k}`); if (seen.has(k)) fail(`terrain: ${k} listed twice`); seen.add(k); }
+  }
+  for (const k of all) { const t = T.of(k); if (!T.KINDS[t]) fail(`terrain: no terrain for ${k}`); count[t] = (count[t] || 0) + 1; }
+  const want = { afghanistan: "mountains", switzerland: "mountains", peru: "mountains", drcongo: "jungle", png: "jungle", saudi: "desert", egypt: "desert",
+    finland: "forest", sweden: "forest", poland: "plains", argentina: "plains", kazakhstan: "plains", france: "mixed" };
+  for (const [k, t] of Object.entries(want)) if (T.of(k) !== t) fail(`terrain: ${k} is ${T.of(k)}, want ${t}`);
+  if (T.legSpeed("afghanistan", "pakistan", "land") !== 0.7 || T.legSpeed("poland", "germany", "land") !== 1.15 || T.legSpeed("poland", "ukraine", "sea") !== 1) fail("terrain: leg speeds are off");
+  if (!T.summer("saudi", 6) || T.summer("saudi", 0) || !T.summer("niger", 6) || !T.summer("namibia", 0)) fail("terrain: desert summers are off");
+  console.log(`terrain: ${all.length} countries, ${seen.size} written out by hand (${Object.entries(count).map(([t, n]) => `${t} ${n}`).join(", ")})`);
+}
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);
