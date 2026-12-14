@@ -120,6 +120,22 @@
     levelOf(f, type) { return E.lv((f || {})[type]); },
     // the next level costs half as much again as the one before; more of the same building elsewhere costs 15% more each
     levelCost(base, level, elsewhere) { return Math.round(base * (1 + 0.15 * elsewhere) * Math.pow(1.5, level)); },
+    // one kind of building in many countries at once (the Empire list): lowest level first, until the gold runs out.
+    // lands: [{ k, l (its level), has (built, or under construction), ok (it may start one now) }].
+    // Each new one makes the next cost more, exactly as building them one by one would.
+    bulkPlan(base, max, lands, gold) {
+      let others = lands.filter((x) => x.has).length;
+      const can = lands.filter((x) => x.ok && x.l < max).sort((a, b) => a.l - b.l || (a.k < b.k ? -1 : 1));
+      const out = { picks: [], cost: 0, short: 0, can: can.length, top: lands.filter((x) => x.l >= max).length, busy: lands.filter((x) => !x.ok && x.l < max).length };
+      for (const x of can) {
+        const c = E.levelCost(base, x.l, others - (x.has ? 1 : 0));
+        if (c > gold - out.cost) { out.short++; continue; }
+        out.picks.push({ k: x.k, to: x.l + 1, cost: c });
+        out.cost += c;
+        if (!x.has) others++;
+      }
+      return out;
+    },
     marketGold(l) { return 1.2 * l; },
     barracksTroops(l) { return 0.9 * l; },
     factoryAt(l) { return E.factorySupplies * l; },

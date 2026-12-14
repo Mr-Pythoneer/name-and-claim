@@ -2267,6 +2267,17 @@
     },
     open(k) { if (!active || !mine(k)) return; N.map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
     act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    // build one kind of building across your empire: the preview here, the server decides (ECON.bulkPlan on both)
+    types: () => [...Object.keys(FAC), ...(war() ? ["airfield", "depot"] : [])].map((t) => ({ t, name: t === "airfield" ? WAR.airfield.name : t === "depot" ? WAR.depot.name : FAC[t] })),
+    buildAll(type, dry) {
+      const base = { market: 25, barracks: 25, port: 30, fort: 35, office: 60, factory: ECON.buildings.factory.cost, plaza: ECON.buildings.plaza.cost, airfield: WAR.airfield.cost, depot: WAR.depot.cost }[type];
+      if (dry) {
+        const p = myPlayer(), bs = (pub && pub.builds) || {};
+        const lands = myLands().map((k) => ({ k, l: ECON.levelOf(fac(k), type), has: !!(ECON.levelOf(fac(k), type) || (bs[k] && bs[k].type === type)), ok: !(war() && bs[k]) && (type !== "port" || (COAST[k] || []).length > 0) }));
+        return { ok: true, plan: ECON.bulkPlan(base, ECON.maxLevel[type] || 1, lands, p ? p.gold : 0) };
+      }
+      return move("buildAll", { facility: type }).then((r) => { feedback(r.msg, r.ok ? "ok" : "bad"); return r; });
+    },
     busy: () => !!(myRevolt() || defending() || disNewW()), // a timed "name the flashing place" alert
     // the Find box: any country or sea, anyone's. Found this way, naming it doesn't count toward the Atlas.
     find(k) {

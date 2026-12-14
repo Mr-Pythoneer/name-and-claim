@@ -394,7 +394,8 @@ The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how t
 need you first. Each row shows the country's outline, troops, happiness and what's wrong: a revolt, battle, enemy
 army on the way, disaster, partisans, cut off, a thin border, unrest; a red count on the button says how many need
 you now. Sort (needs you first, fewest troops, least happy, name), group (status, region), pin with the star, or show
-only the ones that need you. Click a row to see the country and manage it in its own panel; Festival and Repair work
+only the ones that need you. **Build across your empire** picks one kind of building and builds or upgrades it in every country that can take
+one, lowest level first, as far as your gold goes; the button shows how many and the total before you click. Click a row to see the country and manage it in its own panel; Festival and Repair work
 straight from the row. A country's name stays hidden whenever its panel would hide it (it's the answer to a revolt,
 disaster, battle or festival) and on the study map, so the list never gives answers away. **Find** takes any country
 or sea by name, anyone's, with suggestions as you type; it's off during a timed "name the flashing place" alert, and

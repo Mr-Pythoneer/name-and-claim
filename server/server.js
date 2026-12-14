@@ -1569,6 +1569,24 @@ const moves = {
     W.fac[country] = { ...(W.fac[country] || {}), [type]: l + 1 };
     return { ok: true, msg: l ? `Upgraded the ${name}${where} to level ${l + 1}.` : `Built a ${name}${where}.` };
   },
+  // the Empire list: one kind of building in every country of yours that can take it, lowest level first, as far as
+  // the gold goes (ECON.bulkPlan, which the page uses for its preview too)
+  buildAll(p, { facility: type }) {
+    if (!FAC[type]) return { ok: false, msg: "Unknown building." };
+    if ((type === "airfield" || type === "depot") && !warOn()) return { ok: false, msg: "That building is only used in World War." };
+    const lands = landsOf(p.id).map((k) => ({ k, l: lvOf(k, type), has: !!(lvOf(k, type) || (W.builds && W.builds[k] && W.builds[k].type === type)),
+      ok: !(warOn() && W.builds[k]) && (type !== "port" || COAST[k].length > 0) }));
+    const plan = E.bulkPlan(FAC[type], E.maxLevel[type] || 1, lands, p.gold);
+    const name = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: E.buildings.factory.name, plaza: E.buildings.plaza.name, airfield: WAR.airfield.name, depot: WAR.depot.name }[type] || type;
+    if (!plan.picks.length) return { ok: false, msg: plan.can ? `Not enough gold for even one ${name}.` : `No country of yours can take a ${name} right now.` };
+    for (const x of plan.picks) {
+      if (warOn()) { const secs = SEASONS.buildSecs(type, x.to); W.builds[x.k] = { type, to: x.to, left: secs, total: secs, cost: x.cost, owner: p.id }; }
+      else W.fac[x.k] = { ...(W.fac[x.k] || {}), [type]: x.to };
+    }
+    p.gold -= plan.cost;
+    const n = plan.picks.length;
+    return { ok: true, msg: `${warOn() ? "Started building" : "Built or upgraded"} ${n} ${name}${n === 1 || name.endsWith("s") ? "" : "s"} for ${plan.cost} gold.` + (plan.short ? ` ${plan.short} more need more gold.` : "") };
+  },
   // call off a World War construction: half the price back
   cancelBuild(p, { country }) {
     const b = W.builds[country];

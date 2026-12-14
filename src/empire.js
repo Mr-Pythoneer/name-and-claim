@@ -80,6 +80,39 @@
     </li>`;
   }
 
+  // Build across your empire: one kind of building in every country that can take it, lowest level first, as far
+  // as the gold goes (the provider's buildAll; the preview is the same plan, worked out without building)
+  const bType = $("emp-btype"), bGo = $("emp-bgo"), bNote = $("emp-bnote");
+  let bBusy = false;
+  function drawBuild(p) {
+    const types = p.types ? p.types() : [];
+    const sig = types.map((x) => x.t).join();
+    if (bType.dataset.sig !== sig) {
+      bType.innerHTML = types.map((x) => `<option value="${x.t}">${esc(x.name)}</option>`).join("");
+      bType.dataset.sig = sig;
+      if (types.some((x) => x.t === prefs.btype)) bType.value = prefs.btype;
+    }
+    const t = bType.value, name = (types.find((x) => x.t === t) || {}).name || "";
+    if (!t) { bGo.disabled = true; bNote.textContent = ""; return; }
+    const r = p.buildAll(t, true), pl = r && r.plan;
+    if (!pl) return;
+    const n = pl.picks.length, ups = pl.picks.filter((x) => x.to > 1).length;
+    bGo.disabled = bBusy || !n;
+    bGo.textContent = n ? `${ups === n ? "Upgrade" : ups ? "Build or upgrade" : "Build"} in ${n} ${n === 1 ? "country" : "countries"}: ${pl.cost} gold` : `Build ${name}`;
+    const bits = [];
+    if (pl.short) bits.push(`${pl.short} more need more gold`);
+    if (pl.busy) bits.push(`${pl.busy} ${pl.busy === 1 ? "is" : "are"} busy building something else`);
+    if (pl.top) bits.push(`${pl.top} ${pl.top === 1 ? "is" : "are"} at the top level`);
+    if (!pl.can && !pl.top && !pl.busy) bits.push(`none of your countries can take one`);
+    bNote.textContent = (n ? "Lowest level first. " : "") + (bits.length ? bits.join(", ").replace(/^./, (c) => c.toUpperCase()) + "." : "");
+  }
+  bType.addEventListener("change", () => { prefs.btype = bType.value; savePrefs(); draw(); });
+  bGo.addEventListener("click", async () => {
+    const p = prov(); if (!p || !bType.value || bBusy) return;
+    bBusy = true; bGo.disabled = true;
+    try { await p.buildAll(bType.value, false); } finally { bBusy = false; draw(); }
+  });
+
   function draw() {
     const p = prov();
     if (!p) { btn.hidden = true; if (open) setOpen(false); return; }
@@ -90,6 +123,7 @@
     btn.classList.toggle("alarm", urgent > 0);
     if (!open) return;
     last = rows;
+    drawBuild(p);
     const shown = order(prefs.only ? rows.filter((r) => top(r) >= 2 || pins.has(r.k)) : rows);
     $("emp-sort").querySelector('option[value="name"]').disabled = !rows.some((r) => r.named);
     const warn = rows.filter((r) => top(r) === 2).length;

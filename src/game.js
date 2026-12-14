@@ -692,6 +692,33 @@
     save();
   }
 
+  // the Empire list: build or upgrade one kind of building in every country of yours that can take it, lowest level
+  // first, as far as the gold goes. dry: only work out what it would do.
+  function bulkLands(type) {
+    const def = FAC[type];
+    return myLands().map((k) => ({ k, l: lvOf(k, type), has: !!(lvOf(k, type) || (S.builds && S.builds[k] && S.builds[k].type === type)),
+      ok: !(S.war && S.builds[k]) && (!def.coastal || campCoasts(k).length > 0) }));
+  }
+  function bulkTypes() { return Object.keys(FAC).filter((t) => !(FAC[t].war && !S.war)).map((t) => ({ t, name: FAC[t].name })); }
+  function buildAll(type, dry) {
+    if (!FAC[type] || (FAC[type].war && !S.war)) return { ok: false, msg: "That building isn't used in this campaign." };
+    const plan = ECON.bulkPlan(FAC[type].cost, ECON.maxLevel[type] || 1, bulkLands(type), S.gold);
+    if (dry) return { ok: true, plan };
+    const no = (msg) => { feedback(msg, "bad"); return { ok: false, msg }; };
+    if (S.wonderRun) return no(`Finish the ${WD.get(S.wonderRun.key).name} first, or press Esc twice to give up.`);
+    if (!plan.picks.length) return no(plan.can ? `Not enough gold for even one ${FAC[type].name}.` : `No country of yours can take a ${FAC[type].name} right now.`);
+    for (const x of plan.picks) {
+      if (S.war) { const secs = SEASONS.buildSecs(type, x.to); S.builds[x.k] = { type, to: x.to, left: secs, total: secs, cost: x.cost }; }
+      else S.fac[x.k] = { ...facOf(x.k), [type]: x.to };
+    }
+    S.gold -= plan.cost;
+    const n = plan.picks.length, word = `${n} ${FAC[type].name}${n === 1 ? "" : FAC[type].name.endsWith("s") ? "" : "s"}`;
+    const msg = `${S.war ? "Started building" : "Built or upgraded"} ${word} for ${plan.cost} gold.` + (plan.short ? ` ${plan.short} more need more gold.` : "");
+    log(msg); feedback(msg, "ok"); snd("claim");
+    paint(); hud(true); updatePanel(); save();
+    return { ok: true, msg, plan };
+  }
+
   // ---- World War: construction takes time (times in src/data/seasons.js) ----
   // S.builds: country -> { type, to (the level it reaches), left (seconds of work at full speed), total, cost }.
   // Paid up front, one per country; the building changes only when it's finished. Cancelling gives half back.
@@ -3535,6 +3562,8 @@
     },
     open(k) { if (mode !== "campaign" || !mine(k)) return; map.focusCountry(k, { pad: 2.2, maxZoom: 5 }); select("country", k); },
     act(k, a) { this.open(k); window.EmpireKit.press(a); },
+    types: () => bulkTypes(),
+    buildAll: (type, dry) => buildAll(type, dry),
     busy: () => !!event, // a timed "name the flashing place" alert
     // the Find box: any country or sea in this campaign, yours or not. Found this way, it counts as hinted.
     find(k) {
