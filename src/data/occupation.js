@@ -82,7 +82,8 @@
       if (!mine) return `<p class="sub occ-note">Occupied: makes ${pct}% now, settles in ${when}. Partisans fight it while fewer than ${min} troops hold it.</p>`;
       const low = g < min;
       return `<p class="sub occ-note">Occupied: makes ${pct}% now, settles in ${when}.</p>` +
-        `<p class="sub${low ? " warn" : ""}">Partisans are active: keep at least ${min} troops here.${low ? " They're killing your garrison now and no new troops train here; if it reaches none, the country rises up." : ""}</p>`;
+        (low ? `<p class="sub warn">Partisans are active: they're killing your garrison and no new troops train here. Get it to ${min} troops; if it reaches none, the country rises up.</p>`
+        : `<p class="sub">Keep at least ${min} troops here, or partisans rise against it.</p>`);
     },
     cutLine(mine) {
       return mine ? `<p class="sub warn cut-note">Cut off from your capital: no new troops, half output, the garrison is slowly lost. Reconnect it by taking a country between.</p>`
