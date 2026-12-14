@@ -397,7 +397,7 @@ you now. Sort (needs you first, fewest troops, least happy, name), group (status
 only the ones that need you. **Build across your empire** picks one kind of building and builds or upgrades it in every country that can take
 one, lowest level first, as far as your gold goes; the button shows how many and the total before you click. Click a row to see the country and manage it in its own panel; Festival and Repair work
 straight from the row. A country's name stays hidden whenever its panel would hide it (it's the answer to a revolt,
-disaster, battle or festival) and on the study map, so the list never gives answers away. **Find** takes any country
+disaster, battle or festival, or a Wonder run), so the list never gives answers away. Unlike the country panel, it names your own countries on the study map too. **Find** takes any country
 or sea by name, anyone's, with suggestions as you type; it's off during a timed "name the flashing place" alert, and
 a country found this way counts as hinted (no Atlas credit for naming it next). Code: `src/empire.js`, with a
 provider in `game.js` and in `world.js`.

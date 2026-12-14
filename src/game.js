@@ -3556,7 +3556,8 @@
         const h = happyOf(k), m = K.mood(h, ECON.revoltBelow);
         if (m) flags.push(m);
         if (h < 50 && fest !== k && (S.festCd[k] || 0) <= S.t) acts.push({ a: "festival", label: "Festival" });
-        out.push({ k, named: !hidden && !ownUnnamed() && !S.wonderRun, capital: S.homeland === k, troops: S.war ? garOf(k) : null, rate: S.war && !battleAt(k) ? warGrowth(k) : 0, happy: h, flags, acts });
+        // named even on the study map (it's your own list of your own land), but never while the name is an answer
+        out.push({ k, named: !hidden && !S.wonderRun, capital: S.homeland === k, troops: S.war ? garOf(k) : null, rate: S.war && !battleAt(k) ? warGrowth(k) : 0, happy: h, flags, acts });
       }
       return out;
     },

@@ -2261,7 +2261,8 @@
         if (m) flags.push(m);
         if (h < 50) acts.push({ a: "festival", label: "Festival" });
         const grow = me && me.war && me.war.grow[k];
-        out.push({ k, named: !hidden && !ownUnnamed() && !wRun(), capital: !!p && p.home === k, troops: war() ? g : null, rate: grow || 0, happy: h, flags, acts });
+        // named even on the study map (it's your own list of your own land), but never while the name is an answer
+        out.push({ k, named: !hidden && !wRun(), capital: !!p && p.home === k, troops: war() ? g : null, rate: grow || 0, happy: h, flags, acts });
       }
       return out;
     },
