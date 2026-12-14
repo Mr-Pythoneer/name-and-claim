@@ -8,7 +8,7 @@ const vm = require("vm");
 const root = path.join(__dirname, "..");
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/disasters.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/economy.js", "src/data/stats.js", "src/data/disasters.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx);
 }
 const W = ctx.window;
@@ -162,6 +162,23 @@ for (const f of ["src/data/calendar.js", "src/data/seasons.js"]) vm.runInContext
   }
   for (const [t, d] of Object.entries(DIS.TYPES)) if (!(d.sev[0] >= 0.1 && d.sev[1] <= 0.75 && d.sev[0] < d.sev[1]) || !d.label || !d.a) fail(`disasters: type ${t} is incomplete`);
   console.log(`disasters: ${all.length} countries have hazards, ${hand} written out by hand, ${all.length - hand} from the rules`);
+}
+// World War population and economy (src/data/stats.js): every country on either map has both, nothing extra, and
+// the yields keep their order (the most people train the most troops, the biggest economy makes the most gold)
+{
+  const ST = W.STATS, all = W.COUNTRY_ROWS.concat(W.EXTRA_ROWS).map((r) => r[0]), keys = new Set(all);
+  if (all.length !== 198) fail(`stats: ${all.length} countries on the full map, want 198`);
+  for (const k of all) {
+    if (!(ST.POP[k] > 0)) fail(`stats: no population for ${k}`);
+    if (!(ST.GDP[k] > 0)) fail(`stats: no economy size for ${k}`);
+  }
+  for (const k of Object.keys(ST.POP).concat(Object.keys(ST.GDP))) if (!keys.has(k)) fail(`stats: figures for unknown country ${k}`);
+  const y = (k) => ST.yieldOf(k, { area: W.COUNTRY_AREA[k], coasts: 1 });
+  if (!(y("india").troops > 4 * y("mongolia").troops)) fail("stats: India should train far more troops than Mongolia");
+  if (!(y("germany").troops > y("mongolia").troops)) fail("stats: Germany should train more troops than Mongolia");
+  if (!(y("usa").gold > y("china").gold && y("china").gold > y("india").gold)) fail("stats: the USA should make the most gold");
+  if (!(ST.neutralGarrison("china") > ST.neutralGarrison("iceland"))) fail("stats: China should be harder to take than Iceland");
+  for (const k of all) for (const f of ["troops", "gold", "supplies"]) if (!(y(k)[f] > 0)) fail(`stats: ${k} yields no ${f}`);
 }
 console.log(fails ? `${fails} problem(s)` : "all data checks passed");
 process.exit(fails ? 1 : 0);

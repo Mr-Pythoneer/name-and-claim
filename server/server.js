@@ -31,7 +31,7 @@ const PAGE = path.join(ROOT, "docs", "index.html");
 // ---------- shared game data (same files the page uses) ----------
 const ctx = { window: {} };
 vm.createContext(ctx);
-for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/economy.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
+for (const f of ["src/data/places.js", "src/data/links.js", "src/data/full-links.js", "src/data/full.js", "src/data/geo.js", "src/data/calendar.js", "src/data/seasons.js", "src/data/economy.js", "src/data/stats.js", "src/data/war.js", "src/data/tech.js", "src/data/plans.js", "src/data/spies.js", "src/data/wonders.js", "src/data/disasters.js", "src/answer.js"]) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
 }
 const D = ctx.window, Answer = D.Answer, E = D.ECON; // E: happiness, morale, supplies (shared with the page)
@@ -48,7 +48,10 @@ const TECH = D.TECH; // World War research in the capital (src/data/tech.js, sha
 const COUNTRIES = {}, WATERS = {}, PLACES = {}, LAND = {}, COAST = {};
 const hopCache = new Map(); // capital -> hops to every country
 const YIELD = {};              // country -> what it pays in a second (size, seas, neighbours); rebuilt with the map
-const yieldOf = (k) => YIELD[k] || (YIELD[k] = E.yieldOf({ area: D.COUNTRY_AREA[k], coasts: COAST[k].length, neighbours: LAND[k].size }));
+const STATS = D.STATS;         // World War yields from real population and economy (src/data/stats.js, shared with the page)
+const geoOf = (k) => ({ area: D.COUNTRY_AREA[k], coasts: COAST[k].length, neighbours: LAND[k].size });
+const yieldOf = (k) => (warOn() ? warYieldOf(k) : YIELD[k] || (YIELD[k] = E.yieldOf(geoOf(k))));
+const warYieldOf = (k) => YIELD["war:" + k] || (YIELD["war:" + k] = STATS.yieldOf(k, geoOf(k)));
 let INDEX = null, TOTAL = 0, MAP = "study";
 function loadMap(name) {
   MAP = name === "full" ? "full" : "study";
@@ -406,7 +409,7 @@ const warTraining = (k) => !W.battles[k] && (W.garrison[k] || 0) < warCap(k);
 const warRate = (lands) => lands.reduce((a, k) => a + (warTraining(k) ? warGrowth(k) : 0), 0);
 // a player's troops: their own pool in the classic game, every garrison they hold in World War
 const troopsOf = (p) => (warOn() ? landsOf(p.id).reduce((a, k) => a + Math.floor(W.garrison[k] || 0), 0) : p.troops);
-const neutralOf = (k) => WAR.neutralGarrison(D.COUNTRY_AREA[k]);
+const neutralOf = (k) => (warOn() ? STATS.neutralGarrison(k) : WAR.neutralGarrison(D.COUNTRY_AREA[k])); // World War: by population
 const friendlyTo = (pid, k) => W.owner[k] === pid || allied(pid, W.owner[k]);
 // ---- the calendar and seasons (src/data/calendar.js, src/data/seasons.js) ----
 // W.calSecs counts game seconds since this simulation began; the 1 s clock below moves it, except while paused

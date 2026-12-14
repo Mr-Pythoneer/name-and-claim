@@ -13,6 +13,7 @@ It covers exactly the places on a class map test: 76 countries and 15 bodies of 
 - Every country pays in by its size and position. Big countries give more troops and supplies (Russia gives about
   twice what Japan does). Countries on more seas, or with more land neighbours, give more gold through trade. Click
   any country to see what it yields before you take it. Areas are measured from the map shapes (`src/data/geo.js`).
+  That is Classic; World War counts real population and economy instead (see "Population and economy" below).
 - Click a building again to upgrade it. Markets, Barracks, Factories and Plazas go to level 10, Map Offices to 5,
   Forts to 3. Each level adds the same amount again (a level 3 Market makes 3.6 gold a second). A Plaza adds +20 happiness
   at level 1 and 5 more a level after that (+65 at 10). A Map Office lets you run 1 more country per extra level and makes
@@ -165,6 +166,41 @@ It plays like a war simulation:
   - It can never be sent, moved, traded or airlifted, and isn't counted in the troops you can send. Air strikes on a
     capital hit the garrison and the guard in proportion. Capitals still can't be nuked.
   - Solo Classic keeps its own homeland rules.
+
+### Population and economy (World War only; rules and figures in `src/data/stats.js`)
+In World War a country yields by its real population and economy (about 2023: people in millions, economy size in
+billions of US dollars, rounded), not by its land area. Classic is unchanged.
+- **Troops** come from people: `0.08 × (population / 9.1 million)^0.38` a second. 9.1 million is the median of the
+  198 countries.
+- **Gold** comes from the economy, plus a little sea trade: `0.16 × (economy / $38 billion)^0.33 + 0.025` for each sea
+  it touches (up to 4).
+- **Supplies** come from industry (the economy) and a little from land (farmland and mines):
+  `0.009 × (economy / $38 billion)^0.32`, times 0.8 to 1.25 for its area.
+- Nothing yields less than 0.12 of a median country. The powers keep it playable: China and India train about 7 times
+  what a median country does, the USA makes about 8.5 times its gold, and Nauru or Tonga train a sixth or less. The
+  average study-list country trains what it did before (0.145 troops a second), so the capital guard and research
+  costs still fit.
+- **Unclaimed land** is guarded by its people: `4 + 7 × (population / 9.1 million)^0.38` troops, at most 60. China and
+  India have 52, Germany 20, Mongolia 9, Nauru 5.
+- Solo rivals use the same yields. Barracks, Markets and Factories add the same amounts as in Classic.
+- The country panel says it in words: "Large population, strong economy: +0.14 troops, +0.44 gold, +0.03 supplies a
+  second". Each word band holds at least a dozen countries. The real figures ("85 million people, economy $4.5
+  trillion a year") only show on your own land when the panel shows its name: on the Entire world map, and not while
+  you might have to type the name (under attack, a revolt, a disaster). On the study map your own land is "Your land"
+  and the figures stay hidden.
+
+| | troops a second (old, new) | gold (old, new) | supplies (old, new) | defenders when unclaimed (old, new) |
+|---|---|---|---|---|
+| China | 0.26, 0.54 | 0.29, 1.27 | 0.032, 0.080 | 26, 52 |
+| India | 0.26, 0.55 | 0.29, 0.77 | 0.032, 0.048 | 26, 52 |
+| USA | 0.26, 0.31 | 0.33, 1.50 | 0.032, 0.092 | 26, 32 |
+| Germany | 0.11, 0.19 | 0.24, 0.80 | 0.014, 0.044 | 14, 20 |
+| Mongolia | 0.20, 0.06 | 0.16, 0.13 | 0.026, 0.009 | 22, 9 |
+| Iceland | 0.07, 0.02 | 0.22, 0.20 | 0.009, 0.008 | 10, 6 |
+| Median of 198 | 0.07, 0.08 | 0.20, 0.18 | 0.009, 0.009 | 10, 11 |
+
+(Gold here counts the seas each touches on the Entire world map.) `node tools/check_data.js` checks that all 198
+countries have both figures.
 
 ### Time of year and building times (World War only; rules in `src/data/seasons.js`)
 - The HUD shows the date, for example "12 Jan, year 2", and the season in each half of the world ("winter N /
