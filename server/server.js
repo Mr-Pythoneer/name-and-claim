@@ -449,6 +449,39 @@ function retreat(pid, n, from) {
   const b = W.battles[k];
   if (b && b.def === pid) { b.d += n; b.dStart += n; } else W.garrison[k] = (W.garrison[k] || 0) + n;
 }
+// ---- retreat (WAR.broken): a side that drops below 30% of its most troops in a battle or clash falls back ----
+// as an army everyone can see (WAR.retreatArmy). It can't be given orders and fights no clashes on the way.
+const rid = () => "r" + crypto.randomBytes(4).toString("hex");
+const xyOf = (k) => (D.COUNTRY_XY || {})[k] || [0, 0];
+// defenders who broke in k fall back to the nearest country d holds next door, or 2 land hops away through their own
+// or allied land; nowhere to go and they surrender
+function defendersBack(d, k, n) {
+  const way = WAR.fallback(k, (c) => LAND[c] || [], (c) => W.owner[c] === d.id && !W.nuked[c], (c) => friendlyTo(d.id, c) && !W.nuked[c]);
+  if (!way) { log(`${d.name}'s defenders broke and ${n} troops surrendered.`); return; }
+  const to = way[way.length - 1], a = WAR.retreatArmy({ id: rid(), owner: d.id, n, via: "land", path: way.map(xyOf), from: k, to }, nowS());
+  W.armies[a.id] = a;
+  log(`${d.name}'s defenders broke; about ${WAR.rough(n)} fell back to one of their countries.`);
+}
+// attackers who broke go home to the country they came from (the way they came), or the nearest one they still hold
+function attackersBack(p, b, n) {
+  const k = b.country, lands = landsOf(p.id);
+  const home = W.owner[b.from] === p.id ? b.from : lands.length ? lands.reduce((m, c) => (Math.hypot(xyOf(c)[0] - xyOf(k)[0], xyOf(c)[1] - xyOf(k)[1]) < Math.hypot(xyOf(m)[0] - xyOf(k)[0], xyOf(m)[1] - xyOf(k)[1]) ? c : m)) : null;
+  if (!home) { log(`${p.name}'s army broke and ${n} troops surrendered.`); return; }
+  const same = home === b.from && b.aPath && b.aPath.length > 1;
+  const via = same ? b.aVia : (LAND[k] || new Set()).has(home) ? "land" : b.aVia || "land";
+  const a = WAR.retreatArmy({ id: rid(), owner: p.id, n, via, path: same ? b.aPath.slice().reverse() : [xyOf(k), xyOf(home)], from: k, to: home }, nowS());
+  W.armies[a.id] = a;
+  log(`${p.name}'s army broke and fell back.`);
+}
+// the loser of a clash goes back the way it came, from where they met
+function clashBack(c, side, t) {
+  const army = side === "a" ? c.armyA : c.armyB, n = Math.floor(side === "a" ? c.a : c.d);
+  if (n < 1 || !W.players[army.owner]) return;
+  const path = WAR.backPath(army, c.start);
+  path[0] = c.xy;
+  const a = WAR.retreatArmy({ id: rid(), owner: army.owner, n, via: army.via, path, from: army.to, to: army.from }, t);
+  W.armies[a.id] = a;
+}
 function noRoute(pid, from, to, via) {
   const name = COUNTRIES[from].name;
   if (via === "land") return `${name} doesn't border it. Armies march only to a neighbour.`;
@@ -496,6 +529,7 @@ function warEnd() {
 // false when it has to wait at the border for someone else's battle there to end
 function arrive(a, t) {
   const k = a.to, o = W.owner[k], b = W.battles[k];
+  if (a.back && o !== a.owner && !allied(a.owner, o) && !(b && b.def === a.owner)) { retreat(a.owner, a.n, a.to); return true; } // home was lost while they were away
   if (b) {
     if (a.owner === b.att) { b.a += a.n; b.aStart += a.n; return true; }
     if (b.def && (a.owner === b.def || allied(a.owner, b.def))) { b.d += a.n; b.dStart += a.n; return true; }
@@ -513,7 +547,7 @@ function arrive(a, t) {
   const g = d && d.home === k ? guardOf(d) : 0; // a capital's guard fights too (b.g: its share of b.d)
   W.battles[k] = WAR.newBattle({
     country: k, att: a.owner, def: d ? o : null, a: a.n, d: d ? Math.floor(W.garrison[k] || 0) + g : Math.floor(W.garrison[k] ?? neutralOf(k)), g, // unclaimed land an air strike hit is weaker
-    start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aTries: 0, dTries: 0,
+    start: t, fort: lvOf(k, "fort"), aMorale: att.morale, dMorale: d ? d.morale : E.moraleRest, from: a.from, aVia: a.via, aPath: a.path, aTries: 0, dTries: 0, // aVia, aPath: the way back if they break
     aBoost: TECH.attackMult(techOf(att).lv) * spyBoost(att.id, d ? o : null) * SEASONS.attackMult(k, month()), dBoost: d ? TECH.defendMult(techOf(d).lv) : 1, // Drill, Entrenchment; 75% in a hard winter
     winter: SEASONS.hard(k, month()),
   });
@@ -540,6 +574,7 @@ function battleWon(b, now) {
   const k = b.country, a = W.players[b.att], d = W.players[W.owner[k]];
   delete W.battles[k];
   if (!a) return;
+  const left = b.broke === "d" ? Math.floor(b.d) : 0; // defenders who broke and live: they fall back (unclaimed land's scatter)
   setOwner(k, a.id);
   W.garrison[k] = Math.max(1, Math.round(b.a));
   W.happy[k] = d ? E.happyConquered : E.happyStart;
@@ -552,16 +587,20 @@ function battleWon(b, now) {
   a.stats.taken++;
   if (d.home === k) capitalFell(d, k, now);
   log(`${a.name} won a battle and took a country from ${d.name}.`);
+  if (left > 0) defendersBack(d, k, left);
   if (!landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
 }
 function battleLost(b) {
-  const a = W.players[b.att], d = W.players[b.def];
+  const a = W.players[b.att], d = W.players[b.def], left = b.broke === "a" ? Math.floor(b.a) : 0;
+  if (left > 0) b.a = 0; // they march home as an army instead (attackersBack)
   battleHeld(b);
   bumpMorale(a, "lost");
-  if (!d) return;
-  bumpMorale(d, "defended");
-  d.stats.defended++;
-  if (a) log(`${d.name} held off an attack by ${a.name}.`);
+  if (d) {
+    bumpMorale(d, "defended");
+    d.stats.defended++;
+    if (a) log(`${d.name} held off an attack by ${a.name}.`);
+  }
+  if (left > 0 && a) attackersBack(a, b, left);
 }
 // whether two players' armies fight when they meet: not allies, no truce or peace, and nobody still protected
 function clashFoes(x, y) {
@@ -608,6 +647,7 @@ setInterval(() => {
     const win = r === "att" ? pa : pd, lose = r === "att" ? pd : pa;
     bumpMorale(win, "defended"); bumpMorale(lose, "lost");
     log(`${win.name}'s army beat ${lose.name}'s on the way.`);
+    if (c.broke) clashBack(c, c.broke, t); // the loser broke: what's left of it goes back the way it came
     changed = true;
   }
   if (planTick(dt, now)) changed = true; // supply lines, raids and plan bonuses (src/data/plans.js)
@@ -925,7 +965,7 @@ function warSend(p, { from, to, n, via, answer, also, stops }) {
     legs.push(l);
   }
   if (!legs.length) return { ok: false, msg: "Pick where the troops come from." };
-  if (Object.values(W.armies).filter((a) => a.owner === p.id).length + legs.length > ARMY_MAX) return { ok: false, msg: `You can have ${ARMY_MAX} armies on the move. Wait for some to arrive, or send from fewer countries.` };
+  if (Object.values(W.armies).filter((a) => a.owner === p.id && !a.retreat).length + legs.length > ARMY_MAX) return { ok: false, msg: `You can have ${ARMY_MAX} armies on the move. Wait for some to arrive, or send from fewer countries.` };
   const lineSup = friendlyTo(p.id, to) ? 0 : PLANS.lineCost(legs.reduce((t, l) => t + l.want, 0), (lineFor(p.id, to) || { dist: 0 }).dist); // src/data/plans.js
   const sup = legs.reduce((t, l) => t + l.sup, 0) + lineSup;
   if (p.supplies < sup) return { ok: false, msg: `Not enough supplies. ${legs.length > 1 ? "These armies need" : "This army needs"} ${sup}. Factories make more.` };
@@ -1092,7 +1132,7 @@ function planGo(p) {
   const word = waves ? `wave ${run.i + 1}` : `the ${g[0].r.via} group`, t = nowS(), when = run.arr + (waves ? run.i * PLANS.waves.gap : 0);
   const legs = g.map((x) => ({ ...x, n: Math.min(x.n, Math.floor((W.garrison[x.from] || 0) - 1)) })).filter((x) => x.n >= 1 && W.owner[x.from] === p.id && !W.battles[x.from]);
   if (!legs.length) { p.planRun = null; return { ok: false, msg: `No troops left to send ${word}. The rest of the plan was called off.` }; }
-  if (Object.values(W.armies).filter((a) => a.owner === p.id).length + legs.length > ARMY_MAX) { p.planRun = null; return { ok: false, msg: `You have ${ARMY_MAX} armies on the move. The rest of the plan was called off.` }; }
+  if (Object.values(W.armies).filter((a) => a.owner === p.id && !a.retreat).length + legs.length > ARMY_MAX) { p.planRun = null; return { ok: false, msg: `You have ${ARMY_MAX} armies on the move. The rest of the plan was called off.` }; }
   const sup = planSup(legs, run.dist);
   if (p.supplies < sup) { p.planRun = null; return { ok: false, msg: `Not enough supplies for ${word}: it needs ${sup}. The rest of the plan was called off.` }; }
   p.supplies -= sup;
@@ -1978,8 +2018,8 @@ setInterval(() => {
 }, 1000);
 
 // ---------- live updates ----------
-const playerRow = (p) => ({
-  id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: Math.floor(troopsOf(p)), hints: p.hints,
+const playerRow = (p, fog) => ({ // fog: troops rounded (WAR.rough), for the shared update in World War
+  id: p.id, name: p.name, color: p.color, gold: Math.floor(p.gold), troops: fog ? WAR.rough(troopsOf(p)) : Math.floor(troopsOf(p)), hints: p.hints,
   lands: landsOf(p.id).length, home: p.home, online: online(p.id), shieldUntil: p.shieldUntil || 0,
   wins: p.wins || 0, ally: (allianceOf(p.id) || {}).id || null,
 });
@@ -1994,36 +2034,81 @@ function listedPlayers() {
   const extra = all.filter((p) => !keep.includes(p) && online(p.id)).sort((a, b) => (b.wins || 0) - (a.wins || 0)).slice(0, LIST_EXTRA);
   return keep.concat(extra);
 }
+// ---------- fog of war (World War) ----------
+// The shared update (pub) carries enemy troop numbers rounded the way solo scouts see them (WAR.rough: "about 300").
+// Each player's own update carries the exact numbers they may see, in me.seen (the page puts them over pub's):
+//   garrison: their own and their allies' countries, every country next to one of theirs by land or across a sea they've
+//     charted from one of their Ports, and every country of an owner their spy ring is on (unclaimed land included)
+//   armies: their own, their allies' and a spied owner's;  battles: the ones they or an ally fight in, or on land in
+//   `garrison`;  clashes: their own and their allies';  troops: the empire totals of themselves, allies, spied owners
+// The capital guard stays public (pub.guards): it's a fixed formula of land held.
+const fogOn = () => warOn();
+const rough = (n) => WAR.rough(n);
+// the lookups every player's me.seen needs, worked out once per update
+function fogCx() {
+  const cx = { armies: new Map(), battles: new Map(), clashes: new Map(), rings: new Map() }, now = Date.now();
+  const add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+  for (const a of Object.values(W.armies)) add(cx.armies, a.owner, a);
+  for (const b of Object.values(W.battles)) { add(cx.battles, b.att, b); if (b.def) add(cx.battles, b.def, b); }
+  for (const c of Object.values(W.clashes)) { add(cx.clashes, c.att, c); add(cx.clashes, c.def, c); }
+  const R = spies().rings;
+  for (const key in R) if (R[key] > now) { const [a, o] = key.split(">"); if (W.players[o]) add(cx.rings, a, o); }
+  return cx;
+}
+const battleSeen = (b) => [Math.round(b.a * 10) / 10, Math.round(b.d * 10) / 10, b.aStart, b.dStart];
+function seenBy(pid, cx) {
+  const al = allianceOf(pid), friends = al ? al.members.filter((m) => W.players[m]) : [pid], rings = cx.rings.get(pid) || [];
+  const ks = new Set(), ch = W.charted[pid] || [];
+  for (const f of friends) for (const k of landsOf(f)) ks.add(k);
+  for (const k of landsOf(pid)) {
+    for (const n of LAND[k] || []) ks.add(n);
+    if (lvOf(k, "port")) for (const w of COAST[k] || []) if (ch.includes(w) && WATERS[w]) for (const c of WATERS[w].coasts) ks.add(c);
+  }
+  for (const o of rings) for (const k of landsOf(o)) ks.add(k);
+  const out = { garrison: {}, armies: {}, battles: {}, clashes: {}, troops: {} };
+  for (const k of ks) if (COUNTRIES[k] && !W.nuked[k]) out.garrison[k] = Math.floor(W.owner[k] ? W.garrison[k] || 0 : W.garrison[k] ?? neutralOf(k));
+  for (const o of [...friends, ...rings]) {
+    for (const a of cx.armies.get(o) || []) out.armies[a.id] = Math.round(a.n);
+    out.troops[o] = Math.floor(troopsOf(W.players[o]));
+  }
+  for (const f of friends) {
+    for (const b of cx.battles.get(f) || []) out.battles[b.country] = battleSeen(b);
+    for (const c of cx.clashes.get(f) || []) out.clashes[c.id] = [Math.round(c.a * 10) / 10, Math.round(c.d * 10) / 10, c.aStart, c.dStart];
+  }
+  for (const k of ks) if (W.battles[k] && !out.battles[k]) out.battles[k] = battleSeen(W.battles[k]);
+  return out;
+}
 function publicState() {
   const now = Date.now();
   const all = Object.values(W.players);
+  const fog = fogOn(), fg = fog ? rough : (n) => n; // World War: enemy numbers go out rounded; me.seen has the exact ones
   return {
     now,
-    players: listedPlayers().map(playerRow),
+    players: listedPlayers().map((p) => playerRow(p, fog)),
     playerCount: all.length, onlineCount: all.filter((p) => online(p.id)).length,
     happy: Object.fromEntries(Object.keys(W.owner).map((k) => [k, Math.round(happyOf(k))])),
     revolts: Object.values(W.revolts),
     alliances: Object.values(W.alliances).map((a) => ({ id: a.id, name: a.name, leader: a.leader, members: a.members, lands: allianceLands(a) })),
     allyMax: ALLY_MAX, paused: !!W.admin.paused, peaceUntil: W.admin.peaceUntil || 0,
     sim: W.sim, doom: W.doom, lastEnd: W.lastEnd, endAt: endAt(), total: TOTAL, map: MAP,
-    owner: W.owner, garrison: Object.fromEntries(Object.entries(W.garrison).map(([k, g]) => [k, Math.floor(g)])), fac: W.fac, charted: W.charted,
+    owner: W.owner, garrison: Object.fromEntries(Object.entries(W.garrison).map(([k, g]) => [k, fg(Math.floor(g))])), fac: W.fac, charted: W.charted,
     sieges: Object.values(W.sieges), changed: W.changed, log: W.log.slice(-8), nuked: Object.keys(W.nuked),
     wonders: Object.fromEntries(Object.entries(W.wonders || {}).map(([key, w]) => [key, w.gone ? { gone: true } : { at: w.at }])),
     wonderBusy: WONDERS.list.filter((w) => wonderBusy(w.key)).map((w) => w.key), // challenges under way
     disasters: disPublic(), // struck countries, for the map marks (never named: the marks are only places)
-    costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, attackCost(k)])),
+    costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, fg(attackCost(k))])), // it counts the garrison
     guards: Object.fromEntries(Object.values(W.players).filter((q) => guardCap(q)).map((q) => [q.home, [Math.floor(guardOf(q)), guardCap(q)]])), // capital -> [guard now, full size]
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
     calSecs: Math.floor(calSecs()), // the calendar: game seconds since this simulation began (src/data/calendar.js)
     // World War: times in seconds on the server's clock (now / 1000)
     ...(warOn() ? {
-      war: true,
+      war: true, fog: true, // numbers rounded (fog of war, above)
       // constructions: country -> { type, to, left, total, rate (its speed there now), owner }
       builds: Object.fromEntries(Object.entries(W.builds || {}).map(([k, b]) => [k, { type: b.type, to: b.to, left: Math.round(b.left * 10) / 10, total: b.total, rate: buildRate(k), owner: b.owner, cost: b.cost }])),
-      armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: Math.round(a.n), via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}) })),
-      clashes: Object.values(W.clashes).map(WAR.clashView),
+      armies: Object.values(W.armies).map((a) => ({ id: a.id, owner: a.owner, n: rough(a.n), via: a.via, path: a.path, dep: a.dep, arr: a.arr, from: a.from, to: a.to, ...(a.back ? { back: true } : {}), ...(a.retreat ? { retreat: true } : {}) })),
+      clashes: Object.values(W.clashes).map((c) => ({ ...WAR.clashView(c), a: rough(c.a), d: rough(c.d), aStart: rough(c.aStart), dStart: rough(c.dStart) })),
       battles: Object.values(W.battles).map((b) => ({
-        country: b.country, att: b.att, def: b.def, a: Math.round(b.a * 10) / 10, d: Math.round(b.d * 10) / 10, aStart: b.aStart, dStart: b.dStart,
+        country: b.country, att: b.att, def: b.def, a: rough(b.a), d: rough(b.d), aStart: rough(b.aStart), dStart: rough(b.dStart),
         aRally: b.aRally, dRally: b.dRally, aTries: b.aTries || 0, dTries: b.dTries || 0, start: b.start, fort: b.fort, ...(b.winter ? { winter: true } : {}), ...(b.g ? { g: Math.round(b.g * 10) / 10 } : {}),
         aPlan: b.aPlan || 1, planBonus: PLANS.mult(b, false), noRally: b.noRally || 0, // battle plans (src/data/plans.js)
       })),
@@ -2032,7 +2117,7 @@ function publicState() {
     } : {}),
   };
 }
-function privateState(pid) {
+function privateState(pid, cx) {
   const p = W.players[pid];
   if (!p) return null;
   return {
@@ -2056,7 +2141,7 @@ function privateState(pid) {
     // World War: what each of my countries trains a second, and up to how many
     spy: spyView(p), // spy rings, the spy at work, spies caught in my land (src/data/spies.js)
     disasters: disPrivate(p), // natural disasters on my land: naming, damage, repair
-    ...(warOn() ? { tech: techView(p), plans: planView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
+    ...(warOn() ? { seen: seenBy(pid, cx || fogCx()), tech: techView(p), plans: planView(p), war: { armyMax: ARMY_MAX, cap: Object.fromEntries(landsOf(pid).map((k) => [k, warCap(k)])), grow: Object.fromEntries(landsOf(pid).map((k) => [k, warTraining(k) ? warGrowth(k) : 0])) } } : {}),
   };
 }
 // each stream is gzipped when the browser allows it; the shared part is turned into text once per update
@@ -2067,10 +2152,10 @@ function send(res, obj) { out(res, `data: ${JSON.stringify(obj)}\n\n`); }
 let lastBroadcast = 0;
 function broadcast() {
   lastBroadcast = Date.now();
-  const pub = JSON.stringify(publicState());
+  const pub = JSON.stringify(publicState()), cx = warOn() ? fogCx() : null;
   for (const [pid, set] of streams) {
     if (!set.size) continue;
-    const text = `data: {"pub":${pub},"me":${JSON.stringify(privateState(pid))}}\n\n`;
+    const text = `data: {"pub":${pub},"me":${JSON.stringify(privateState(pid, cx))}}\n\n`;
     for (const res of set) out(res, text);
   }
   if (anon.size) { const text = `data: {"pub":${pub},"me":null}\n\n`; for (const res of anon) out(res, text); }

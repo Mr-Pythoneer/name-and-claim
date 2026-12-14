@@ -19,6 +19,8 @@
 .army.via-sea .gun { stroke-width: 1.2; }
 .army text.n { font: 700 7.5px/1 ui-monospace, "SF Mono", Menlo, monospace; fill: #e8f4ff; paint-order: stroke; stroke: #06121c; stroke-width: 2.2px; }
 .army.loading .rot { animation: war-load 0.9s ease-in-out infinite; }
+.army.retreat { opacity: .55; }
+.war-route.retreat { opacity: .3; stroke-dasharray: 1 4; }
 @keyframes war-load { 50% { opacity: .35; } }
 
 .battle .bdetail { display: none; }

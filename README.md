@@ -144,9 +144,23 @@ It plays like a war simulation:
   Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the
   front line, the gunfire and the losses. Forts and good morale help.
+- **Retreat**: nobody fights to the last man. A side breaks when its troops fall below 30% of the most it has had in
+  that battle (troops and waves that joined count), and the battle ends there.
+  - Defenders who break: the attacker takes the country with whoever is left. The defenders' survivors fall back as an
+    army you can see on the map, to the nearest country their owner holds next door, or one 2 land hops away through
+    their own or allied land. With nowhere to go they surrender ("31 troops surrendered"). Unclaimed land's defenders
+    just scatter.
+  - Attackers who break: their survivors go home as an army, the way they came, to the country they set off from (or
+    the nearest one they still hold if that's gone). The defenders keep the country.
+  - The capital guard never breaks. While it still stands the defenders fight on, so a battle for a capital runs until
+    the guard is gone (the attackers can still break).
+  - An army falling back is drawn dimmer, with a fainter route line. It can't be given new orders and doesn't fight
+    clashes on the way. If the country it's heading for is lost meanwhile, it joins the nearest land its owner holds.
+  - The forecast still says who should win, and adds that the losing side falls back below 30%.
 - Each side can rally once per battle by naming the country: that side fights 1.5 times as hard until it ends.
 - Enemy armies that meet on the way fight it out where they meet: tanks with tanks, ships with ships, planes with
-  planes. Neither side gets a defender's bonus. The winner carries on to where it was going with whoever is left. Rally
+  planes. Neither side gets a defender's bonus. The winner carries on to where it was going with whoever is left; the
+  loser breaks at 30% like in a battle and falls back the way it came. Rally
   by naming the place it's fought over: the sea for ships, otherwise the nearest country either army is going to or
   coming from. In solo only your armies get caught this way; rivals' armies pass each other.
 - Moving troops between your own countries needs no name: select one, press Move troops, click where they should go.
@@ -289,6 +303,18 @@ The world is saved to `server/world.json`, so stopping and starting the server k
   loads the host's map.
 
 The GitHub Pages copy has no server, so there JOIN THE WORLD only explains how to host.
+
+**Fog of war** (World War): you only see exact enemy troop numbers where your scouts can see them.
+- Exact: your own and your allies' countries and armies; every country that borders one of yours by land, or shares a
+  sea you've charted with one of your Port countries; everything of a player your spy ring is on; battles on any of
+  those countries; and battles and clashes you or an ally fight in.
+- Everything else is an estimate rounded to 5, the same as solo's scouts, shown as "about 300": the country panel, the
+  forecast (it says "will likely" and that it works from an estimate), army labels on the map, the incoming alert, and
+  the battle box for battles you watch from outside. The capital guard is always shown exactly: it follows the land
+  its owner holds.
+- The server never sends the exact numbers to anyone who can't see them. The shared update has them rounded, and each
+  player's own update carries the exact ones they may see (`me.seen`), which the page puts over the rounded ones.
+  Classic rules have no fog.
 
 Rules (all the numbers live at the top of `server/server.js`):
 - Pick any unclaimed country and name it to start. You get 5 minutes of protection.
