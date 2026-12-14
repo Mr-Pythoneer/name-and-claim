@@ -44,6 +44,8 @@
     const nameOf = (o) => (o == null ? "Defenders" : opts.name(o) || "?");
     const xyOf = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
 
+    // an SVG path through pts that lifts the pen where a route crosses the map's edge (the hop has no length)
+    const dOf = (pts) => pts.map((q, i) => (i && window.WAR.segLen(pts[i - 1], q) ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1)).join("");
     function set(a, b) {
       armies = a || []; battles = b || [];
       sync();
@@ -54,8 +56,8 @@
     let planLine = null;
     function plan(path) {
       if (!path || path.length < 2) { if (planLine) planLine.remove(); planLine = null; return; }
-      if (!planLine) planLine = el("polyline", { class: "war-plan" }, routes);
-      planLine.setAttribute("points", path.map((p) => p.join(",")).join(" "));
+      if (!planLine) planLine = el("path", { class: "war-plan" }, routes);
+      planLine.setAttribute("d", dOf(path));
     }
 
     // ---- battle plans and supply lines (src/data/plans.js) ----
@@ -64,8 +66,8 @@
     function plans(paths) {
       const list = (paths || []).filter((p) => p && p.length > 1);
       while (planLines.length > list.length) planLines.pop().remove();
-      while (planLines.length < list.length) planLines.push(el("polyline", { class: "war-plan" }, routes));
-      list.forEach((p, i) => planLines[i].setAttribute("points", p.map((q) => q.join(",")).join(" ")));
+      while (planLines.length < list.length) planLines.push(el("path", { class: "war-plan" }, routes));
+      list.forEach((p, i) => planLines[i].setAttribute("d", dOf(p)));
     }
     // supply(lines): [{ id, owner, pts: [[x, y], ...], cut }], drawn dotted in the owner's colour; cut ones red, flashing
     const supLines = new Map();
@@ -75,9 +77,9 @@
         if (!l.pts || l.pts.length < 2) continue;
         seen.add(l.id);
         let n = supLines.get(l.id);
-        if (!n) { n = el("polyline", {}, routes); routes.insertBefore(n, routes.firstChild); supLines.set(l.id, n); }
-        const pts = l.pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
-        if (n.getAttribute("points") !== pts) n.setAttribute("points", pts);
+        if (!n) { n = el("path", {}, routes); routes.insertBefore(n, routes.firstChild); supLines.set(l.id, n); }
+        const pts = dOf(window.WAR.joinWrapped(l.pts)); // a line over the Pacific goes the short way round
+        if (n.getAttribute("d") !== pts) n.setAttribute("d", pts);
         const cls = `war-supply${l.owner === opts.me ? " mine" : ""}${l.cut ? " cut" : ""}`;
         if (n.getAttribute("class") !== cls) n.setAttribute("class", cls);
         n.style.stroke = l.cut ? "" : color(l.owner);
@@ -98,7 +100,7 @@
           const rot = el("g", { class: "rot" }, s);
           rot.innerHTML = GLYPH[a.via] || GLYPH.land;
           const lbl = el("text", { y: -9, "text-anchor": "middle", class: "n" }, s);
-          const line = el("polyline", { class: `war-route via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, routes);
+          const line = el("path", { class: `war-route via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, routes);
           const dot = el("circle", { r: 2.2, class: "war-dest" }, routes);
           n = { g, s, rot, lbl, line, dot, key: "" };
           aNodes.set(a.id, n);
@@ -199,11 +201,11 @@
         let pts = [[x, y]];
         // add the corners it hasn't reached yet
         const segs = []; let L = 0;
-        for (let i = 1; i < p.length; i++) { const d = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); segs.push(d); L += d; }
+        for (let i = 1; i < p.length; i++) { const d = window.WAR.segLen(p[i - 1], p[i]); segs.push(d); L += d; }
         let walked = 0;
         const travelled = loading ? 0 : L * Math.max(0, Math.min(1, (t - a.dep - window.WAR.mobilize[a.via]) / Math.max(0.01, a.arr - a.dep - window.WAR.mobilize[a.via])));
         for (let i = 0; i < segs.length; i++) { walked += segs[i]; if (walked > travelled) pts.push(p[i + 1]); }
-        n.line.setAttribute("points", pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+        n.line.setAttribute("d", dOf(pts));
         n.dot.setAttribute("r", (2.4 * inv).toFixed(2));
       }
 

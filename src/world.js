@@ -349,6 +349,7 @@
   const ctxW = () => ({
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted().includes(w),
     port: (k) => ECON.levelOf(fac(k), "port"), airfield: (k) => ECON.levelOf(fac(k), "airfield"), depot: (k) => ECON.levelOf(fac(k), "depot"),
+    own: (k) => mine(k), memo: {}, // armies march overland through any of your countries (the server does the same)
     slow: TERRAIN.slow(SEASONS.slow(monthW())), // hard winter, mud and terrain, as the server works it out
   });
   // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
@@ -610,11 +611,17 @@
   // a different country for each of land, sea and air: the most groups, then the most troops
   function armsW(k) {
     const list = sourcesFor(k), picked = sel.plan.arms || (sel.plan.arms = {}), cands = {};
-    for (const via of PL.combined.arms) cands[via] = list.filter((x) => x.routes.some((r) => r.via === via)).sort((a, b) => b.g - a.g);
+    const viaSecs = (x, via) => x.routes.find((r) => r.via === via).secs;
+    for (const via of PL.combined.arms) cands[via] = list.filter((x) => x.routes.some((r) => r.via === via)).sort((a, b) => viaSecs(a, via) - viaSecs(b, via)); // nearest first
     const opts = PL.combined.arms.map((via) => { const s = cands[via].find((x) => x.s === picked[via]); return picked[via] === "" ? [null] : s ? [s, null] : [...cands[via].slice(0, 4), null]; });
     let best = null;
     const walk = (i, got) => {
-      if (i === opts.length) { const n = got.filter(Boolean), sc = n.length * 1e6 + n.reduce((t, x) => t + x.g, 0); if (!best || sc > best.sc) best = { sc, got: got.slice() }; return; }
+      if (i === opts.length) { // the most groups, then the earliest landing (the slowest group sets it), then the most troops
+        const n = got.filter(Boolean), slow = Math.max(0, ...got.map((x, j) => (x ? viaSecs(x, PL.combined.arms[j]) : 0)));
+        const sc = [n.length, -Math.round(slow), n.reduce((t, x) => t + x.g, 0)];
+        if (!best || sc[0] > best.sc[0] || (sc[0] === best.sc[0] && (sc[1] > best.sc[1] || (sc[1] === best.sc[1] && sc[2] > best.sc[2])))) best = { sc, got: got.slice() };
+        return;
+      }
       for (const s of opts[i]) if (!s || !got.includes(s)) { got.push(s); walk(i + 1, got); got.pop(); }
     };
     walk(0, []);
@@ -651,10 +658,12 @@
       const c = armsW(k);
       groups = c.groups;
       for (const via of PL.combined.arms) {
-        const arm = c.arms.find((a) => a.via === via), list = c.cands[via].slice(0, 4);
-        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g}</small></button>`).join("") +
+        const arm = c.arms.find((a) => a.via === via), list = sel.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
+        if (arm && !list.some((x) => x.s === arm.from)) list.push(c.cands[via].find((x) => x.s === arm.from));
+        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
+      if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-armall="1">${sel.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
       if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
       const secs = Math.max(...groups.map((g) => g[0].secs));
       h += `<div class="wa">${groups.map((g) => `<div>${ARM_WORD[g[0].via]}: ${g[0].n} troops from ${COUNTRIES[g[0].from].name}, ${gSup(g, dist)} supplies</div>`).join("")}</div>`;
@@ -1368,6 +1377,7 @@
     else if (d.weapon === "raid") { if (guarded(sel.key) || !raidLinesW(sel.key).length) return render(); sel = { type: "country", key: sel.key, raid: true }; feedback("Name the country to send the raiders.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
     else if (d.plankind) { sel.plan = d.plankind === "none" ? null : { kind: d.plankind, waves: (sel.plan && sel.plan.waves) || 3, arms: {} }; return render(); }
     else if (d.waves) { if (sel.plan) sel.plan.waves = Number(d.waves); return render(); }
+    else if (d.armall) { if (sel.plan) sel.plan.armAll = !sel.plan.armAll; return render(); }
     else if (d.arm) { if (sel.plan) sel.plan.arms[d.arm] = d.armfrom; return render(); }
     else if (d.plan) { // planning a route
       if (d.plan === "start") { sel.planning = true; sel.stops = sel.stops || []; const o = order(sel.key); if (o) { sel.src = o.from; feedback(`Click the countries the army from ${COUNTRIES[o.from].name} should pass through, in order.`, "info"); } }

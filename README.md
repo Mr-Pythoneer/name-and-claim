@@ -401,6 +401,12 @@ or sea by name, anyone's, with suggestions as you type; it's off during a timed 
 a country found this way counts as hinted (no Atlas credit for naming it next). Code: `src/empire.js`, with a
 provider in `game.js` and in `world.js`.
 
+**Routes.** An army marches overland through any of your own countries to reach one that borders the target, so
+land far behind your front can still attack. Ships and planes take the short way round the world: the map is cut
+in the middle of the Pacific, and a route can leave one edge and come back in at the other (Asia to the Americas
+across the Pacific, not across the whole map). The route maths lives in `src/data/war.js`, shared by the page and
+the server.
+
 **Attack from** lists your countries nearest first, with Show all for every one that can reach the target. The first
 pick is the nearest country whose army is about 1.6 times the defenders (as far as you know them, terrain counted),
 else your biggest army.

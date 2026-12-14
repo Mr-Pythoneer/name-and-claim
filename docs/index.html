@@ -2807,6 +2807,44 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   const WXY = () => window.WATER_XY || {};
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+  // The map (src/map.js: Natural Earth, centred on 10°E, scale 181.38 around [500, 260]) is cut down the middle of
+  // the Pacific at 170°W. Ships and planes may sail or fly off one side and come back in on the other: a path then
+  // holds two edge points at the same height, one on each side, and that hop between them has no length.
+  const K = 181.38478763684958, CX = 500, CY = 260;
+  const neY = (f) => { const f2 = f * f, f4 = f2 * f2; return f * (1.007226 + f2 * (0.015085 + f4 * (-0.044475 + 0.028874 * f2 - 0.005916 * f4))); };
+  const neL = (f) => { const f2 = f * f, f4 = f2 * f2; return 0.8707 - 0.131979 * f2 + f4 * (-0.013791 + f4 * (0.003971 * f2 - 0.001529 * f4)); };
+  const halfMemo = new Map();
+  function halfW(y) { // half the map's width at height y
+    const r = Math.round(Math.max(2, Math.min(518, y)) * 2) / 2;
+    if (halfMemo.has(r)) return halfMemo.get(r);
+    let lo = -Math.PI / 2, hi = Math.PI / 2;
+    const want = (CY - r) / K;
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (neY(m) < want) lo = m; else hi = m; }
+    const w = K * Math.PI * neL((lo + hi) / 2) - 0.6;
+    halfMemo.set(r, w);
+    return w;
+  }
+  const isJump = (p, q) => p[1] === q[1] && Math.abs(p[0] - q[0]) > 2 * halfW(p[1]) - 2;
+  const segLen = (p, q) => (isJump(p, q) ? 0 : dist(p, q));
+  // the shorter way from a to b: straight across the map, or off the nearer edge and in from the far one
+  function wrapPath(a, b) {
+    const direct = dist(a, b), right = a[0] > b[0]; // right: leave by the right edge, come in on the left
+    let y = (a[1] + b[1]) / 2;
+    for (let i = 0; i < 3; i++) { // cross at the height that splits the trip by how far each end is from its edge
+      const w = halfW(y), da = Math.max(0.01, right ? CX + w - a[0] : a[0] - (CX - w)), db = Math.max(0.01, right ? b[0] - (CX - w) : CX + w - b[0]);
+      y = a[1] + (b[1] - a[1]) * (da / (da + db));
+    }
+    y = Math.round(y * 2) / 2;
+    const w = halfW(y), out = [right ? CX + w : CX - w, y], inn = [right ? CX - w : CX + w, y], len = dist(a, out) + dist(inn, b);
+    return len < direct ? { path: [a, out, inn, b], len } : { path: [a, b], len: direct };
+  }
+  // join legs into one path, each the shorter way round
+  function joinWrapped(points) {
+    const out = [points[0]];
+    for (let i = 1; i < points.length; i++) for (const p of wrapPath(points[i - 1], points[i]).path.slice(1)) { const q = out[out.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) out.push(p); }
+    return out;
+  }
+
   const WAR = {
     // map units a second, and seconds to get going (loading ships, fuelling planes)
     speed: { land: 3.2, sea: 6, air: 20 },
@@ -2843,6 +2881,10 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0) * (ctx.speed || 1); // speed: Logistics research
       const sl = (via) => (ctx.slow ? ctx.slow(from, to, via) : 1); // slow: hard winter and mud (src/data/seasons.js)
       if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m * sl("land")));
+      else if (ctx.own && ctx.own(from)) { // march across your own countries to one that borders it
+        const keys = WAR.ownLandPath(from, to, ctx);
+        if (keys) out.push({ ...WAR.route("land", keys.map((k) => XY()[k]), null, m * sl("land")), keys });
+      }
       if (ctx.port(from)) {
         const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
         let best = null;
@@ -2850,14 +2892,16 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
           const pts = WXY()[w] || [];
           if (!pts.length) continue;
           // sail out to one marker and in from another (or the same one), whichever trip is shortest
+          // (each leg the shorter way round the map: the Pacific is split between its two edges)
           let path = null, len = Infinity;
           for (const p1 of pts) for (const p2 of pts) {
-            const l = dist(a, p1) + dist(p1, p2) + dist(p2, b);
-            if (l < len) { len = l; path = p1 === p2 ? [a, p1, b] : [a, p1, p2, b]; }
+            const l = wrapPath(a, p1).len + (p1 === p2 ? 0 : wrapPath(p1, p2).len) + wrapPath(p2, b).len;
+            if (l < len) { len = l; path = joinWrapped(p1 === p2 ? [a, p1, b] : [a, p1, p2, b]); }
           }
           // a big ocean's markers sit mid-ocean; for two nearby coasts, bow out toward the sea instead of crossing it
-          const direct = dist(a, b);
-          if (len > direct * 1.6) {
+          const wd = wrapPath(a, b), direct = wd.len;
+          if (len > direct * 1.6 && wd.path.length > 2) path = wd.path; // near each other across the map's edge
+          else if (len > direct * 1.6) {
             const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
             const m = pts.reduce((q, p) => (dist(p, mid) < dist(q, mid) ? p : q));
             const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
@@ -2869,13 +2913,42 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
         if (best) out.push(best);
       }
       const af = ctx.airfield(from);
-      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b], null, m * sl("air")), cap: WAR.airCap(af) });
+      const fly = wrapPath(a, b);
+      if (af && fly.len <= WAR.airRange) out.push({ ...WAR.route("air", fly.path, null, m * sl("air")), cap: WAR.airCap(af) });
       return out.sort((x, y) => x.secs - y.secs);
     },
+    // the quickest way over land from `from` to a country of yours bordering `to`, through only your own countries
+    // (ctx.own(k): yours). Keys from `from` to `to`, or null. The search from `to` is kept on ctx.memo when given.
+    ownLandPath(from, to, ctx) {
+      const memo = ctx.memo || {};
+      let t = memo["own:" + to];
+      if (!t) {
+        const d = {}, next = {}, done = new Set(), open = [];
+        for (const n of ctx.land(to)) if (ctx.own(n) && XY()[n]) { d[n] = dist(XY()[n], XY()[to]); next[n] = to; open.push(n); }
+        while (open.length) {
+          let bi = 0;
+          for (let i = 1; i < open.length; i++) if (d[open[i]] < d[open[bi]]) bi = i;
+          const k = open.splice(bi, 1)[0];
+          if (done.has(k)) continue;
+          done.add(k);
+          for (const n of ctx.land(k)) {
+            if (done.has(n) || n === to || !ctx.own(n) || !XY()[n]) continue;
+            const nd = d[k] + dist(XY()[k], XY()[n]);
+            if (d[n] == null || nd < d[n]) { d[n] = nd; next[n] = k; open.push(n); }
+          }
+        }
+        t = memo["own:" + to] = { d, next };
+      }
+      if (t.d[from] == null) return null;
+      const keys = [from];
+      while (keys[keys.length - 1] !== to && keys.length < 400) keys.push(t.next[keys[keys.length - 1]]);
+      return keys;
+    },
+    wrapPath, segLen, joinWrapped,
     // mult: speed multiplier (a Depot where it sets off)
     route(via, path, water, mult) {
       let d = 0;
-      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      for (let i = 1; i < path.length; i++) d += segLen(path[i - 1], path[i]);
       return { via, path, water: water || null, dist: d, secs: Math.round((WAR.mobilize[via] + d / (WAR.speed[via] * (mult || 1))) * 10) / 10 };
     },
     // a planned route: stops = [from, stop, stop, ..., to], each hop one ordinary route (the fastest that isn't an
@@ -2910,9 +2983,10 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / total));
       let L = 0;
       const seg = [];
-      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      for (let i = 1; i < p.length; i++) { const d = segLen(p[i - 1], p[i]); seg.push(d); L += d; }
       let want = f * L;
       for (let i = 0; i < seg.length; i++) {
+        if (!seg[i] && i < seg.length - 1) continue; // the hop across the map's edge
         if (want <= seg[i] || i === seg.length - 1) {
           const u = seg[i] ? Math.min(1, want / seg[i]) : 1;
           const [x0, y0] = p[i], [x1, y1] = p[i + 1];
@@ -2988,7 +3062,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     // destination was lost meanwhile goes to the nearest land its owner still holds.
     retreatArmy({ id, owner, n, via, path, from, to }, t) {
       let d = 0;
-      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      for (let i = 1; i < path.length; i++) d += segLen(path[i - 1], path[i]);
       return { id, owner, n, via: via || "land", path, dep: t - WAR.mobilize[via || "land"], arr: t + Math.max(0.5, d / WAR.speed[via || "land"]), from, to, retreat: true, back: true };
     },
     // the way an army came, from where it is at time t back to where it set off: [[x, y], ..., start]
@@ -2997,7 +3071,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
       let L = 0;
       const cum = [0];
-      for (let i = 1; i < p.length; i++) { L += dist(p[i - 1], p[i]); cum.push(L); }
+      for (let i = 1; i < p.length; i++) { L += segLen(p[i - 1], p[i]); cum.push(L); }
       const [x, y] = WAR.posAt(army, t), out = [[x, y]];
       for (let i = p.length - 1; i >= 0; i--) if (cum[i] < f * L - 1e-6) out.push(p[i]);
       if (out.length < 2) out.push(p[0]);
@@ -3042,7 +3116,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
       const seg = [];
       let L = 0;
-      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      for (let i = 1; i < p.length; i++) { const d = segLen(p[i - 1], p[i]); seg.push(d); L += d; }
       const out = [[x, y]];
       let walked = 0;
       for (let i = 0; i < seg.length; i++) { walked += seg[i]; if (walked > f * L + 1e-6) out.push(p[i + 1]); }
@@ -4600,6 +4674,8 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     const nameOf = (o) => (o == null ? "Defenders" : opts.name(o) || "?");
     const xyOf = (k) => (window.COUNTRY_XY || {})[k] || map.centroid(k);
 
+    // an SVG path through pts that lifts the pen where a route crosses the map's edge (the hop has no length)
+    const dOf = (pts) => pts.map((q, i) => (i && window.WAR.segLen(pts[i - 1], q) ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1)).join("");
     function set(a, b) {
       armies = a || []; battles = b || [];
       sync();
@@ -4610,8 +4686,8 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     let planLine = null;
     function plan(path) {
       if (!path || path.length < 2) { if (planLine) planLine.remove(); planLine = null; return; }
-      if (!planLine) planLine = el("polyline", { class: "war-plan" }, routes);
-      planLine.setAttribute("points", path.map((p) => p.join(",")).join(" "));
+      if (!planLine) planLine = el("path", { class: "war-plan" }, routes);
+      planLine.setAttribute("d", dOf(path));
     }
 
     // ---- battle plans and supply lines (src/data/plans.js) ----
@@ -4620,8 +4696,8 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     function plans(paths) {
       const list = (paths || []).filter((p) => p && p.length > 1);
       while (planLines.length > list.length) planLines.pop().remove();
-      while (planLines.length < list.length) planLines.push(el("polyline", { class: "war-plan" }, routes));
-      list.forEach((p, i) => planLines[i].setAttribute("points", p.map((q) => q.join(",")).join(" ")));
+      while (planLines.length < list.length) planLines.push(el("path", { class: "war-plan" }, routes));
+      list.forEach((p, i) => planLines[i].setAttribute("d", dOf(p)));
     }
     // supply(lines): [{ id, owner, pts: [[x, y], ...], cut }], drawn dotted in the owner's colour; cut ones red, flashing
     const supLines = new Map();
@@ -4631,9 +4707,9 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
         if (!l.pts || l.pts.length < 2) continue;
         seen.add(l.id);
         let n = supLines.get(l.id);
-        if (!n) { n = el("polyline", {}, routes); routes.insertBefore(n, routes.firstChild); supLines.set(l.id, n); }
-        const pts = l.pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
-        if (n.getAttribute("points") !== pts) n.setAttribute("points", pts);
+        if (!n) { n = el("path", {}, routes); routes.insertBefore(n, routes.firstChild); supLines.set(l.id, n); }
+        const pts = dOf(window.WAR.joinWrapped(l.pts)); // a line over the Pacific goes the short way round
+        if (n.getAttribute("d") !== pts) n.setAttribute("d", pts);
         const cls = `war-supply${l.owner === opts.me ? " mine" : ""}${l.cut ? " cut" : ""}`;
         if (n.getAttribute("class") !== cls) n.setAttribute("class", cls);
         n.style.stroke = l.cut ? "" : color(l.owner);
@@ -4654,7 +4730,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
           const rot = el("g", { class: "rot" }, s);
           rot.innerHTML = GLYPH[a.via] || GLYPH.land;
           const lbl = el("text", { y: -9, "text-anchor": "middle", class: "n" }, s);
-          const line = el("polyline", { class: `war-route via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, routes);
+          const line = el("path", { class: `war-route via-${a.via}${mineA ? " mine" : ""}${a.retreat ? " retreat" : ""}` }, routes);
           const dot = el("circle", { r: 2.2, class: "war-dest" }, routes);
           n = { g, s, rot, lbl, line, dot, key: "" };
           aNodes.set(a.id, n);
@@ -4755,11 +4831,11 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
         let pts = [[x, y]];
         // add the corners it hasn't reached yet
         const segs = []; let L = 0;
-        for (let i = 1; i < p.length; i++) { const d = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); segs.push(d); L += d; }
+        for (let i = 1; i < p.length; i++) { const d = window.WAR.segLen(p[i - 1], p[i]); segs.push(d); L += d; }
         let walked = 0;
         const travelled = loading ? 0 : L * Math.max(0, Math.min(1, (t - a.dep - window.WAR.mobilize[a.via]) / Math.max(0.01, a.arr - a.dep - window.WAR.mobilize[a.via])));
         for (let i = 0; i < segs.length; i++) { walked += segs[i]; if (walked > travelled) pts.push(p[i + 1]); }
-        n.line.setAttribute("points", pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+        n.line.setAttribute("d", dOf(pts));
         n.dot.setAttribute("r", (2.4 * inv).toFixed(2));
       }
 
@@ -6152,7 +6228,8 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k) * occMult(k) * (cutOff(k) ? 0 : 1); // winter, disaster damage and occupation slow construction; cut-off land builds nothing
   const seasonSlow = () => (S && S.war ? TERRAIN.slow(SEASONS.slow(month())) : null); // and terrain (src/data/terrain.js)
   const holdsNext = (o, k) => TERRAIN.beachhead(LAND[k], (n) => S.owner[n] === o); // o holds a land neighbour of k: no hard landing
-  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
+  // own: armies march overland through any of your countries to reach one that borders the target
+  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"), own: (k) => S.owner[k] === "p",
     get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
   const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0,
@@ -6230,14 +6307,15 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   // countries of yours that might send an army to k (WAR.routes has the final word; this keeps the list short)
   function sourceKeys(k) {
     const out = new Set();
-    for (const n of LAND[k]) if (mine(n)) out.add(n);
+    for (const n of LAND[k]) if (mine(n)) { for (const c of myLands()) out.add(c); break; } // any of yours can march there over your land
     for (const w of campCoasts(k)) if (S.charted[w]) for (const c of WATERS[w].coasts) if (mine(c) && lvOf(c, "port")) out.add(c);
     for (const c of myLands()) if (lvOf(c, "airfield") && gap(c, k) <= WAR.airRange) out.add(c);
     out.delete(k);
     return [...out];
   }
   function attackSources(k) {
-    return sourceKeys(k).map((s) => ({ k: s, g: garOf(s), busy: !!battleAt(s), routes: WAR.routes(s, k, myCtx) }))
+    const c = Object.create(myCtx); c.memo = {}; // one search over your land for all of them
+    return sourceKeys(k).map((s) => ({ k: s, g: garOf(s), busy: !!battleAt(s), routes: WAR.routes(s, k, c) }))
       .filter((s) => s.routes.length).sort((a, b) => full(a) - full(b) || b.g - a.g);
     // a whole army (march or sail) before an airlift of a few, so far-off Airfields never push a neighbour off the list
     function full(s) { return s.routes.some((r) => !r.cap) ? 0 : 1; }
@@ -7204,8 +7282,10 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   // combined: one group by land, one by sea, one by air, each from a different country (best first unless picked)
   function planArms(k) {
     const srcs = attackSources(k).filter((s) => !s.busy), picked = order.plan.arms || (order.plan.arms = {}), cands = {};
-    for (const via of PL.combined.arms) cands[via] = srcs.filter((s) => s.routes.some((r) => r.via === via));
-    // the most groups, then the most troops: try every way to give each arm a different country
+    const viaSecs = (s, via) => s.routes.find((r) => r.via === via).secs;
+    for (const via of PL.combined.arms) cands[via] = srcs.filter((s) => s.routes.some((r) => r.via === via)).sort((a, b) => viaSecs(a, via) - viaSecs(b, via)); // nearest first
+    // the most groups, then the earliest landing (they all land together, so the slowest sets it), then the most
+    // troops: try every way to give each arm a different country, from the nearest few for each
     const opts = PL.combined.arms.map((via) => {
       const s = cands[via].find((x) => x.k === picked[via]);
       return picked[via] === "" ? [null] : s ? [s, null] : [...cands[via].slice(0, 4), null];
@@ -7213,8 +7293,9 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     let best = null;
     const walk = (i, got) => {
       if (i === opts.length) {
-        const n = got.filter(Boolean), score = n.length * 1e6 + n.reduce((t, s) => t + s.g, 0);
-        if (!best || score > best.score) best = { score, got: got.slice() };
+        const n = got.filter(Boolean), slow = Math.max(0, ...got.map((s, j) => (s ? viaSecs(s, PL.combined.arms[j]) : 0)));
+        const score = [n.length, -Math.round(slow), n.reduce((t, s) => t + s.g, 0)];
+        if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && (score[1] > best.score[1] || (score[1] === best.score[1] && score[2] > best.score[2])))) best = { score, got: got.slice() };
         return;
       }
       for (const s of opts[i]) if (!s || !got.includes(s)) { got.push(s); walk(i + 1, got); got.pop(); }
@@ -7260,11 +7341,12 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const c = planArms(k);
       groups = c.groups;
       for (const via of PL.combined.arms) {
-        const arm = c.arms.find((a) => a.via === via), list = c.cands[via].slice(0, 4);
+        const arm = c.arms.find((a) => a.via === via), list = order.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
         if (arm && !list.some((s) => s.k === arm.k)) list.push(c.cands[via].find((s) => s.k === arm.k));
-        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops</small></button>`).join("") +
+        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops · ${secsWord(s.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
+      if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-act="arm-all">${order.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
       if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
       h += `<ul class="war-moves">${groups.map((g) => `<li>${ARM_WORD[g[0].route.via]}: ${g[0].n} troops from ${myName(g[0].k)}, ${groupSup(g, dist)} supplies</li>`).join("")}</ul>`;
       h += `<p class="sub">They all land together in ${secsWord(c.secs)}. Two groups landing within ${PL.combined.together} s of each other attack ${PL.combined.boost[2] * 100}% harder, all three ${PL.combined.boost[3] * 100}%. ` +
@@ -7364,6 +7446,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       if (d.plankind === "none") order.plan = null;
       else if (!order.plan || order.plan.kind !== d.plankind) order.plan = { kind: d.plankind, waves: 3, arms: {} };
     } else if (d.waves && order.plan) order.plan.waves = Math.max(PL.waves.min, Math.min(PL.waves.max, Number(d.waves) || 3));
+    else if (d.act === "arm-all" && order.plan) order.plan.armAll = !order.plan.armAll;
     else if (d.arm && order.plan) order.plan.arms[d.arm] = d.armfrom || "";
     else return false;
     paint(); updatePanel(); focusInput();
@@ -9223,6 +9306,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   const ctxW = () => ({
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted().includes(w),
     port: (k) => ECON.levelOf(fac(k), "port"), airfield: (k) => ECON.levelOf(fac(k), "airfield"), depot: (k) => ECON.levelOf(fac(k), "depot"),
+    own: (k) => mine(k), memo: {}, // armies march overland through any of your countries (the server does the same)
     slow: TERRAIN.slow(SEASONS.slow(monthW())), // hard winter, mud and terrain, as the server works it out
   });
   // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
@@ -9484,11 +9568,17 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
   // a different country for each of land, sea and air: the most groups, then the most troops
   function armsW(k) {
     const list = sourcesFor(k), picked = sel.plan.arms || (sel.plan.arms = {}), cands = {};
-    for (const via of PL.combined.arms) cands[via] = list.filter((x) => x.routes.some((r) => r.via === via)).sort((a, b) => b.g - a.g);
+    const viaSecs = (x, via) => x.routes.find((r) => r.via === via).secs;
+    for (const via of PL.combined.arms) cands[via] = list.filter((x) => x.routes.some((r) => r.via === via)).sort((a, b) => viaSecs(a, via) - viaSecs(b, via)); // nearest first
     const opts = PL.combined.arms.map((via) => { const s = cands[via].find((x) => x.s === picked[via]); return picked[via] === "" ? [null] : s ? [s, null] : [...cands[via].slice(0, 4), null]; });
     let best = null;
     const walk = (i, got) => {
-      if (i === opts.length) { const n = got.filter(Boolean), sc = n.length * 1e6 + n.reduce((t, x) => t + x.g, 0); if (!best || sc > best.sc) best = { sc, got: got.slice() }; return; }
+      if (i === opts.length) { // the most groups, then the earliest landing (the slowest group sets it), then the most troops
+        const n = got.filter(Boolean), slow = Math.max(0, ...got.map((x, j) => (x ? viaSecs(x, PL.combined.arms[j]) : 0)));
+        const sc = [n.length, -Math.round(slow), n.reduce((t, x) => t + x.g, 0)];
+        if (!best || sc[0] > best.sc[0] || (sc[0] === best.sc[0] && (sc[1] > best.sc[1] || (sc[1] === best.sc[1] && sc[2] > best.sc[2])))) best = { sc, got: got.slice() };
+        return;
+      }
       for (const s of opts[i]) if (!s || !got.includes(s)) { got.push(s); walk(i + 1, got); got.pop(); }
     };
     walk(0, []);
@@ -9525,10 +9615,12 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const c = armsW(k);
       groups = c.groups;
       for (const via of PL.combined.arms) {
-        const arm = c.arms.find((a) => a.via === via), list = c.cands[via].slice(0, 4);
-        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g}</small></button>`).join("") +
+        const arm = c.arms.find((a) => a.via === via), list = sel.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
+        if (arm && !list.some((x) => x.s === arm.from)) list.push(c.cands[via].find((x) => x.s === arm.from));
+        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
+      if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-armall="1">${sel.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
       if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
       const secs = Math.max(...groups.map((g) => g[0].secs));
       h += `<div class="wa">${groups.map((g) => `<div>${ARM_WORD[g[0].via]}: ${g[0].n} troops from ${COUNTRIES[g[0].from].name}, ${gSup(g, dist)} supplies</div>`).join("")}</div>`;
@@ -10242,6 +10334,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     else if (d.weapon === "raid") { if (guarded(sel.key) || !raidLinesW(sel.key).length) return render(); sel = { type: "country", key: sel.key, raid: true }; feedback("Name the country to send the raiders.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
     else if (d.plankind) { sel.plan = d.plankind === "none" ? null : { kind: d.plankind, waves: (sel.plan && sel.plan.waves) || 3, arms: {} }; return render(); }
     else if (d.waves) { if (sel.plan) sel.plan.waves = Number(d.waves); return render(); }
+    else if (d.armall) { if (sel.plan) sel.plan.armAll = !sel.plan.armAll; return render(); }
     else if (d.arm) { if (sel.plan) sel.plan.arms[d.arm] = d.armfrom; return render(); }
     else if (d.plan) { // planning a route
       if (d.plan === "start") { sel.planning = true; sel.stops = sel.stops || []; const o = order(sel.key); if (o) { sel.src = o.from; feedback(`Click the countries the army from ${COUNTRIES[o.from].name} should pass through, in order.`, "info"); } }

@@ -8,6 +8,44 @@
   const WXY = () => window.WATER_XY || {};
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+  // The map (src/map.js: Natural Earth, centred on 10°E, scale 181.38 around [500, 260]) is cut down the middle of
+  // the Pacific at 170°W. Ships and planes may sail or fly off one side and come back in on the other: a path then
+  // holds two edge points at the same height, one on each side, and that hop between them has no length.
+  const K = 181.38478763684958, CX = 500, CY = 260;
+  const neY = (f) => { const f2 = f * f, f4 = f2 * f2; return f * (1.007226 + f2 * (0.015085 + f4 * (-0.044475 + 0.028874 * f2 - 0.005916 * f4))); };
+  const neL = (f) => { const f2 = f * f, f4 = f2 * f2; return 0.8707 - 0.131979 * f2 + f4 * (-0.013791 + f4 * (0.003971 * f2 - 0.001529 * f4)); };
+  const halfMemo = new Map();
+  function halfW(y) { // half the map's width at height y
+    const r = Math.round(Math.max(2, Math.min(518, y)) * 2) / 2;
+    if (halfMemo.has(r)) return halfMemo.get(r);
+    let lo = -Math.PI / 2, hi = Math.PI / 2;
+    const want = (CY - r) / K;
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (neY(m) < want) lo = m; else hi = m; }
+    const w = K * Math.PI * neL((lo + hi) / 2) - 0.6;
+    halfMemo.set(r, w);
+    return w;
+  }
+  const isJump = (p, q) => p[1] === q[1] && Math.abs(p[0] - q[0]) > 2 * halfW(p[1]) - 2;
+  const segLen = (p, q) => (isJump(p, q) ? 0 : dist(p, q));
+  // the shorter way from a to b: straight across the map, or off the nearer edge and in from the far one
+  function wrapPath(a, b) {
+    const direct = dist(a, b), right = a[0] > b[0]; // right: leave by the right edge, come in on the left
+    let y = (a[1] + b[1]) / 2;
+    for (let i = 0; i < 3; i++) { // cross at the height that splits the trip by how far each end is from its edge
+      const w = halfW(y), da = Math.max(0.01, right ? CX + w - a[0] : a[0] - (CX - w)), db = Math.max(0.01, right ? b[0] - (CX - w) : CX + w - b[0]);
+      y = a[1] + (b[1] - a[1]) * (da / (da + db));
+    }
+    y = Math.round(y * 2) / 2;
+    const w = halfW(y), out = [right ? CX + w : CX - w, y], inn = [right ? CX - w : CX + w, y], len = dist(a, out) + dist(inn, b);
+    return len < direct ? { path: [a, out, inn, b], len } : { path: [a, b], len: direct };
+  }
+  // join legs into one path, each the shorter way round
+  function joinWrapped(points) {
+    const out = [points[0]];
+    for (let i = 1; i < points.length; i++) for (const p of wrapPath(points[i - 1], points[i]).path.slice(1)) { const q = out[out.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) out.push(p); }
+    return out;
+  }
+
   const WAR = {
     // map units a second, and seconds to get going (loading ships, fuelling planes)
     speed: { land: 3.2, sea: 6, air: 20 },
@@ -44,6 +82,10 @@
       const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0) * (ctx.speed || 1); // speed: Logistics research
       const sl = (via) => (ctx.slow ? ctx.slow(from, to, via) : 1); // slow: hard winter and mud (src/data/seasons.js)
       if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m * sl("land")));
+      else if (ctx.own && ctx.own(from)) { // march across your own countries to one that borders it
+        const keys = WAR.ownLandPath(from, to, ctx);
+        if (keys) out.push({ ...WAR.route("land", keys.map((k) => XY()[k]), null, m * sl("land")), keys });
+      }
       if (ctx.port(from)) {
         const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
         let best = null;
@@ -51,14 +93,16 @@
           const pts = WXY()[w] || [];
           if (!pts.length) continue;
           // sail out to one marker and in from another (or the same one), whichever trip is shortest
+          // (each leg the shorter way round the map: the Pacific is split between its two edges)
           let path = null, len = Infinity;
           for (const p1 of pts) for (const p2 of pts) {
-            const l = dist(a, p1) + dist(p1, p2) + dist(p2, b);
-            if (l < len) { len = l; path = p1 === p2 ? [a, p1, b] : [a, p1, p2, b]; }
+            const l = wrapPath(a, p1).len + (p1 === p2 ? 0 : wrapPath(p1, p2).len) + wrapPath(p2, b).len;
+            if (l < len) { len = l; path = joinWrapped(p1 === p2 ? [a, p1, b] : [a, p1, p2, b]); }
           }
           // a big ocean's markers sit mid-ocean; for two nearby coasts, bow out toward the sea instead of crossing it
-          const direct = dist(a, b);
-          if (len > direct * 1.6) {
+          const wd = wrapPath(a, b), direct = wd.len;
+          if (len > direct * 1.6 && wd.path.length > 2) path = wd.path; // near each other across the map's edge
+          else if (len > direct * 1.6) {
             const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
             const m = pts.reduce((q, p) => (dist(p, mid) < dist(q, mid) ? p : q));
             const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
@@ -70,13 +114,42 @@
         if (best) out.push(best);
       }
       const af = ctx.airfield(from);
-      if (af && dist(a, b) <= WAR.airRange) out.push({ ...WAR.route("air", [a, b], null, m * sl("air")), cap: WAR.airCap(af) });
+      const fly = wrapPath(a, b);
+      if (af && fly.len <= WAR.airRange) out.push({ ...WAR.route("air", fly.path, null, m * sl("air")), cap: WAR.airCap(af) });
       return out.sort((x, y) => x.secs - y.secs);
     },
+    // the quickest way over land from `from` to a country of yours bordering `to`, through only your own countries
+    // (ctx.own(k): yours). Keys from `from` to `to`, or null. The search from `to` is kept on ctx.memo when given.
+    ownLandPath(from, to, ctx) {
+      const memo = ctx.memo || {};
+      let t = memo["own:" + to];
+      if (!t) {
+        const d = {}, next = {}, done = new Set(), open = [];
+        for (const n of ctx.land(to)) if (ctx.own(n) && XY()[n]) { d[n] = dist(XY()[n], XY()[to]); next[n] = to; open.push(n); }
+        while (open.length) {
+          let bi = 0;
+          for (let i = 1; i < open.length; i++) if (d[open[i]] < d[open[bi]]) bi = i;
+          const k = open.splice(bi, 1)[0];
+          if (done.has(k)) continue;
+          done.add(k);
+          for (const n of ctx.land(k)) {
+            if (done.has(n) || n === to || !ctx.own(n) || !XY()[n]) continue;
+            const nd = d[k] + dist(XY()[k], XY()[n]);
+            if (d[n] == null || nd < d[n]) { d[n] = nd; next[n] = k; open.push(n); }
+          }
+        }
+        t = memo["own:" + to] = { d, next };
+      }
+      if (t.d[from] == null) return null;
+      const keys = [from];
+      while (keys[keys.length - 1] !== to && keys.length < 400) keys.push(t.next[keys[keys.length - 1]]);
+      return keys;
+    },
+    wrapPath, segLen, joinWrapped,
     // mult: speed multiplier (a Depot where it sets off)
     route(via, path, water, mult) {
       let d = 0;
-      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      for (let i = 1; i < path.length; i++) d += segLen(path[i - 1], path[i]);
       return { via, path, water: water || null, dist: d, secs: Math.round((WAR.mobilize[via] + d / (WAR.speed[via] * (mult || 1))) * 10) / 10 };
     },
     // a planned route: stops = [from, stop, stop, ..., to], each hop one ordinary route (the fastest that isn't an
@@ -111,9 +184,10 @@
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / total));
       let L = 0;
       const seg = [];
-      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      for (let i = 1; i < p.length; i++) { const d = segLen(p[i - 1], p[i]); seg.push(d); L += d; }
       let want = f * L;
       for (let i = 0; i < seg.length; i++) {
+        if (!seg[i] && i < seg.length - 1) continue; // the hop across the map's edge
         if (want <= seg[i] || i === seg.length - 1) {
           const u = seg[i] ? Math.min(1, want / seg[i]) : 1;
           const [x0, y0] = p[i], [x1, y1] = p[i + 1];
@@ -189,7 +263,7 @@
     // destination was lost meanwhile goes to the nearest land its owner still holds.
     retreatArmy({ id, owner, n, via, path, from, to }, t) {
       let d = 0;
-      for (let i = 1; i < path.length; i++) d += dist(path[i - 1], path[i]);
+      for (let i = 1; i < path.length; i++) d += segLen(path[i - 1], path[i]);
       return { id, owner, n, via: via || "land", path, dep: t - WAR.mobilize[via || "land"], arr: t + Math.max(0.5, d / WAR.speed[via || "land"]), from, to, retreat: true, back: true };
     },
     // the way an army came, from where it is at time t back to where it set off: [[x, y], ..., start]
@@ -198,7 +272,7 @@
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
       let L = 0;
       const cum = [0];
-      for (let i = 1; i < p.length; i++) { L += dist(p[i - 1], p[i]); cum.push(L); }
+      for (let i = 1; i < p.length; i++) { L += segLen(p[i - 1], p[i]); cum.push(L); }
       const [x, y] = WAR.posAt(army, t), out = [[x, y]];
       for (let i = p.length - 1; i >= 0; i--) if (cum[i] < f * L - 1e-6) out.push(p[i]);
       if (out.length < 2) out.push(p[0]);
@@ -243,7 +317,7 @@
       const f = Math.max(0, Math.min(1, (t - army.dep - go) / Math.max(0.001, army.arr - army.dep - go)));
       const seg = [];
       let L = 0;
-      for (let i = 1; i < p.length; i++) { const d = dist(p[i - 1], p[i]); seg.push(d); L += d; }
+      for (let i = 1; i < p.length; i++) { const d = segLen(p[i - 1], p[i]); seg.push(d); L += d; }
       const out = [[x, y]];
       let walked = 0;
       for (let i = 0; i < seg.length; i++) { walked += seg[i]; if (walked > f * L + 1e-6) out.push(p[i + 1]); }

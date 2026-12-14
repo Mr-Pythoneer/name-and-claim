@@ -1197,7 +1197,8 @@
   const buildRate = (k) => SEASONS.buildSeason(k, month()) * damageMult(k) * occMult(k) * (cutOff(k) ? 0 : 1); // winter, disaster damage and occupation slow construction; cut-off land builds nothing
   const seasonSlow = () => (S && S.war ? TERRAIN.slow(SEASONS.slow(month())) : null); // and terrain (src/data/terrain.js)
   const holdsNext = (o, k) => TERRAIN.beachhead(LAND[k], (n) => S.owner[n] === o); // o holds a land neighbour of k: no hard landing
-  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
+  // own: armies march overland through any of your countries to reach one that borders the target
+  const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"), own: (k) => S.owner[k] === "p",
     get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
   const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0,
@@ -1275,14 +1276,15 @@
   // countries of yours that might send an army to k (WAR.routes has the final word; this keeps the list short)
   function sourceKeys(k) {
     const out = new Set();
-    for (const n of LAND[k]) if (mine(n)) out.add(n);
+    for (const n of LAND[k]) if (mine(n)) { for (const c of myLands()) out.add(c); break; } // any of yours can march there over your land
     for (const w of campCoasts(k)) if (S.charted[w]) for (const c of WATERS[w].coasts) if (mine(c) && lvOf(c, "port")) out.add(c);
     for (const c of myLands()) if (lvOf(c, "airfield") && gap(c, k) <= WAR.airRange) out.add(c);
     out.delete(k);
     return [...out];
   }
   function attackSources(k) {
-    return sourceKeys(k).map((s) => ({ k: s, g: garOf(s), busy: !!battleAt(s), routes: WAR.routes(s, k, myCtx) }))
+    const c = Object.create(myCtx); c.memo = {}; // one search over your land for all of them
+    return sourceKeys(k).map((s) => ({ k: s, g: garOf(s), busy: !!battleAt(s), routes: WAR.routes(s, k, c) }))
       .filter((s) => s.routes.length).sort((a, b) => full(a) - full(b) || b.g - a.g);
     // a whole army (march or sail) before an airlift of a few, so far-off Airfields never push a neighbour off the list
     function full(s) { return s.routes.some((r) => !r.cap) ? 0 : 1; }
@@ -2249,8 +2251,10 @@
   // combined: one group by land, one by sea, one by air, each from a different country (best first unless picked)
   function planArms(k) {
     const srcs = attackSources(k).filter((s) => !s.busy), picked = order.plan.arms || (order.plan.arms = {}), cands = {};
-    for (const via of PL.combined.arms) cands[via] = srcs.filter((s) => s.routes.some((r) => r.via === via));
-    // the most groups, then the most troops: try every way to give each arm a different country
+    const viaSecs = (s, via) => s.routes.find((r) => r.via === via).secs;
+    for (const via of PL.combined.arms) cands[via] = srcs.filter((s) => s.routes.some((r) => r.via === via)).sort((a, b) => viaSecs(a, via) - viaSecs(b, via)); // nearest first
+    // the most groups, then the earliest landing (they all land together, so the slowest sets it), then the most
+    // troops: try every way to give each arm a different country, from the nearest few for each
     const opts = PL.combined.arms.map((via) => {
       const s = cands[via].find((x) => x.k === picked[via]);
       return picked[via] === "" ? [null] : s ? [s, null] : [...cands[via].slice(0, 4), null];
@@ -2258,8 +2262,9 @@
     let best = null;
     const walk = (i, got) => {
       if (i === opts.length) {
-        const n = got.filter(Boolean), score = n.length * 1e6 + n.reduce((t, s) => t + s.g, 0);
-        if (!best || score > best.score) best = { score, got: got.slice() };
+        const n = got.filter(Boolean), slow = Math.max(0, ...got.map((s, j) => (s ? viaSecs(s, PL.combined.arms[j]) : 0)));
+        const score = [n.length, -Math.round(slow), n.reduce((t, s) => t + s.g, 0)];
+        if (!best || score[0] > best.score[0] || (score[0] === best.score[0] && (score[1] > best.score[1] || (score[1] === best.score[1] && score[2] > best.score[2])))) best = { score, got: got.slice() };
         return;
       }
       for (const s of opts[i]) if (!s || !got.includes(s)) { got.push(s); walk(i + 1, got); got.pop(); }
@@ -2305,11 +2310,12 @@
       const c = planArms(k);
       groups = c.groups;
       for (const via of PL.combined.arms) {
-        const arm = c.arms.find((a) => a.via === via), list = c.cands[via].slice(0, 4);
+        const arm = c.arms.find((a) => a.via === via), list = order.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
         if (arm && !list.some((s) => s.k === arm.k)) list.push(c.cands[via].find((s) => s.k === arm.k));
-        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops</small></button>`).join("") +
+        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops · ${secsWord(s.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
+      if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-act="arm-all">${order.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
       if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
       h += `<ul class="war-moves">${groups.map((g) => `<li>${ARM_WORD[g[0].route.via]}: ${g[0].n} troops from ${myName(g[0].k)}, ${groupSup(g, dist)} supplies</li>`).join("")}</ul>`;
       h += `<p class="sub">They all land together in ${secsWord(c.secs)}. Two groups landing within ${PL.combined.together} s of each other attack ${PL.combined.boost[2] * 100}% harder, all three ${PL.combined.boost[3] * 100}%. ` +
@@ -2409,6 +2415,7 @@
       if (d.plankind === "none") order.plan = null;
       else if (!order.plan || order.plan.kind !== d.plankind) order.plan = { kind: d.plankind, waves: 3, arms: {} };
     } else if (d.waves && order.plan) order.plan.waves = Math.max(PL.waves.min, Math.min(PL.waves.max, Number(d.waves) || 3));
+    else if (d.act === "arm-all" && order.plan) order.plan.armAll = !order.plan.armAll;
     else if (d.arm && order.plan) order.plan.arms[d.arm] = d.armfrom || "";
     else return false;
     paint(); updatePanel(); focusInput();

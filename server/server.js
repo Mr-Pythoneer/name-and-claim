@@ -430,6 +430,7 @@ function warCtx(pid) {
   return {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
     port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
+    own: (k) => W.owner[k] === pid, memo: {}, // armies march overland through any of the player's own countries
     speed: W.players[pid] ? TECH.speedMult(techOf(W.players[pid]).lv) : 1, // Logistics research
     slow: TERRAIN.slow(SEASONS.slow(month())), // hard winter and mud as it sets off, and terrain (src/data/terrain.js)
   };
