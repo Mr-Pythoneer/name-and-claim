@@ -108,3 +108,7 @@
 [data-state="nuked"].land { fill: #1d1a16; stroke: #5a3a2a; stroke-dasharray: 2 2; cursor: default; }
 [data-state="nuked"].ring { stroke: #5a3a2a; }
 #panel .src-all { margin-top: 6px; font-size: 12px; padding: 5px 8px; }
+/* combined assault: each arm's countries wrap onto more lines, so Leave out is never pushed off the panel */
+#panel .arm-row { flex-wrap: wrap; }
+#panel .arm-row > .sub { flex: 0 0 100%; margin: 2px 0 -2px; }
+#panel .arm-row button { flex: 1 1 calc(33.3% - 6px); min-width: 0; }

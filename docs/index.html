@@ -878,6 +878,10 @@ body.training #side { display: none; }
 [data-state="nuked"].land { fill: #1d1a16; stroke: #5a3a2a; stroke-dasharray: 2 2; cursor: default; }
 [data-state="nuked"].ring { stroke: #5a3a2a; }
 #panel .src-all { margin-top: 6px; font-size: 12px; padding: 5px 8px; }
+/* combined assault: each arm's countries wrap onto more lines, so Leave out is never pushed off the panel */
+#panel .arm-row { flex-wrap: wrap; }
+#panel .arm-row > .sub { flex: 0 0 100%; margin: 2px 0 -2px; }
+#panel .arm-row button { flex: 1 1 calc(33.3% - 6px); min-width: 0; }
 
 </style>
 <style>
@@ -7398,7 +7402,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       for (const via of PL.combined.arms) {
         const arm = c.arms.find((a) => a.via === via), list = order.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
         if (arm && !list.some((s) => s.k === arm.k)) list.push(c.cands[via].find((s) => s.k === arm.k));
-        h += `<div class="row war-via"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops · ${secsWord(s.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
+        h += `<div class="row war-via arm-row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((s) => `<button data-arm="${via}" data-armfrom="${s.k}" class="${arm && arm.k === s.k ? "on" : ""}">${myName(s.k)}<small>${Math.floor(s.g)} troops · ${secsWord(s.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
       if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-act="arm-all">${order.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
@@ -9674,7 +9678,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       for (const via of PL.combined.arms) {
         const arm = c.arms.find((a) => a.via === via), list = sel.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
         if (arm && !list.some((x) => x.s === arm.from)) list.push(c.cands[via].find((x) => x.s === arm.from));
-        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
+        h += `<div class="row arm-row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
       if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-armall="1">${sel.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;

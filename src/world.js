@@ -660,7 +660,7 @@
       for (const via of PL.combined.arms) {
         const arm = c.arms.find((a) => a.via === via), list = sel.plan.armAll ? c.cands[via].slice() : c.cands[via].slice(0, 4);
         if (arm && !list.some((x) => x.s === arm.from)) list.push(c.cands[via].find((x) => x.s === arm.from));
-        h += `<div class="row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
+        h += `<div class="row arm-row"><span class="sub">${ARM_WORD[via]}</span>` + (list.length ? list.map((x) => `<button data-arm="${via}" data-armfrom="${x.s}" class="${arm && arm.from === x.s ? "on" : ""}">${COUNTRIES[x.s].name} <small>${x.g} · ${fmtS(x.routes.find((r) => r.via === via).secs)}</small></button>`).join("") +
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
       if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-armall="1">${sel.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
