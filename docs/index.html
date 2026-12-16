@@ -2185,6 +2185,14 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const year = Math.floor(whole / 12) + 1, day = Math.min(30, Math.floor(frac * 30) + 1);
       return { m, day, year, frac, name: MONTHS[m], label: `${day} ${MONTHS[m]}, year ${year}` };
     },
+    // a stretch of game time in words, the two biggest units: "12 days", "2 months 15 days", "1 year 3 months"
+    span(secs) {
+      const days = Math.max(0, Math.ceil((secs || 0) / CAL.secsPerMonth * 30 - 1e-6));
+      const y = Math.floor(days / 360), mo = Math.floor((days % 360) / 30), d = days % 30;
+      const w = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+      const parts = [y && w(y, "year"), mo && w(mo, "month"), d && w(d, "day")].filter(Boolean);
+      return parts.length ? parts.slice(0, 2).join(" ") : "0 days";
+    },
     lat(k) { const p = (root.COUNTRY_LONLAT || {})[k]; return p ? p[1] : null; },
     lon(k) { const p = (root.COUNTRY_LONLAT || {})[k]; return p ? p[0] : null; },
     south(k) { return (CAL.lat(k) || 0) < 0; },
@@ -3268,33 +3276,36 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
 </script>
 <script>
 // World War research: a tech tree that lives in your capital. Shared by the page (solo and the shared world) and
-// the server. Research costs troops from the capital's garrison (manpower), gold and supplies, and takes time; one
-// project at a time. Its top is the Nuclear Program.
+// the server. Research costs troops from the capital's garrison (manpower), gold and supplies, and takes months of
+// game time (CAL in src/data/calendar.js: a game month is CAL.secsPerMonth seconds, so it stops while the game or the
+// shared world is paused); one project at a time. Its top is the Nuclear Program, a year's work.
 //   lv = { key: level } of what's done.
 (function () {
   const T = {
     list: [
-      { key: "logistics", name: "Logistics", max: 3, needs: {}, cost: { troops: 40, gold: 120, supplies: 30, secs: 30 },
+      { key: "logistics", name: "Logistics", max: 3, needs: {}, cost: { troops: 40, gold: 120, supplies: 30, months: 2 },
         desc: (l) => `Every army of yours travels ${15 * l}% faster` },
-      { key: "conscription", name: "Conscription", max: 3, needs: {}, cost: { troops: 30, gold: 140, supplies: 25, secs: 30 },
+      { key: "conscription", name: "Conscription", max: 3, needs: {}, cost: { troops: 30, gold: 140, supplies: 25, months: 2 },
         desc: (l) => `Every country of yours trains troops ${15 * l}% faster` },
-      { key: "drill", name: "Drill", max: 3, needs: { conscription: 1 }, cost: { troops: 60, gold: 180, supplies: 40, secs: 40 },
+      { key: "drill", name: "Drill", max: 3, needs: { conscription: 1 }, cost: { troops: 60, gold: 180, supplies: 40, months: 3 },
         desc: (l) => `Your attacking armies fight ${10 * l}% harder` },
-      { key: "entrench", name: "Entrenchment", max: 2, needs: { conscription: 1 }, cost: { troops: 60, gold: 160, supplies: 40, secs: 40 },
+      { key: "entrench", name: "Entrenchment", max: 2, needs: { conscription: 1 }, cost: { troops: 60, gold: 160, supplies: 40, months: 3 },
         desc: (l) => `Your defenders fight ${12 * l}% harder` },
-      { key: "airstrike", name: "Air Strikes", max: 1, needs: { logistics: 1 }, cost: { troops: 80, gold: 250, supplies: 60, secs: 45 },
+      { key: "airstrike", name: "Air Strikes", max: 1, needs: { logistics: 1 }, cost: { troops: 80, gold: 250, supplies: 60, months: 4 },
         desc: () => `Bomb a country before you attack it: name it to kill ${Math.round(T.strikeKill({}) * 100)}% of its defenders` },
-      { key: "bombers", name: "Heavy Bombers", max: 2, needs: { airstrike: 1 }, cost: { troops: 100, gold: 320, supplies: 80, secs: 50 },
+      { key: "bombers", name: "Heavy Bombers", max: 2, needs: { airstrike: 1 }, cost: { troops: 100, gold: 320, supplies: 80, months: 6 },
         desc: (l) => `Air strikes kill ${Math.round(T.strikeKill({ bombers: l }) * 100)}% and reload in ${T.strikeCooldown({ bombers: l })} s` },
-      { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, secs: 120 },
+      { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, months: 12 },
         desc: () => `Wipe a country off the map for good. Only one you know to silver in the Atlas, and you have to type its name ${T.nuke.names} times in ${T.nuke.window} s` },
     ],
     get(key) { return T.list.find((t) => t.key === key); },
-    // what the next level costs: each level half as much again as the one before
+    // what the next level costs: each level half as much again as the one before, and takes a quarter as long again.
+    // secs is game seconds (months x CAL.secsPerMonth)
     costOf(key, level) {
-      const c = T.get(key).cost, m = Math.pow(1.5, level || 0);
-      return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), secs: Math.round(c.secs * (1 + 0.25 * (level || 0))) };
+      const c = T.get(key).cost, m = Math.pow(1.5, level || 0), months = c.months * (1 + 0.25 * (level || 0));
+      return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), months, secs: Math.round(months * T.secsPerMonth()) };
     },
+    secsPerMonth: () => (window.CAL && window.CAL.secsPerMonth) || 180,
     // why it can't be researched yet (null when it can): prerequisites and top level only; costs are checked apart
     blocked(lv, key) {
       const t = T.get(key), l = (lv || {})[key] || 0;
@@ -7738,7 +7749,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     S.tech.busy = { key, until: S.t + secs, secs };
     snd("claim");
     log(`Research started: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${lvl + 1}` : ""}.`);
-    feedback(`Researching ${TECH.get(key).name}. Done in ${secsWord(secs)}.`, "ok");
+    feedback(`Researching ${TECH.get(key).name}. Done in ${CAL.span(secs)}, on ${CAL.at(calSecs() + secs).label}.`, "ok");
     hud(true); save();
   }
   function techTick() {
@@ -7758,7 +7769,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     let h = `<div class="tech"><div class="wo-h">Research</div>`;
     if (T.busy) {
       const c = TECH.costOf(T.busy.key, lv[T.busy.key] || 0), left = Math.max(0, T.busy.until - S.t);
-      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${secsWord(Math.ceil(left))} left</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calSecs() + left).label}</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from this country, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
     for (const t of TECH.list) {
@@ -7768,7 +7779,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       const why = researchWhyNot(t.key);
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${why ? "disabled" : ""} title="${why || ""}">` +
         `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small>` +
-        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${secsWord(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
+        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${S.tech.strikeAt > S.t ? `reloading, ${Math.ceil(S.tech.strikeAt - S.t)} s` : "ready"}. Select a country to use it.</p>`;
@@ -10474,8 +10485,8 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
     const T = me.tech, lv = T.lv, g = pub.garrison[home] || 0, p = myPlayer();
     let h = `<div class="tech"><div class="wo-h">Research</div>`;
     if (T.busy) {
-      const left = Math.max(0, (T.busy.until - now()) / 1000);
-      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${Math.ceil(left)} s left</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
+      const left = Math.max(0, T.busy.until > 1e11 ? (T.busy.until - now()) / 1000 : T.busy.until - calW()); // calendar seconds (old servers: ms)
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calW() + left).label}</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from your capital, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
     for (const t of TECH.list) {
@@ -10484,7 +10495,7 @@ window.COUNTRY_LONLAT = {"afghanistan":[65.9,33.8],"albania":[20.1,41.1],"algeri
       if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
-        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${WONDERS.researchSecs(c.secs, myWonders())} s`}</span></button>`;
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WONDERS.researchSecs(c.secs, myWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;

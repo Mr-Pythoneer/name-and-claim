@@ -761,7 +761,8 @@ setInterval(() => {
 }, 250);
 
 // ---------- research in the capital (rules in src/data/tech.js) ----------
-// Times are Date.now() milliseconds. Research needs World War, the player's capital, and troops in it.
+// Research times (busy.until) are calendar seconds (calSecs(), which stop while the host has paused the world); the
+// reload timers (strikeAt, nukeAt) are Date.now() milliseconds. Research needs World War, the player's capital, and troops in it.
 const NUKED_MSG = "That country was nuked. Nobody can live there now.";
 const techOf = (p) => p.tech || (p.tech = { lv: {}, busy: null, strikeAt: 0, nukeAt: 0, run: null });
 const techView = (p) => { const t = techOf(p); return { lv: t.lv, busy: t.busy, strikeAt: t.strikeAt, nukeAt: t.nukeAt, run: t.run }; };
@@ -782,8 +783,8 @@ function startResearch(p, key) {
   if (p.supplies < c.supplies) return { ok: false, msg: `Needs ${c.supplies} supplies.` };
   W.garrison[home] -= c.troops; p.gold -= c.gold; p.supplies -= c.supplies;
   const secs = WONDERS.researchSecs(c.secs, wondersOf(p.id)); // faster with the Great Library
-  T.busy = { key, until: Date.now() + secs * 1000, secs };
-  return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${secs} s.` };
+  T.busy = { key, until: calSecs() + secs, secs };
+  return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${CAL.span(secs)} (${CAL.at(calSecs() + secs).label}).` };
 }
 function techTick() {
   let changed = false;
@@ -791,7 +792,9 @@ function techTick() {
   for (const p of Object.values(W.players)) {
     const T = p.tech;
     if (!T) continue;
-    if (T.busy && now >= T.busy.until) {
+    // saves from before research ran on the calendar kept Date.now() milliseconds: carry the time that was left over
+    if (T.busy && T.busy.until > 1e11) T.busy.until = calSecs() + Math.max(0, (T.busy.until - now) / 1000);
+    if (T.busy && calSecs() >= T.busy.until) {
       const key = T.busy.key, l = (T.lv[key] || 0) + 1;
       T.lv[key] = l; T.busy = null; changed = true;
       if (key === "nuke") log(`${p.name} has built a nuclear bomb.`);

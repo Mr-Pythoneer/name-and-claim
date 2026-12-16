@@ -125,7 +125,11 @@ It plays like a war simulation:
 - A **Depot** (World War only, up to level 3) makes every army setting off from its country 25% faster a level,
   including each hop of a planned route that leaves from it.
 - **Research** (World War, in your capital's panel): one project at a time, paid for with troops from the capital,
-  gold and supplies, and each level costs half as much again as the one before.
+  gold and supplies, and each level costs half as much again as the one before. It takes months of game time (a
+  game month is 3 minutes of play), and each level a quarter as long again: Logistics and Conscription 2 months,
+  Drill and Entrenchment 3, Air Strikes 4, Heavy Bombers 6, and the Nuclear Program a full year. It runs on the game
+  calendar, so it stops while the game or the shared world is paused. The panel shows the time left and the date it
+  finishes.
   - Logistics (3 levels): every army travels 15% faster a level.
   - Conscription (3): every country trains troops 15% faster a level.
   - Drill (3, needs Conscription): attacking armies fight 10% harder a level.

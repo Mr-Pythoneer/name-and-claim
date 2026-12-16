@@ -1,31 +1,34 @@
 // World War research: a tech tree that lives in your capital. Shared by the page (solo and the shared world) and
-// the server. Research costs troops from the capital's garrison (manpower), gold and supplies, and takes time; one
-// project at a time. Its top is the Nuclear Program.
+// the server. Research costs troops from the capital's garrison (manpower), gold and supplies, and takes months of
+// game time (CAL in src/data/calendar.js: a game month is CAL.secsPerMonth seconds, so it stops while the game or the
+// shared world is paused); one project at a time. Its top is the Nuclear Program, a year's work.
 //   lv = { key: level } of what's done.
 (function () {
   const T = {
     list: [
-      { key: "logistics", name: "Logistics", max: 3, needs: {}, cost: { troops: 40, gold: 120, supplies: 30, secs: 30 },
+      { key: "logistics", name: "Logistics", max: 3, needs: {}, cost: { troops: 40, gold: 120, supplies: 30, months: 2 },
         desc: (l) => `Every army of yours travels ${15 * l}% faster` },
-      { key: "conscription", name: "Conscription", max: 3, needs: {}, cost: { troops: 30, gold: 140, supplies: 25, secs: 30 },
+      { key: "conscription", name: "Conscription", max: 3, needs: {}, cost: { troops: 30, gold: 140, supplies: 25, months: 2 },
         desc: (l) => `Every country of yours trains troops ${15 * l}% faster` },
-      { key: "drill", name: "Drill", max: 3, needs: { conscription: 1 }, cost: { troops: 60, gold: 180, supplies: 40, secs: 40 },
+      { key: "drill", name: "Drill", max: 3, needs: { conscription: 1 }, cost: { troops: 60, gold: 180, supplies: 40, months: 3 },
         desc: (l) => `Your attacking armies fight ${10 * l}% harder` },
-      { key: "entrench", name: "Entrenchment", max: 2, needs: { conscription: 1 }, cost: { troops: 60, gold: 160, supplies: 40, secs: 40 },
+      { key: "entrench", name: "Entrenchment", max: 2, needs: { conscription: 1 }, cost: { troops: 60, gold: 160, supplies: 40, months: 3 },
         desc: (l) => `Your defenders fight ${12 * l}% harder` },
-      { key: "airstrike", name: "Air Strikes", max: 1, needs: { logistics: 1 }, cost: { troops: 80, gold: 250, supplies: 60, secs: 45 },
+      { key: "airstrike", name: "Air Strikes", max: 1, needs: { logistics: 1 }, cost: { troops: 80, gold: 250, supplies: 60, months: 4 },
         desc: () => `Bomb a country before you attack it: name it to kill ${Math.round(T.strikeKill({}) * 100)}% of its defenders` },
-      { key: "bombers", name: "Heavy Bombers", max: 2, needs: { airstrike: 1 }, cost: { troops: 100, gold: 320, supplies: 80, secs: 50 },
+      { key: "bombers", name: "Heavy Bombers", max: 2, needs: { airstrike: 1 }, cost: { troops: 100, gold: 320, supplies: 80, months: 6 },
         desc: (l) => `Air strikes kill ${Math.round(T.strikeKill({ bombers: l }) * 100)}% and reload in ${T.strikeCooldown({ bombers: l })} s` },
-      { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, secs: 120 },
+      { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, months: 12 },
         desc: () => `Wipe a country off the map for good. Only one you know to silver in the Atlas, and you have to type its name ${T.nuke.names} times in ${T.nuke.window} s` },
     ],
     get(key) { return T.list.find((t) => t.key === key); },
-    // what the next level costs: each level half as much again as the one before
+    // what the next level costs: each level half as much again as the one before, and takes a quarter as long again.
+    // secs is game seconds (months x CAL.secsPerMonth)
     costOf(key, level) {
-      const c = T.get(key).cost, m = Math.pow(1.5, level || 0);
-      return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), secs: Math.round(c.secs * (1 + 0.25 * (level || 0))) };
+      const c = T.get(key).cost, m = Math.pow(1.5, level || 0), months = c.months * (1 + 0.25 * (level || 0));
+      return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), months, secs: Math.round(months * T.secsPerMonth()) };
     },
+    secsPerMonth: () => (window.CAL && window.CAL.secsPerMonth) || 180,
     // why it can't be researched yet (null when it can): prerequisites and top level only; costs are checked apart
     blocked(lv, key) {
       const t = T.get(key), l = (lv || {})[key] || 0;

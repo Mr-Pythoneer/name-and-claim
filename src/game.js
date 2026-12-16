@@ -2009,7 +2009,7 @@
     S.tech.busy = { key, until: S.t + secs, secs };
     snd("claim");
     log(`Research started: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${lvl + 1}` : ""}.`);
-    feedback(`Researching ${TECH.get(key).name}. Done in ${secsWord(secs)}.`, "ok");
+    feedback(`Researching ${TECH.get(key).name}. Done in ${CAL.span(secs)}, on ${CAL.at(calSecs() + secs).label}.`, "ok");
     hud(true); save();
   }
   function techTick() {
@@ -2029,7 +2029,7 @@
     let h = `<div class="tech"><div class="wo-h">Research</div>`;
     if (T.busy) {
       const c = TECH.costOf(T.busy.key, lv[T.busy.key] || 0), left = Math.max(0, T.busy.until - S.t);
-      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${secsWord(Math.ceil(left))} left</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calSecs() + left).label}</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from this country, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
     for (const t of TECH.list) {
@@ -2039,7 +2039,7 @@
       const why = researchWhyNot(t.key);
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${why ? "disabled" : ""} title="${why || ""}">` +
         `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small>` +
-        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${secsWord(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
+        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${S.tech.strikeAt > S.t ? `reloading, ${Math.ceil(S.tech.strikeAt - S.t)} s` : "ready"}. Select a country to use it.</p>`;

@@ -20,6 +20,14 @@
       const year = Math.floor(whole / 12) + 1, day = Math.min(30, Math.floor(frac * 30) + 1);
       return { m, day, year, frac, name: MONTHS[m], label: `${day} ${MONTHS[m]}, year ${year}` };
     },
+    // a stretch of game time in words, the two biggest units: "12 days", "2 months 15 days", "1 year 3 months"
+    span(secs) {
+      const days = Math.max(0, Math.ceil((secs || 0) / CAL.secsPerMonth * 30 - 1e-6));
+      const y = Math.floor(days / 360), mo = Math.floor((days % 360) / 30), d = days % 30;
+      const w = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+      const parts = [y && w(y, "year"), mo && w(mo, "month"), d && w(d, "day")].filter(Boolean);
+      return parts.length ? parts.slice(0, 2).join(" ") : "0 days";
+    },
     lat(k) { const p = (root.COUNTRY_LONLAT || {})[k]; return p ? p[1] : null; },
     lon(k) { const p = (root.COUNTRY_LONLAT || {})[k]; return p ? p[0] : null; },
     south(k) { return (CAL.lat(k) || 0) < 0; },

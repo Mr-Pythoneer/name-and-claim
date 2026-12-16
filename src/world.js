@@ -779,8 +779,8 @@
     const T = me.tech, lv = T.lv, g = pub.garrison[home] || 0, p = myPlayer();
     let h = `<div class="tech"><div class="wo-h">Research</div>`;
     if (T.busy) {
-      const left = Math.max(0, (T.busy.until - now()) / 1000);
-      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${Math.ceil(left)} s left</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
+      const left = Math.max(0, T.busy.until > 1e11 ? (T.busy.until - now()) / 1000 : T.busy.until - calW()); // calendar seconds (old servers: ms)
+      h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calW() + left).label}</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from your capital, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
     for (const t of TECH.list) {
@@ -789,7 +789,7 @@
       if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
       h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
-        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${WONDERS.researchSecs(c.secs, myWonders())} s`}</span></button>`;
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WONDERS.researchSecs(c.secs, myWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;
