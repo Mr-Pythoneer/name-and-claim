@@ -30,6 +30,8 @@
     sandstorm: { name: "Sandstorm", label: "SANDSTORM", a: "A sandstorm", sev: [0.15, 0.35] },
     blizzard: { name: "Blizzard", label: "BLIZZARD", a: "A blizzard", sev: [0.2, 0.45] },
     snow: { name: "Heavy snow", label: "HEAVY SNOW", a: "Heavy snow", sev: [0.2, 0.4] },
+    // not a hazard of any country: only an asteroid that gets through (DIS.asteroid). kill: its own share of the garrison
+    impact: { name: "Asteroid impact", label: "IMPACT", a: "An asteroid", kills: true, wrecks: true, sev: [0.55, 0.75], kill: 0.5 },
   };
 
   // Hand-written hazards: "type weight months; ...". Months are 1-12 ("8-10" is August to October, "11-3" wraps
@@ -283,7 +285,25 @@
     },
     severity(type, rnd = Math.random) { const [a, b] = TYPES[type].sev; return Math.round((a + rnd() * (b - a)) * 100) / 100; },
     // the share of the garrison killed (0 for types that don't kill): 10 to 30%, more with a worse disaster
-    killShare(type, sev) { return TYPES[type].kills ? Math.min(0.3, Math.max(0.1, 0.1 + (sev - 0.3) * 0.5)) : 0; },
+    killShare(type, sev) { return !TYPES[type].kills ? 0 : TYPES[type].kill || Math.min(0.3, Math.max(0.1, 0.1 + (sev - 0.3) * 0.5)); },
+
+    // ---- asteroids (World War, solo and the shared world). Times in game seconds (the calendar's: they stop
+    // while the game or the world is paused). The first can't come before game year 2; after one, the next is
+    // 1.5 to 3 game years away. It hits 1 to 3 countries anywhere on the map, unless Planetary Defense (src/data/tech.js)
+    // shoots it down: solo, yours; in the shared world, anyone's.
+    asteroid: {
+      firstSecs: () => 12 * DIS.month(), // game year 2 at the earliest
+      gapSecs: (rnd = Math.random) => Math.round((1.5 + 1.5 * rnd()) * 12 * DIS.month()),
+      perSec: () => 1 / (6 * DIS.month()), // once it's due, about half a game year on average before it comes
+      sites(keys, rnd = Math.random) { const n = 1 + Math.floor(rnd() * 3), pool = keys.slice(), out = []; while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]); return out; },
+    },
+    month: () => (root.CAL && root.CAL.secsPerMonth) || 180,
+
+    // ---- the sea creature (World War, solo and the shared world): it rises out of a body of water and wrecks the
+    // coasts around it until someone names the water. While it's up, every country on that water's coasts loses
+    // `bleed` of its garrison a second; not named in `secs`, it smashes them (`smash` of each garrison, and a Port
+    // or other building down a level) and sinks again by itself. Rare: at most one every `gapSecs` of game time.
+    creature: { firstSecs: () => 9 * DIS.month(), gapSecs: (rnd = Math.random) => Math.round((10 + 8 * rnd()) * DIS.month()), perSec: () => 1 / (5 * DIS.month()), secs: 40, bleed: 0.01, smash: 0.35, reward: { gold: 150, supplies: 40 } },
     // the chance one building drops a level
     wreckChance(type, sev) { return TYPES[type].wrecks ? Math.min(0.7, 0.2 + sev * 0.6) : 0; },
 

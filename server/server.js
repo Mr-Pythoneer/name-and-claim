@@ -141,7 +141,8 @@ const guardOf = (p) => { const c = guardCap(p); return !c ? 0 : warOn() ? Math.m
 const capitalOf = (k) => { const p = W.players[W.owner[k]]; return p && p.home === k ? p : null; };
 const guardAt = (k) => guardOf(capitalOf(k)); // the guard fighting for country k (0 unless it's someone's capital)
 // losing your capital: morale and happiness crash, and far-off unhappy land breaks away
-function capitalFell(d, lost, now) {
+function capitalFell(d, lost, now, by) {
+  scene("capitalFalls", { to: d.id, k: lost, name: COUNTRIES[lost].name, by: by ? by.name : "", byId: by ? by.id : null });
   const hops = hopsFrom(lost), left = landsOf(d.id);
   d.morale = E.clampMorale(d.morale + E.capitalFallMorale);
   let gone = 0;
@@ -330,32 +331,35 @@ function freeLands(pid) {
   delete W.charted[pid];
 }
 function freshStart(p) {
-  Object.assign(p, { gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0, wonderRun: null, wonderCd: {}, libClock: 0 });
+  Object.assign(p, { gold: R.startGold, troops: R.startTroops, supplies: E.startSupplies, morale: E.moraleStart, hints: 1, hintClock: 0, home: null, shieldUntil: 0, wonderRun: null, wonderCd: {}, libClock: 0, crossed: {} });
   for (const k in misses) if (k.startsWith(p.id + ":")) delete misses[k];
   for (const k in cooldown) if (k.startsWith(p.id + ":")) delete cooldown[k];
 }
 
 // the end of a simulation: rank everyone, wipe the map, start the next one
-// opt.cause "void": opt.by finished the secret research, got away on the void ship and wins alone
+// opt.cause "void" / "moon": opt.by finished a secret research (the void ship, Moonshot) and wins alone;
+// "contact": First Contact went badly and the world fell, so nobody wins
 function endSimulation(now, opt = {}) {
   const top = Object.values(W.players)
     .map((p) => ({ id: p.id, name: p.name, color: p.color, lands: landsOf(p.id).length }))
     .filter((r) => r.lands > 0)
     .sort((a, b) => b.lands - a.lands)
     .slice(0, 8);
-  const by = opt.cause === "void" && opt.by ? { id: opt.by.id, name: opt.by.name, color: opt.by.color } : null;
-  const best = by ? [by] : top.filter((r) => r.lands === top[0].lands); // a tie shares the win; the void ship's passenger wins alone
+  const cause = opt.cause || null;
+  const by = (cause === "void" || cause === "moon") && opt.by ? { id: opt.by.id, name: opt.by.name, color: opt.by.color } : null;
+  const best = by ? [by] : cause === "contact" ? [] : top.filter((r) => r.lands === top[0].lands); // a tie shares the win; a secret's winner wins alone
   for (const r of best) if (W.players[r.id]) W.players[r.id].wins = (W.players[r.id].wins || 0) + 1;
   const allies = Object.values(W.alliances).map((a) => ({ name: a.name, lands: allianceLands(a), size: a.members.length }))
     .filter((a) => a.lands > 0).sort((a, b) => b.lands - a.lands).slice(0, 3);
-  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies, ...(by ? { cause: "void", by } : {}) };
-  W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0, ...(by ? { cause: "void" } : {}) }].slice(-20);
+  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies, ...(cause ? { cause } : {}), ...(by ? { by } : {}) };
+  W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0, ...(cause ? { cause } : {}) }].slice(-20);
   if (W.replay) { replayNames(W.replay); W.lastReplay = { ...W.replay, t1: now }; }
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
   W.owner = {}; landsCache = null; W.garrison = {}; W.fac = {}; W.charted = {}; W.sieges = {}; W.changed = {}; W.doom = null; W.doomHold = false; W.nuked = {};
   W.wonders = {}; // every wonder can be built again
   W.disasters = null; // no damage carries over, and nothing strikes in the first 2 minutes
+  W.events = null; // asteroids, the sea creature and First Contact start their clocks again
   for (const p of Object.values(W.players)) p.tech = null; // research starts over each simulation
   W.spies = null; // and so do spy rings
   W.armies = {}; W.battles = {}; W.clashes = {}; W.guard = {};
@@ -368,7 +372,9 @@ function endSimulation(now, opt = {}) {
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
   const names = best.map((r) => r.name);
-  if (by) log(`Simulation ${String(W.sim).padStart(2, "0")} ended: a void ship took ${by.name} away, and the world was destroyed.`);
+  if (by && cause === "void") log(`Simulation ${String(W.sim).padStart(2, "0")} ended: a void ship took ${by.name} away, and the world was destroyed.`);
+  else if (by) log(`Simulation ${String(W.sim).padStart(2, "0")} ended: ${by.name} put a flag on the moon and won.`);
+  else if (cause === "contact") log(`Simulation ${String(W.sim).padStart(2, "0")} ended: the ships won and the world fell. Nobody wins this one.`);
   else log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
     (!names.length ? "" : names.length === 1 ? ` ${names[0]} held the most land (${top[0].lands}).` : ` ${names.slice(0, -1).join(", ")} and ${names.at(-1)} tied with ${top[0].lands}.`));
   W.sim++;
@@ -614,6 +620,8 @@ function occPublic() {
 // false when it has to wait at the border for someone else's battle there to end
 function arrive(a, t) {
   const k = a.to, o = W.owner[k], b = W.battles[k];
+  const sailor = a.via === "sea" && a.water && WATERS[a.water] && !a.back && !a.retreat && W.players[a.owner];
+  if (sailor && !(sailor.crossed = sailor.crossed || {})[a.water]) { sailor.crossed[a.water] = true; scene("crossing", { to: sailor.id, water: a.water, n: Math.round(a.n) }); } // their first army over this water
   if (a.back && o !== a.owner && !allied(a.owner, o) && !(b && b.def === a.owner)) { retreat(a.owner, a.n, a.to); return true; } // home was lost while they were away
   if (b) {
     if (a.owner === b.att) { b.a += a.n; b.aStart += a.n; return true; }
@@ -675,7 +683,8 @@ function battleWon(b, now) {
   bumpMorale(a, "siegeWon"); bumpMorale(d, "lost");
   if (W.fac[k]) delete W.fac[k].fort; // the walls don't change sides
   a.stats.taken++;
-  if (d.home === k) capitalFell(d, k, now);
+  if (d.home !== k && b.broke !== "d" && (b.dStart || 0) >= 30) scene("lastStand", { to: d.id, held: false, left: 0, start: Math.round(b.dStart) }); // fought to the last man
+  if (d.home === k) capitalFell(d, k, now, a);
   log(`${a.name} won a battle and took a country from ${d.name}.`);
   if (left > 0) defendersBack(d, k, left);
   if (!landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
@@ -688,6 +697,7 @@ function battleLost(b) {
   if (d) {
     bumpMorale(d, "defended");
     d.stats.defended++;
+    if ((b.dStart || 0) >= 20 && b.d <= Math.max(3, b.dStart * 0.1)) scene("lastStand", { to: d.id, held: true, left: Math.max(1, Math.round(b.d)), start: Math.round(b.dStart) }); // held by a handful
     if (a) log(`${d.name} held off an attack by ${a.name}.`);
   }
   if (left > 0 && a) attackersBack(a, b, left);
@@ -770,6 +780,9 @@ const NUKED_MSG = "That country was nuked. Nobody can live there now.";
 const techOf = (p) => p.tech || (p.tech = { lv: {}, busy: null, strikeAt: 0, nukeAt: 0, run: null });
 const techView = (p) => { const t = techOf(p); return { lv: t.lv, busy: t.busy, strikeAt: t.strikeAt, nukeAt: t.nukeAt, run: t.run }; };
 const levelName = (key, l) => `${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${l}` : ""}`;
+// the secrets this player has open: void (every country gold in their Atlas, which only the page can check) and
+// moon (every country of one continent held; a nuked country counts as held)
+const secretsOf = (p, allGold) => ({ void: !!allGold, moon: !!TECH.continentHeld(Object.keys(COUNTRIES), (k) => COUNTRIES[k].region, (k) => W.owner[k] === p.id || !!W.nuked[k]) });
 function startResearch(p, key, allGold) {
   if (!warOn()) return { ok: false, msg: "Research only happens in World War." };
   const T = techOf(p), t = TECH.get(key);
@@ -777,7 +790,7 @@ function startResearch(p, key, allGold) {
   const home = p.home;
   if (!home || W.owner[home] !== p.id) return { ok: false, msg: "You need to hold your capital." };
   if (T.busy) return { ok: false, msg: `Already researching ${TECH.get(T.busy.key).name}.` };
-  const why = TECH.blocked(T.lv, key, allGold); // allGold: every country gold in the player's Atlas (the page checks it)
+  const why = TECH.blocked(T.lv, key, secretsOf(p, allGold)); // allGold: every country gold in the player's Atlas (the page checks it)
   if (why) return { ok: false, msg: why };
   if (W.battles[home]) return { ok: false, msg: "Not while your capital is fighting." };
   const l = T.lv[key] || 0, c = TECH.costOf(key, l);
@@ -802,6 +815,7 @@ function techTick() {
       T.lv[key] = l; T.busy = null; changed = true;
       if (key === "nuke") log(`${p.name} has built a nuclear bomb.`);
       if (key === "void") { endSimulation(now, { cause: "void", by: p }); return true; } // the void ship: the world ends
+      if (key === "moon") { endSimulation(now, { cause: "moon", by: p }); return true; } // a flag on the moon: they win
     }
     if (T.run && now > T.run.until) { T.run = null; changed = true; }
   }
@@ -1333,6 +1347,7 @@ function disStrike(p, k, type, sev) {
     }
   }
   W.changed[k] = Date.now();
+  if (DIS_SCENES.includes(type)) scene("disaster", { to: p.id, type, k }); // the struck country's owner sees the storm (the page never names it)
   log(`${DIS.get(type).a} hit ${p.name}'s land.`);
   broadcastSoon();
   return r;
@@ -1384,6 +1399,126 @@ function disName(p, k, answer) {
   return { ok: true, msg: `${COUNTRIES[k].name}: ${late ? "help can go out now" : "named in time"}. Repair it from its panel, or let the damage fade.`, grade: graded(k, res) };
 }
 const disCost = (k, r) => DIS.cost(r, D.COUNTRY_AREA[k]);
+
+// ---------- cutscene cues (src/cinema-*.js) ----------
+// W.scenes: the last few { id, kind, at, to?, ...args }. Each page plays the new ones meant for it (to: one player's
+// id; everyone when it's missing), once. A page that opens later doesn't replay old ones.
+const DIS_SCENES = ["hurricane", "typhoon", "cyclone", "volcano", "tsunami"];
+function scene(kind, args = {}) {
+  W.sceneId = (W.sceneId || 0) + 1;
+  W.scenes = [...(W.scenes || []), { id: W.sceneId, kind, at: Date.now(), ...args }].slice(-12);
+  broadcastSoon();
+}
+
+// ---------- asteroids, the sea creature and First Contact (World War) ----------
+// W.events = { asteroid: calSecs when the next can come, creature: { due, on: water or null, until }, contact }.
+// Times are calendar seconds (calSecs), so they wait while the host has paused the world. Asteroid and creature
+// rules are in src/data/disasters.js; all three are off with "events off" (admin).
+const evW = () => W.events || (W.events = {});
+function asteroidTick(dt) {
+  const X = evW();
+  if (X.asteroid === undefined) X.asteroid = calSecs() + DIS.asteroid.firstSecs();
+  if (calSecs() < X.asteroid || Math.random() >= DIS.asteroid.perSec() * dt) return;
+  asteroidFall();
+}
+// anyone's Planetary Defense shoots it down; otherwise 1 to 3 countries anywhere are struck ("impact" disasters on held land)
+function asteroidFall() {
+  const X = evW();
+  X.asteroid = calSecs() + DIS.asteroid.gapSecs();
+  const guard = Object.values(W.players).find((p) => p.tech && p.tech.lv.defense && landsOf(p.id).length);
+  if (guard) { log(`An asteroid was heading for Earth. ${guard.name}'s Planetary Defense shot it down.`); scene("asteroid", { intercepted: true }); return "shot down"; }
+  const sites = DIS.asteroid.sites(Object.keys(COUNTRIES).filter((k) => !W.nuked[k] && !W.battles[k]));
+  for (const k of sites) {
+    const p = W.players[W.owner[k]];
+    if (p) disStrike(p, k, "impact");
+    else W.garrison[k] = Math.floor((W.garrison[k] ?? neutralOf(k)) * 0.5); // free land refills slowly (techTick)
+  }
+  log(`An asteroid hit Earth. ${sites.length === 1 ? "One country was" : `${sites.length} countries were`} struck. Planetary Defense research stops the next one.`);
+  scene("asteroid", { intercepted: false, keys: sites });
+  return sites.map((k) => COUNTRIES[k].name).join(", ");
+}
+// the sea creature: up in one water at a time; the held coasts around it bleed troops until someone names the water
+const creatureCoasts = (w) => WATERS[w].coasts.filter((k) => W.players[W.owner[k]] && !W.battles[k]);
+function creatureTick(dt) {
+  const X = evW(), C = X.creature || (X.creature = { due: calSecs() + DIS.creature.firstSecs(), on: null });
+  if (C.on) {
+    for (const k of creatureCoasts(C.on)) W.garrison[k] = (W.garrison[k] || 0) * (1 - DIS.creature.bleed * dt);
+    if (calSecs() >= C.until) creatureSmash();
+    return;
+  }
+  if (calSecs() < C.due || Math.random() >= DIS.creature.perSec() * dt) return;
+  creatureRise();
+}
+// in w, or in a water with an online player's land on its coast
+function creatureRise(w) {
+  const X = evW(), C = X.creature || (X.creature = { on: null });
+  if (C.on) return null;
+  const pool = Object.keys(WATERS).filter((x) => creatureCoasts(x).some((k) => online(W.owner[k])));
+  w = w || pool[Math.floor(Math.random() * pool.length)];
+  if (!w) return null;
+  Object.assign(C, { on: w, until: calSecs() + DIS.creature.secs, due: calSecs() + DIS.creature.gapSecs() });
+  log("Something huge rose out of the sea and is wrecking its coasts. Name the water it's in to drive it back.");
+  scene("creature", {});
+  return w;
+}
+function creatureSmash() {
+  const C = evW().creature, w = C.on;
+  for (const k of creatureCoasts(w)) {
+    W.garrison[k] = Math.floor((W.garrison[k] || 0) * (1 - DIS.creature.smash));
+    const built = Object.keys(W.fac[k] || {}).filter((t) => lvOf(k, t) > 0);
+    const t = built.includes("port") ? "port" : built.length ? built[Math.floor(Math.random() * built.length)] : null;
+    if (t) { const l = lvOf(k, t) - 1; W.fac[k] = { ...W.fac[k], [t]: l }; if (!l) delete W.fac[k][t]; }
+  }
+  C.on = null;
+  log(`Nobody named the water in time. The creature smashed the coasts of the ${WATERS[w].name} and sank again.`);
+  broadcastSoon();
+}
+// First Contact: once a simulation at most, from game year 2, when at least 2 players with capitals are online.
+// A ship hovers over every online player's capital and drains its garrison. Anyone fires on any ship by naming the
+// country under it (CONTACT.hit off its hp; a short reload). All down: they leave and every player gets a reward.
+// Still up after CONTACT.months: they leave if at least half went down; if not, the world falls and the
+// simulation ends with no winner.
+const CONTACT = { hp: 60, hit: 20, months: 3, drain: 0.004, cdMs: 2500, wrongCdMs: 4000, reward: { gold: 250, supplies: 60 },
+  first: () => 12 * DIS.month(), perSec: () => 1 / (8 * DIS.month()) };
+function contactTick(dt) {
+  const K = evW().contact;
+  if (K && K.on) {
+    const ships = Object.values(K.ships);
+    for (const s of ships) if (s.hp > 0 && W.owner[s.k] === s.owner && !W.battles[s.k]) W.garrison[s.k] = (W.garrison[s.k] || 0) * (1 - CONTACT.drain * dt);
+    const up = ships.filter((s) => s.hp > 0).length;
+    if (!up) contactEnd(true);
+    else if (calSecs() >= K.until) contactEnd(up <= ships.length / 2);
+    return;
+  }
+  if (K || calSecs() < CONTACT.first() || Math.random() >= CONTACT.perSec() * dt) return; // K: it already came this simulation
+  contactStart(2);
+}
+function contactStart(min = 1) {
+  const X = evW();
+  if (X.contact && X.contact.on) return null;
+  const homes = Object.values(W.players).filter((p) => online(p.id) && p.home && W.owner[p.home] === p.id);
+  if (homes.length < min) return null;
+  X.contact = { on: true, until: calSecs() + CONTACT.months * DIS.month(), ships: Object.fromEntries(homes.map((p) => [p.home, { k: p.home, owner: p.id, hp: CONTACT.hp }])) };
+  log(`First contact: ships are hovering over ${homes.length} capitals and draining them. Name the country under a ship to fire on it. Hold them off together.`);
+  scene("contact", { keys: homes.map((p) => p.home) });
+  return homes.length;
+}
+function contactEnd(won) {
+  const K = evW().contact;
+  K.on = false; K.won = won;
+  if (!won) return endSimulation(Date.now(), { cause: "contact" }); // the page plays the ending from lastEnd
+  const rw = CONTACT.reward;
+  for (const p of Object.values(W.players)) if (landsOf(p.id).length) { p.gold = Math.min(R.goldCap, p.gold + rw.gold); p.supplies = Math.min(E.supplyCap, p.supplies + rw.supplies); }
+  log(`The ships are leaving. The capitals held. Every empire gets ${rw.gold} gold and ${rw.supplies} supplies.`);
+  scene("contactEnd", { won: true });
+}
+const eventsPublic = () => {
+  const X = W.events || {}, C = X.creature, K = X.contact;
+  return {
+    creature: C && C.on ? { water: C.on, until: C.until } : null,
+    contact: K && K.on ? { until: K.until, hp: CONTACT.hp, ships: Object.values(K.ships).map((s) => ({ k: s.k, hp: s.hp })) } : null,
+  };
+};
 // where a repair's soldiers come from: the country itself, then the capital's troops above what it needs
 function disTroops(p, k, n) {
   const here = Math.floor(W.garrison[k] || 0);
@@ -1462,6 +1597,36 @@ const moves = {
   wonderName(p, { answer }) { return wonderName(p, answer); },
   wonderStop(p) { return p.wonderRun ? wonderFailed(p, "You gave up. ") : { ok: false, msg: "No wonder is under way." }; },
   disasterName(p, { country, answer }) { return disName(p, country, answer); },
+  // the sea creature: name the water it's in
+  creature(p, { answer }) {
+    const C = (W.events || {}).creature;
+    if (!C || !C.on) return { ok: false, msg: "The creature is gone." };
+    if (Date.now() < (p.creatureCd || 0)) return { ok: false, msg: "Wait a moment before you try again." };
+    const w = C.on, res = Answer.check(INDEX, answer, w);
+    if (!res.ok) { p.creatureCd = Date.now() + 2000; return { ok: false, msg: "That's not the water it's in.", grade: graded(w, res) }; }
+    C.on = null;
+    const rw = DIS.creature.reward;
+    p.gold = Math.min(R.goldCap, p.gold + rw.gold); p.supplies = Math.min(E.supplyCap, p.supplies + rw.supplies);
+    bumpMorale(p, "defended");
+    log(`${p.name} named the water and drove the creature back.`);
+    scene("creatureEnd", { by: p.name, byId: p.id });
+    return { ok: true, msg: `${WATERS[w].name}: named. The creature sank back. +${rw.gold} gold, +${rw.supplies} supplies.`, grade: graded(w, res) };
+  },
+  // First Contact: fire on the ship over a country by naming it
+  fire(p, { country, answer }) {
+    const K = (W.events || {}).contact;
+    if (!K || !K.on) return { ok: false, msg: "There are no ships." };
+    const s = K.ships[country];
+    if (!s || s.hp <= 0) return { ok: false, msg: "No ship over that country." };
+    if (Date.now() < (p.fireCd || 0)) return { ok: false, msg: "Reloading." };
+    const res = Answer.check(INDEX, answer, country);
+    if (!res.ok) { p.fireCd = Date.now() + CONTACT.wrongCdMs; return { ok: false, msg: "Wrong name: the shot missed.", grade: graded(country, res) }; }
+    p.fireCd = Date.now() + CONTACT.cdMs;
+    s.hp = Math.max(0, s.hp - CONTACT.hit);
+    if (!s.hp) log(`${p.name} brought down a ship.`);
+    broadcastSoon();
+    return { ok: true, msg: s.hp ? `Hit. That ship has ${s.hp} of ${CONTACT.hp} left.` : "Hit. That ship is going down.", grade: graded(country, res) };
+  },
   disasterRepair(p, { country }) { return disRepair(p, country); },
 
   claim(p, { country, answer }) {
@@ -2097,6 +2262,7 @@ setInterval(() => {
   }
   wonderTick(now);
   if (warOn()) disTick(dt); else if (W.disasters) W.disasters = null; // natural disasters are a World War rule
+  if (warOn() && !W.admin.noEvents) { asteroidTick(dt); creatureTick(dt); contactTick(dt); } // the rare events
   for (const s of Object.values(W.sieges)) {
     if (now < s.ends) continue;
     delete W.sieges[s.country];
@@ -2110,7 +2276,7 @@ setInterval(() => {
     if (W.fac[s.country]) delete W.fac[s.country].fort; // the walls don't change sides
     W.changed[s.country] = now;
     if (a) a.stats.taken++;
-    if (d && d.home === s.country) capitalFell(d, s.country, now);
+    if (d && d.home === s.country) capitalFell(d, s.country, now, a);
     if (a && d) log(`${a.name} took a country from ${d.name}.`);
     if (d && !landsOf(d.id).length) { log(`${d.name}'s empire has fallen.`); d.home = null; }
   }
@@ -2214,6 +2380,7 @@ function publicState() {
     wonders: Object.fromEntries(Object.entries(W.wonders || {}).map(([key, w]) => [key, w.gone ? { gone: true } : { at: w.at }])),
     wonderBusy: WONDERS.list.filter((w) => wonderBusy(w.key)).map((w) => w.key), // challenges under way
     disasters: disPublic(), // struck countries, for the map marks (never named: the marks are only places)
+    events: eventsPublic(), scenes: W.scenes || [], // the sea creature, First Contact, and cutscene cues
     costs: Object.fromEntries(Object.keys(W.owner).map((k) => [k, fg(attackCost(k))])), // it counts the garrison
     guards: Object.fromEntries(Object.values(W.players).filter((q) => guardCap(q)).map((q) => [q.home, [Math.floor(guardOf(q)), guardCap(q)]])), // capital -> [guard now, full size]
     rules: { siegeMs: R.siegeMs, siegeMin: R.siegeMin, siegeMax: R.siegeMax, recaptureMs: R.recaptureMs, shieldMs: R.shieldMs, endWarnMs: R.endWarnMs },
@@ -2456,6 +2623,10 @@ const HELP = `
   rebels on|off                 turn revolts and rebellions on or off (off also calms the ones going now)
   disasters on|off              natural disasters in World War (on by default; off also clears the damage)
   disaster <name> <country> <type>   strike one of a player's countries now (type: earthquake, typhoon, flood...)
+  events on|off                 asteroids, the sea creature and First Contact in World War (on by default)
+  asteroid                      an asteroid now (shot down if anyone has Planetary Defense)
+  creature [water]              the sea creature rises now (in a water with an online player's coast, or that one)
+  contact                       First Contact now: ships over every online player's capital
   income <multiplier>           scale everyone's gold and troop income, 0 to 5 (1 is normal)
   fatigue on|off|<multiplier>   how fast armies tire from taking land, 0 to 5 (1 is normal, off = never)
   rest <name>                   make one player's army fresh again
@@ -2644,6 +2815,30 @@ const admin = {
     W.admin.peaceUntil = m ? Date.now() + m * 60e3 : 0;
     log(m ? `The host called a peace: no attacks for ${m} min.` : "The peace is over. Attacks are allowed again.");
     return m ? `  Peace for ${m} min. Sieges already going still finish.` : "  Peace ended.";
+  },
+  events(arg) {
+    if (arg !== "on" && arg !== "off") return `  Events are ${W.admin.noEvents ? "off" : "on"}. Usage: events on|off`;
+    W.admin.noEvents = arg === "off";
+    if (W.admin.noEvents && W.events) { if (W.events.creature) W.events.creature.on = null; if (W.events.contact && W.events.contact.on) W.events.contact.on = false; }
+    return `  Asteroids, the sea creature and First Contact are ${arg}.`;
+  },
+  asteroid() {
+    if (!warOn()) return "  Only in World War.";
+    const r = asteroidFall();
+    return r === "shot down" ? "  An asteroid came and was shot down." : `  An asteroid hit: ${r}.`;
+  },
+  creature(...words) {
+    if (!warOn()) return "  Only in World War.";
+    const q = words.join(" ").toLowerCase().trim();
+    const w = q ? Object.keys(WATERS).find((x) => x === q || WATERS[x].name.toLowerCase() === q || WATERS[x].name.toLowerCase().startsWith(q)) : null;
+    if (q && !w) return `  No water called "${q}".`;
+    const r = creatureRise(w);
+    return r ? `  The creature rose in the ${WATERS[r].name}.` : "  It's already up, or no online player has a coast.";
+  },
+  contact() {
+    if (!warOn()) return "  Only in World War.";
+    const n = contactStart(1);
+    return n ? `  First Contact: ${n} ${n === 1 ? "ship" : "ships"}.` : "  Already going, or no online player holds their capital.";
   },
   disasters(arg) {
     if (arg === "on" || arg === "off") {

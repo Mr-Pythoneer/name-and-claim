@@ -143,6 +143,8 @@
       pub = d.pub; me = d.me;
       nukeWatch();
       if (!voidNoted && war() && me && me.tech && !me.tech.lv.void && allGoldW()) { voidNoted = true; N.log("Every country is gold in your Atlas. Something new has appeared in your capital's research.", "ok"); }
+      if (!moonNoted && war() && me && me.tech && !me.tech.lv.moon && continentW()) { moonNoted = true; N.log("You hold a whole continent. Something new has appeared in your capital's research.", "ok"); }
+      sceneWatch();
       fogMerge();
       skew = Date.now() - pub.now;
       syncWar();
@@ -768,7 +770,7 @@
     if (r.ok && r.run) { sel = { type: "country", key: k }; render(); }
   }
   // ---- research in the capital, air strikes and the bomb (rules in src/data/tech.js, checked by the server) ----
-  let nukeCount = 0, voidNoted = false;
+  let nukeCount = 0, voidNoted = false, moonNoted = false;
   const nukedW = (k) => !!(pub && pub.nuked && pub.nuked.includes(k));
   const techLvW = () => (me && me.tech && me.tech.lv) || {};
   function handleGrade(g) {
@@ -777,6 +779,9 @@
   }
   // the secret research shows once every country on the map is gold in the Atlas (the server takes the page's word)
   const allGoldW = () => TECH.allGold(Object.keys(COUNTRIES), (k) => Mastery.level(k));
+  // and Moonshot once you hold every country of one continent (the server checks that itself)
+  const continentW = () => (pub ? TECH.continentHeld(Object.keys(COUNTRIES), (k) => COUNTRIES[k].region, (k) => mine(k) || (pub.nuked || []).includes(k)) : null);
+  const secretsW = () => ({ void: allGoldW(), moon: !!continentW() });
   function techHTMLW(home) {
     if (!me || !me.tech) return "";
     const T = me.tech, lv = T.lv, g = pub.garrison[home] || 0, p = myPlayer();
@@ -786,7 +791,7 @@
       h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calW() + left).label}</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from your capital, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
-    const gold = allGoldW();
+    const gold = secretsW();
     for (const t of TECH.list) {
       if (!TECH.shows(t, lv, T.busy, gold)) continue;
       const l = lv[t.key] || 0, blocked = TECH.blocked(lv, t.key, gold), c = TECH.costOf(t.key, l);
@@ -1122,6 +1127,7 @@
       closeUp(b.country);
       if (!sel || sel.type !== "country" || sel.key === b.country) sel = { type: "country", key: b.country };
     }
+    shipMarks();
     const A = $("#alert");
     const ab = myAttack();
     alertKey = null;
@@ -1180,6 +1186,29 @@
       $("#alert-kind").textContent = T.name;
       $("#alert-text").textContent = dn.tries ? "Wrong once. One more try to send help." : `${T.a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (dn.dueAt - now())) / (DIS.respondSecs * 1000)) + "%";
+    } else if (creatureW()) { // the sea creature: anyone can drive it back by naming its water
+      const cr = creatureW(), left = Math.max(0, cr.until - calW());
+      if (shownSiege !== "cr" + cr.water + cr.until) {
+        shownSiege = "cr" + cr.water + cr.until;
+        snd("raid");
+        map.ensureVisible(cr.water, true);
+        if (alarmOff) alarmOff();
+        alarmOff = map.alarm(N.placeXY(cr.water), "CREATURE", left * 1000 + 1500); alarmKey = cr.water;
+        if (!N.coarse) ui.input.focus();
+      }
+      countdown(now() + left * 1000);
+      A.hidden = false;
+      A.dataset.kind = "disaster";
+      $("#alert-kind").textContent = "Sea creature";
+      $("#alert-text").textContent = `Something huge is wrecking the coasts of the flashing water. Anyone can name the water to drive it back. ${Math.ceil(left)} s.`;
+      $("#alert-bar").style.width = Math.max(0, (100 * left) / DIS.creature.secs) + "%";
+    } else if (contactW()) { // First Contact: everyone fires on the ships by naming the countries under them
+      const K = contactW(), ships = K.ships, up = liveShips().length, left = Math.max(0, K.until - calW());
+      A.hidden = false;
+      A.dataset.kind = "siege";
+      $("#alert-kind").textContent = `First Contact: ${up} of ${ships.length} ${ships.length === 1 ? "ship" : "ships"} still up`;
+      $("#alert-text").textContent = `Name a country with a ship over it to fire. Bring down at least half before ${CAL.at(K.until).label} (${CAL.span(left)}), or the world falls.`;
+      $("#alert-bar").style.width = (100 * ships.reduce((a, x) => a + x.hp, 0)) / Math.max(1, ships.length * K.hp) + "%";
     } else if (inc) { // World War: an enemy army on its way to my land or an ally's
       if (shownSiege !== "i" + inc.to) {
         shownSiege = "i" + inc.to;
@@ -1599,6 +1628,71 @@
     render();
   });
 
+  // ---------- the sea creature and First Contact (World War; server/server.js, src/data/disasters.js) ----------
+  const creatureW = () => (war() && pub && pub.events && pub.events.creature) || null;
+  const contactW = () => (war() && pub && pub.events && pub.events.contact) || null;
+  const liveShips = () => (contactW() ? contactW().ships.filter((x) => x.hp > 0) : []);
+  // a typed name: the creature's water, or a country under a ship. While the creature is up and nothing is selected,
+  // any name goes to it (a wrong one counts as wrong). Returns false to let the usual handling take it.
+  async function eventSubmit(text) {
+    const cr = creatureW(), ships = liveShips();
+    if (!cr && !ships.length) return false;
+    if (cr && (Answer.check(N.INDEX, text, cr.water).ok || (!sel && !ships.length))) { handle(await move("creature", { answer: text }), cr.water); return true; }
+    const ship = ships.find((x) => Answer.check(N.INDEX, text, x.k).ok);
+    if (ship) {
+      const r = await move("fire", { country: ship.k, answer: text });
+      handle(r, ship.k, true);
+      if (r.ok) { snd("missile"); map.alarm(N.placeXY(ship.k), "HIT", 1600); }
+      return true;
+    }
+    if (!sel && ships.length) { snd("wrong"); feedback("That isn't a country with a ship over it.", "bad"); return true; }
+    return false;
+  }
+  // a mark over every ship still up
+  let shipOff = {};
+  function shipMarks() {
+    const up = new Set(liveShips().map((x) => x.k));
+    for (const k of Object.keys(shipOff)) if (!up.has(k)) { shipOff[k](); delete shipOff[k]; }
+    for (const k of up) if (!shipOff[k]) shipOff[k] = map.alarm(N.placeXY(k), "SHIP", 3600e3, { below: true });
+  }
+
+  // ---------- cutscene cues from the server (pub.scenes; src/cinema-*.js) ----------
+  // Each cue is played once, by the pages it's meant for (to: one player, or everyone). The first update after
+  // joining only notes what's there. They queue behind each other; a hidden tab drops them.
+  let sceneSeen = null, sceneQ = [];
+  const sceneShown = {}; // kind (and storm type) -> when it last played, for the ones that shouldn't repeat often
+  function sceneWatch() {
+    const list = pub.scenes || [], top = list.length ? list[list.length - 1].id : 0;
+    if (sceneSeen === null || top < sceneSeen) { sceneSeen = top; return; }
+    for (const c of list) if (c.id > sceneSeen && (!c.to || c.to === myId) && now() - c.at < 60e3) sceneQ.push(c);
+    sceneSeen = top;
+    scenePump();
+  }
+  function sceneRun(c) {
+    const C = window.Cinema, gap = (key, ms) => { if (Date.now() - (sceneShown[key] || -1e9) < ms) return false; sceneShown[key] = Date.now(); return true; };
+    const color = (id) => (player(id) || {}).color || "#8a8a8a";
+    switch (c.kind) {
+      case "capitalFalls": return () => C.capitalFalls({ name: c.name, by: c.byId === myId ? "you" : c.by || "the rebels", mine: color(myId), theirs: color(c.byId), map, keys: myLands(), capital: c.k });
+      case "lastStand": return gap("stand", 240e3) && (() => C.lastStand({ held: c.held, left: c.left, start: c.start }));
+      case "crossing": return N.WATERS[c.water] && (() => C.crossing({ waterName: N.WATERS[c.water].name, n: c.n }));
+      case "disaster": return gap("dis" + c.type, 480e3) && (() => C.disaster({ type: c.type, shape: map.shape(c.k) }));
+      case "asteroid": return () => { if (!c.intercepted) map.reset(); return C.asteroid({ intercepted: c.intercepted, map, keys: c.keys || [] }); };
+      case "creature": return () => C.creature({});
+      case "creatureEnd": return () => C.creatureEnd({ by: c.byId === myId ? "" : c.by });
+      case "contact": return () => { map.reset(); return C.contact({ map, keys: c.keys || [] }); };
+      case "contactEnd": return () => C.contactEnd({ won: c.won });
+    }
+    return null;
+  }
+  function scenePump() {
+    const C = window.Cinema;
+    if (!C || document.hidden) { sceneQ = []; return; }
+    while (sceneQ.length && !C.playing) {
+      const c = sceneQ.shift(), run = C[c.kind] ? sceneRun(c) : null;
+      if (run) { run().then(() => setTimeout(() => { if (pub) scenePump(); }, 300)); return; }
+    }
+  }
+
   // ---------- nuke strikes: everyone sees the cutscene (src/cinema.js) ----------
   // A country new in pub.nuked was just hit. The first update after joining only notes what's already gone. Someone
   // in the middle of a timed alert (a siege, a battle or revolt on their land, a disaster to name) isn't interrupted.
@@ -1619,12 +1713,15 @@
     markSeen(e.at);
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     myBattles = {}; myArmies = {}; pendingFrom = null;
-    nukedSeen = null;
+    nukedSeen = null; sceneQ = [];
     // nuclear war on the map first: missiles from everywhere, a cloud over every country (src/cinema.js). Or, when
     // someone finished the secret research, their void ship leaving as the world breaks apart
     if (window.Cinema && !document.hidden) {
       map.reset();
-      const scene = e.cause === "void" ? () => window.Cinema.voidship({ who: e.by && e.by.id !== myId ? e.by.name : "" }) : () => window.Cinema.war({ map, keys: map.countryKeys });
+      const who = e.by && e.by.id !== myId ? e.by.name : "";
+      const C = window.Cinema;
+      const scene = e.cause === "void" ? () => C.voidship({ who }) : e.cause === "moon" && C.moonshot ? () => C.moonshot({ who, color: (e.by && e.by.color) || "#e4572e" })
+        : e.cause === "contact" && C.contactEnd ? () => C.contactEnd({ won: false }) : () => C.war({ map, keys: map.countryKeys });
       setTimeout(() => scene().then(() => endScreen(e)), 500);
     } else endScreen(e);
   }
@@ -1635,11 +1732,13 @@
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
-      ...(e.cause === "void" ? ["CAUSE: WORLD DESTROYED", `ESCAPED ON A VOID SHIP: ${e.by ? e.by.name.toUpperCase() : "UNKNOWN"}${e.by && e.by.id === myId ? "   < YOU" : ""}`] : ["CAUSE: NUCLEAR EXCHANGE"]),
+      ...(e.cause === "void" ? ["CAUSE: WORLD DESTROYED", `ESCAPED ON A VOID SHIP: ${e.by ? e.by.name.toUpperCase() : "UNKNOWN"}${e.by && e.by.id === myId ? "   < YOU" : ""}`]
+        : e.cause === "moon" ? ["CAUSE: A FLAG ON THE MOON", `FIRST ON THE MOON: ${e.by ? e.by.name.toUpperCase() : "UNKNOWN"}${e.by && e.by.id === myId ? "   < YOU" : ""}`]
+          : e.cause === "contact" ? ["CAUSE: FIRST CONTACT", "THE SHIPS WON. NOBODY WINS THIS ONE"] : ["CAUSE: NUCLEAR EXCHANGE"]),
       `COUNTRIES CLAIMED: ${e.claimed} OF ${pub.total}`,
       "",
       "FINAL STANDINGS",
-      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${e.cause === "void" ? (e.by && r.id === e.by.id ? "  WIN" : "") : r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
+      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${e.cause === "void" || e.cause === "moon" ? (e.by && r.id === e.by.id ? "  WIN" : "") : e.cause === "contact" ? "" : r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
       ...((e.allies || []).length ? ["", "TOP ALLIANCES", ...e.allies.map((a, i) => `${String(i + 1).padStart(2)}. ${(a.name + " ").padEnd(18, ".")} ${String(a.lands).padStart(2)}`)] : []),
       "",
       `LOADING SIMULATION ${pad(e.sim + 1)}...`,
@@ -1925,6 +2024,7 @@
       feedback(r.msg, r.ok ? "ok" : "bad");
       return render();
     }
+    if (await eventSubmit(text)) return render();
     if (sel && sel.strike) {
       const k = sel.key;
       sel = { type: "country", key: k };

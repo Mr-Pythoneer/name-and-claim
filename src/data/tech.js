@@ -25,7 +25,28 @@
       // the Great Library doesn't shorten, and ends the game: solo, you win; in the shared world, the simulation ends.
       { key: "void", name: "Warhammer 40K", max: 1, secret: true, needs: {}, cost: { troops: 400, gold: 4000, supplies: 1200, months: 144 },
         desc: () => "Call a void ship to take you away. The world won't survive it leaving" },
+      // asteroids fall now and then in World War (src/data/disasters.js, ASTEROID): with this they're shot down in orbit.
+      // In the shared world one player having it protects everyone.
+      { key: "defense", name: "Planetary Defense", max: 1, needs: { airstrike: 1 }, cost: { troops: 120, gold: 900, supplies: 250, months: 8 },
+        desc: () => "Missiles that shoot down asteroids before they hit. Asteroids fall now and then" },
+      // secret: hidden until you hold every country of one continent on the map (one with at least CONTINENT_MIN
+      // countries). 3 game years, not shortened by the Great Library. Solo, you win; in the shared world the simulation
+      // ends with you as its only winner.
+      { key: "moon", name: "Moonshot", max: 1, secret: true, needs: {}, cost: { troops: 300, gold: 2500, supplies: 800, months: 36 },
+        desc: () => "Put your flag on the moon. Nobody can top that: it ends the game and you win" },
     ],
+    CONTINENT_MIN: 5,
+    // the continent (REGIONS key) of which you hold every country on the map, or null. keys: the map's countries;
+    // regionOf(k) -> region key; owns(k) -> yours
+    continentHeld(keys, regionOf, owns) {
+      const by = {};
+      for (const k of keys) (by[regionOf(k)] = by[regionOf(k)] || []).push(k);
+      for (const [r, ks] of Object.entries(by)) if (ks.length >= T.CONTINENT_MIN && ks.every(owns)) return r;
+      return null;
+    },
+    // open: which secrets are unlocked, { void: all gold in the Atlas, moon: a whole continent held }. A plain
+    // true/false is the old form, for the void project alone.
+    isOpen(t, open) { return !t.secret || (open && typeof open === "object" ? !!open[t.key] : t.key === "void" && !!open); },
     get(key) { return T.list.find((t) => t.key === key); },
     // what the next level costs: each level half as much again as the one before, and takes a quarter as long again.
     // secs is game seconds (months x CAL.secsPerMonth)
@@ -35,17 +56,17 @@
     },
     // how long a project takes in game seconds, given the Great Library's rule (WONDERS.researchSecs) and what you hold
     timeOf(key, level, researchSecs, held) { const c = T.costOf(key, level); return T.get(key).secret ? c.secs : researchSecs(c.secs, held); },
-    // shown in the panel: everything except a secret you haven't unlocked, started or finished
-    shows(t, lv, busy, allGold) { return !t.secret || allGold || (lv || {})[t.key] || (busy && busy.key === t.key); },
+    // shown in the panel: everything except a secret you haven't unlocked (open), started or finished
+    shows(t, lv, busy, open) { return T.isOpen(t, open) || (lv || {})[t.key] || (busy && busy.key === t.key); },
     // every country of the map (keys) is gold (level 3) in the Atlas (level: Mastery.level)
     allGold: (keys, level) => keys.length > 0 && keys.every((k) => level(k) >= 3),
     secsPerMonth: () => (window.CAL && window.CAL.secsPerMonth) || 180,
     // why it can't be researched yet (null when it can): prerequisites and top level only; costs are checked apart
-    blocked(lv, key, allGold) {
+    blocked(lv, key, open) {
       const t = T.get(key), l = (lv || {})[key] || 0;
       if (!t) return "Unknown research.";
       if (l >= t.max) return "Done.";
-      if (t.secret && !allGold) return "Unknown research.";
+      if (!T.isOpen(t, open)) return "Unknown research.";
       const miss = Object.entries(t.needs).filter(([k, n]) => ((lv || {})[k] || 0) < n);
       const words = miss.map(([k, n]) => `${T.get(k).name}${T.get(k).max > 1 ? " " + n : ""}`);
       return words.length ? `Needs ${words.length > 1 ? words.slice(0, -1).join(", ") + " and " + words[words.length - 1] : words[0]}.` : null;

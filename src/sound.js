@@ -211,5 +211,10 @@
     if (on) ctx();
     document.dispatchEvent(new CustomEvent("soundchange"));
   }
-  window.Sound = { play, set, toggle: () => set(!on), get on() { return on; }, get state() { return ac ? ac.state : "not started"; }, get unlocked() { return unlocked; }, names: Object.keys(SOUNDS) };
+  // more sounds from other files (the extra cutscenes): fn(t, k) schedules it at audio time t and returns its length.
+  // k = { ac, out, voice(type, t0, dur, peak, { lp }) -> frequency param, note(freq, t0, dur, peak, type), noise() -> 1 s buffer }
+  function define(name, fn) {
+    SOUNDS[name] = (t) => fn(t, { ac, out: master, voice, note, noise: noiseBuf });
+  }
+  window.Sound = { play, set, define, toggle: () => set(!on), get on() { return on; }, get state() { return ac ? ac.state : "not started"; }, get unlocked() { return unlocked; }, get names() { return Object.keys(SOUNDS); } };
 })();

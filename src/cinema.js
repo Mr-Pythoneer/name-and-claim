@@ -868,5 +868,8 @@
     }, { fadeOut: 0.8, from });
   }
 
-  window.Cinema = { strike, war, voidship, get playing() { return !!current; }, skip() { if (current) current.stop(); } };
+  // the pieces, for the scenes in the other cinema-*.js files
+  const kit = { play, chrome, cutIn, ease, easeIn, clamp01, lerp, mix, rgba, rng, snd, AMBER, bomberSide, bomberTop, bomb, puff, mushroom,
+    cloudSprites, voidShip, planetBits, planet, riftAt, starField, brackets, bigText };
+  window.Cinema = { kit, strike, war, voidship, get playing() { return !!current; }, skip() { if (current) current.stop(); } };
 })();

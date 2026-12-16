@@ -525,7 +525,7 @@
     if (raid) return `<b>Raid:</b> name this country to send the raiders (${PL.raid.gold} gold). Esc to cancel.`;
     if (spyRun && !event) return spyPrompt();
     if (!event && S.wonderRun) return wonderPrompt();
-    if (event) return `<b>${event.kind === "disaster" ? DIS.get(event.dis).name : event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}${event.kind === "disaster" ? " to send help" : ""}.`;
+    if (event) return `<b>${event.kind === "creature" ? "Sea creature" : event.kind === "disaster" ? DIS.get(event.dis).name : event.kind === "invasion" ? "Invasion" : event.kind === "storm" ? "Storm" : event.kind === "revolt" ? "Revolt" : "Unrest"}:</b> name the flashing ${event.type === "water" ? "body of water" : "country"}${event.kind === "disaster" ? " to send help" : ""}.`;
     if (fest) return `<b>Festival:</b> name this country to hold it (${festCost()} gold). Esc to cancel.`;
     if (bonus) return `<b>Bonus:</b> name one of the five Great Lakes (${S.lakes.length} of 5 found). Esc to stop.`;
     if (!S.started) return sel ? "Type this country's name to make it your homeland." : "Choose your homeland: click any lit country.";
@@ -947,16 +947,17 @@
   function startEvent(ev) {
     const D = DIFF[S.diff];
     // high morale gives your defenders more time against an invasion
-    const total = ev.kind === "disaster" ? DIS.respondSecs : ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
+    const total = ev.kind === "creature" ? DIS.creature.secs : ev.kind === "disaster" ? DIS.respondSecs : ev.kind === "invasion" ? (D.reviewTime + 3) / ECON.siegeMult(S.morale) : ev.kind === "revolt" ? ECON.revoltMs / 1000 : D.reviewTime;
     event = { ...ev, until: S.t + total, total, tries: 0 };
     sel = null; bonus = false; fest = null; moving = null;
     ui.input.value = "";
     const A = $("#alert");
     A.hidden = false;
     A.dataset.kind = ev.kind;
-    $("#alert-kind").textContent = ev.kind === "disaster" ? DIS.get(ev.dis).name : ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
+    $("#alert-kind").textContent = ev.kind === "creature" ? "Sea creature" : ev.kind === "disaster" ? DIS.get(ev.dis).name : ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
     $("#alert-text").textContent =
-      ev.kind === "disaster" ? `${DIS.get(ev.dis).a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`
+      ev.kind === "creature" ? `Something huge rose out of the water and is wrecking the coasts. Name the flashing water within ${DIS.creature.secs} s to drive it back.`
+      : ev.kind === "disaster" ? `${DIS.get(ev.dis).a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`
       : ev.kind === "invasion" ? "Name the flashing country to rally its defenders."
         : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
           : ev.kind === "revolt" ? "Name the flashing country before its people break away."
@@ -967,13 +968,15 @@
     paint(); updatePanel(); hud(true);
     feedback("", "info");
     focusInput();
+    if (ev.kind === "disaster") disScene(ev.dis, ev.key);
+    if (ev.kind === "creature") cine("creature", {}, false);
   }
   let alarmOff = null, lastTick = null;
   function showTrouble(ev) {
     if (ev.type === "country") { map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
     else map.ensureVisible(ev.key, true);
     if (alarmOff) alarmOff();
-    const label = ev.kind === "disaster" ? DIS.get(ev.dis).label : { invasion: "INVASION", revolt: "REVOLT", storm: "STORM" }[ev.kind] || "UNREST";
+    const label = ev.kind === "disaster" ? DIS.get(ev.dis).label : { invasion: "INVASION", revolt: "REVOLT", storm: "STORM", creature: "CREATURE" }[ev.kind] || "UNREST";
     alarmOff = map.alarm(placeXY(ev.key), label, 120e3);
   }
   function clearTrouble() { if (alarmOff) alarmOff(); alarmOff = null; }
@@ -998,6 +1001,7 @@
       Mastery.record(ev.key, true, ev.hinted);
       S.stats.right++;
       if (ev.kind === "invasion") { S.troops += 8; S.stats.defended++; addMorale("defended"); feedback(`Held ${theName(ev.key)}. The invasion broke. +8 troops.`, "ok"); }
+      else if (ev.kind === "creature") { creatureGone(); const R = DIS.creature.reward; S.gold += R.gold; S.supplies += R.supplies; feedback(`${theName(ev.key)}: named in time. The creature sank back. +${R.gold} gold, +${R.supplies} supplies.${res.typo ? " (Spelling: " + PLACES[ev.key].name + ")" : ""}`, "ok"); cine("creatureEnd", {}, false); }
       else if (ev.kind === "disaster") { disNamed(ev.key); feedback(`${PLACES[ev.key].name}: named in time. Repair it from its panel, or let the damage fade.${res.typo ? " (Spelling: " + PLACES[ev.key].name + ")" : ""}`, "ok"); }
       else if (ev.kind === "revolt") { S.happy[ev.key] = Math.max(happyOf(ev.key), ECON.revoltCalm); feedback(`${PLACES[ev.key].name}: the revolt is over. Happiness is back to ${Math.round(S.happy[ev.key])}.`, "ok"); }
       else { S.gold += 6; feedback(`${PLACES[ev.key].name}: order restored. +6 gold.`, "ok"); }
@@ -1013,6 +1017,7 @@
   }
   function failEvent(prefix = "") {
     if (event.kind === "disaster") return disTooSlow(prefix);
+    if (event.kind === "creature") return creatureSmash(prefix);
     snd("lost");
     const ev = event;
     const k = ev.key;
@@ -1032,6 +1037,7 @@
       if (ev.kind === "invasion") { S.owner[k] = ev.rival; note(k); addMorale("lost"); feedback(`${prefix}It was ${name}. ${rivalName(ev.rival)} took it.`, "bad"); }
       else { delete S.owner[k]; note(k); if (ev.kind === "revolt") addMorale("revoltLost"); feedback(`${prefix}It was ${name}. It broke away and is unclaimed again.`, "bad"); }
       S.stats.lost++;
+      capitalScene(k, ev.kind === "invasion" ? ev.rival : null);
       if (S.homeland === k) S.homeland = null;
     }
     endEvent();
@@ -1507,6 +1513,10 @@
   // an army at its destination: joins a garrison, joins a battle, starts one, or waits out someone else's
   function arrive(a) {
     const k = a.to, b = battleAt(k);
+    if (a.owner === "p" && a.via === "sea" && a.water && !a.retreat && WATERS[a.water] && !(S.crossed = S.crossed || {})[a.water]) {
+      S.crossed[a.water] = true; // your first army over this water: the landing scene, with the water's name
+      cine("crossing", { waterName: WATERS[a.water].name, n: Math.round(a.n) });
+    }
     if (a.retreat && S.owner[k] !== a.owner) { // where they fell back to was lost on the way: the nearest land they still hold
       const h = nearestOf(a.owner, k), hb = h && battleAt(h);
       if (hb && hb.def === a.owner) { hb.d += a.n; hb.dStart += a.n; } else if (h) S.gar[h] = garOf(h) + a.n;
@@ -1555,13 +1565,17 @@
     const k = b.country, prev = S.owner[k] || null;
     if (r === "att") {
       const fb = b.broke === "d" ? defendersBack(b) : ""; // the defenders broke: they fall back, surrender or scatter
-      S.gar[k] = b.a; if (b.g) S.guard[b.def] = 0; takeCountry(k, b.att, prev, fb); return;
+      const stand = prev === "p" && b.broke !== "d" && (b.dStart || 0) >= 30 && k !== S.homeland; // fought to the last man (the capital has its own scene)
+      S.gar[k] = b.a; if (b.g) S.guard[b.def] = 0; takeCountry(k, b.att, prev, fb);
+      if (stand && !S.over) standScene(false, 0, Math.round(b.dStart));
+      return;
     }
     const back = b.broke === "a" ? attackersBack(b) : 0; // the attackers broke: troops on their way home
     S.gar[k] = b.d - (b.g || 0);
     if (b.g) S.guard[b.def] = b.g; // the guard goes back to guarding
     if (prev === "p") {
       S.stats.defended++; addMorale("defended"); snd("held");
+      if ((b.dStart || 0) >= 20 && b.d <= Math.max(3, b.dStart * 0.1)) standScene(true, Math.max(1, Math.round(b.d)), Math.round(b.dStart));
       feedback(`Held ${theName(k)} against ${rivalName(b.att)}. ${Math.round(b.d)} defenders are left.${back ? " Their army broke and is falling back." : ""}`, "ok");
     } else if (b.att === "p") {
       snd("lost");
@@ -1587,6 +1601,7 @@
       delete S.fac[k]; delete S.happy[k];
       if (S.builds) delete S.builds[k]; // a construction there is lost with it
       S.stats.lost++; addMorale("lost"); snd("lost");
+      capitalScene(k, who);
       if (S.homeland === k) S.homeland = null;
       if (moving && moving.from === k) moving = null;
       map.ping(placeXY(k), COUNTRIES[k].name, "reveal", 4500);
@@ -1618,6 +1633,7 @@
       clashStarted(c);
     }
     planTick(dt); // supply lines, raids and plan bonuses (src/data/plans.js)
+    asteroidTick(dt); creatureTick(dt); if (S.over) return; // rare events (src/data/disasters.js)
     for (const c of S.clashes.slice()) {
       if (c.att === "p") c.aMorale = S.morale;
       if (c.def === "p") c.dMorale = S.morale;
@@ -1989,11 +2005,14 @@
   let nukeRun = null; // { k, n, until }: the launch codes being typed
   // the secret research shows once every country on this map is gold in the Atlas (src/data/tech.js)
   const allGold = () => TECH.allGold(Object.keys(COUNTRIES), (k) => Mastery.level(k));
+  // and Moonshot once you hold every country of one continent on this map
+  const continentHeld = () => TECH.continentHeld([...camp.countries], (k) => COUNTRIES[k].region, mine);
+  const secretsOpen = () => ({ void: allGold(), moon: !!continentHeld() });
   function researchWhyNot(key) {
     const T = S.tech, lvl = techLv()[key] || 0, c = TECH.costOf(key, lvl), home = S.homeland;
     if (!home || !mine(home)) return "You need to hold your capital.";
     if (T.busy) return `Already researching ${TECH.get(T.busy.key).name}.`;
-    const why = TECH.blocked(techLv(), key, allGold());
+    const why = TECH.blocked(techLv(), key, secretsOpen());
     if (why) return why;
     if (battleAt(home)) return "Not while your capital is fighting.";
     if (garOf(home) < c.troops + 1) return `Needs ${c.troops} troops in your capital (it has ${Math.floor(garOf(home))}). Move troops in.`;
@@ -2017,10 +2036,12 @@
   function techTick() {
     const T = S.tech;
     if (T && !S.voidSeen && allGold()) { S.voidSeen = true; log("Every country is gold in your Atlas. Something new has appeared in your capital's research.", "ok"); }
+    if (T && !S.moonSeen && continentHeld()) { S.moonSeen = true; log(`You hold all of ${REGION_NAME[continentHeld()]}. Something new has appeared in your capital's research.`, "ok"); }
     if (T && T.busy && S.t >= T.busy.until) {
       const key = T.busy.key, l = (T.lv[key] || 0) + 1;
       T.lv[key] = l; T.busy = null;
       if (key === "void") return voidEnding();
+      if (key === "moon") return moonEnding();
       snd("held");
       log(`Research done: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${l}` : ""}.`, "ok");
       feedback(`Research done: ${TECH.get(key).name}. ${TECH.get(key).desc(l)}.`, "ok");
@@ -2036,7 +2057,7 @@
       h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calSecs() + left).label}</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from this country, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
-    const gold = allGold();
+    const gold = secretsOpen();
     for (const t of TECH.list) {
       if (!TECH.shows(t, lv, T.busy, gold)) continue;
       const l = lv[t.key] || 0, top = l >= t.max, blocked = TECH.blocked(lv, t.key, gold), c = TECH.costOf(t.key, l);
@@ -2698,6 +2719,31 @@
   let warView = null, warShown = null, tickAt = performance.now();
   const warMarks = new Map(); // country -> { label, off }: INCOMING / BATTLE markers on your land
   const cssColor = (o) => getComputedStyle(document.body).getPropertyValue(o === "p" ? "--me" : "--" + o).trim() || null;
+  // the other cutscenes (src/cinema-*.js). optional: skipped while another is playing, and never in a hidden tab
+  function cine(name, args, optional = true) {
+    const C = window.Cinema;
+    if (!C || !C[name] || document.hidden || (optional && C.playing)) return Promise.resolve(false);
+    return C[name](args).then(() => true);
+  }
+  // your capital fell to `who`: the flags change over and the lights go down across your land
+  function capitalScene(k, who) {
+    if (k !== S.homeland) return;
+    cine("capitalFalls", { name: COUNTRIES[k].name, by: who ? rivalName(who) : "the rebels", mine: cssColor("p"), theirs: (who && cssColor(who)) || "#8a8a8a", map, keys: myLands().filter((x) => x !== k), capital: k }, false);
+  }
+  // a defence that fought to the last man (held with a handful left, or fell): at most one every 4 minutes
+  let standShown = -1e9;
+  function standScene(held, left, start) {
+    if (performance.now() - standShown < 240e3) return;
+    standShown = performance.now();
+    cine("lastStand", { held, left, start });
+  }
+  // a disaster's alert: a short scene for the big storms, eruptions and tsunamis, each kind at most every 8 minutes
+  const DIS_SCENES = ["hurricane", "typhoon", "cyclone", "volcano", "tsunami"], disShown = {};
+  function disScene(type, k) {
+    if (!DIS_SCENES.includes(type) || performance.now() - (disShown[type] || -1e9) < 480e3) return;
+    disShown[type] = performance.now();
+    cine("disaster", { type, shape: map.shape(k) });
+  }
   // the clock armies move on: game time, plus the real time since the last tick so they glide between ticks
   function warNow() {
     if (!S) return 0;
@@ -3163,12 +3209,83 @@
   }
 
 
+  // ---------- asteroids and the sea creature (World War; rules in src/data/disasters.js) ----------
+  // S.asteroid = { due }: game time the next one can come. Planetary Defense (src/data/tech.js) shoots it down;
+  // otherwise it hits 1 to 3 countries anywhere: an "impact" disaster on owned land (yours: name it to send help).
+  function asteroidTick(dt) {
+    const A = S.asteroid || (S.asteroid = { due: S.t + DIS.asteroid.firstSecs() });
+    if (S.t < A.due || event || Math.random() >= DIS.asteroid.perSec() * dt) return;
+    asteroidFall();
+  }
+  function asteroidFall() {
+    S.asteroid = { due: S.t + DIS.asteroid.gapSecs() };
+    if (techLv().defense) {
+      log("An asteroid was heading for Earth. Your Planetary Defense shot it down.", "ok");
+      cine("asteroid", { intercepted: true }, false);
+      return;
+    }
+    const sites = DIS.asteroid.sites([...camp.countries].filter((k) => !nukedAt(k) && !battleAt(k)));
+    log(`An asteroid hit Earth. ${sites.length === 1 ? "One country was" : `${sites.length} countries were`} struck.${S.tech && !techLv().defense ? " Planetary Defense research would stop the next one." : ""}`, "bad");
+    for (const k of sites) {
+      const o = S.owner[k];
+      if (o) disStrike(o, k, "impact");
+      else S.gar[k] = Math.floor(garOf(k) * 0.5);
+      map.ping(placeXY(k), "", "reveal", 3000);
+    }
+    cine("asteroid", { intercepted: false, map, keys: sites }, false);
+  }
+  // S.creature = { due, on: the water it's in or null }. While it's up, the coasts around it bleed troops.
+  const creatureCoasts = (w) => WATERS[w].coasts.filter((k) => camp.countries.has(k) && S.owner[k] && !battleAt(k));
+  function creatureTick(dt) {
+    const C = S.creature || (S.creature = { due: S.t + DIS.creature.firstSecs(), on: null });
+    if (C.on) {
+      if (!event || event.kind !== "creature") { if (!S.queue.some((q) => q.kind === "creature")) C.on = null; return; } // waiting in the queue: no harm yet
+      for (const k of creatureCoasts(C.on)) S.gar[k] = garOf(k) * (1 - DIS.creature.bleed * dt);
+      return;
+    }
+    if (S.t < C.due || event || Math.random() >= DIS.creature.perSec() * dt) return;
+    creatureRise();
+  }
+  function creatureRise() {
+    const C = S.creature || (S.creature = { on: null });
+    const ws = [...camp.waters].filter((w) => WATERS[w].coasts.some((c) => mine(c)));
+    if (!ws.length) return;
+    C.on = pick(ws); C.due = S.t + DIS.creature.gapSecs();
+    log("Something huge is moving under the sea.", "bad");
+    queueEvent({ kind: "creature", type: "water", key: C.on });
+  }
+  function creatureGone() { if (S.creature) S.creature.on = null; }
+  // not named in time: it smashes every coast on that water (troops, and a building a level down on yours) and sinks
+  function creatureSmash(prefix) {
+    const w = event.key;
+    snd("lost");
+    map.ping(placeXY(w), PLACES[w].name, "reveal", 4500);
+    let mineHit = 0;
+    for (const k of creatureCoasts(w)) {
+      S.gar[k] = Math.floor(garOf(k) * (1 - DIS.creature.smash));
+      if (mine(k)) {
+        mineHit++;
+        const built = Object.keys(facOf(k)).filter((t) => lvOf(k, t) > 0);
+        const t = built.includes("port") ? "port" : built.length ? pick(built) : null;
+        if (t) { const l = lvOf(k, t) - 1; S.fac[k] = { ...facOf(k), [t]: l }; if (!l) delete S.fac[k][t]; }
+      }
+    }
+    creatureGone();
+    feedback(`${prefix}It was ${theName(w)}. The creature smashed ${mineHit === 1 ? "one of your coasts" : `${mineHit} of your coasts`} and sank again.`, "bad");
+    endEvent();
+  }
+
   // ---------- win / lose ----------
   function checkWin() {
     if ([...camp.countries].every((k) => mine(k) || nukedAt(k)) && [...camp.waters].every((w) => S.charted[w])) {
       S.over = true;
       store.del(SAVE_KEY);
-      endScreen(true);
+      deselect(); updatePanel();
+      // the credits: every place you named rolls past while the map fills with your colour
+      const keys = [...camp.countries], names = [...keys.map((k) => COUNTRIES[k].name).sort(), ...[...camp.waters].map((w) => WATERS[w].name)];
+      const end = () => endScreen(true);
+      if (window.Cinema && window.Cinema.conquered && !document.hidden) { map.reset(); setTimeout(() => cine("conquered", { map, keys, names, color: cssColor("p"), title: "THE MAP IS YOURS" }, false).then(end), 400); }
+      else end();
     }
   }
   // the secret research is done: the void ship takes you away and the world ends (you win)
@@ -3181,6 +3298,16 @@
     if (window.Cinema && !document.hidden) { map.reset(); setTimeout(() => window.Cinema.voidship({}).then(end), 400); }
     else end();
   }
+  // the other secret: your flag on the moon (you win)
+  function moonEnding() {
+    S.over = true; S.moonEnd = true;
+    store.del(SAVE_KEY);
+    log("Your flag is on the moon.", "ok");
+    deselect(); updatePanel();
+    const end = () => endScreen("moon");
+    if (window.Cinema && window.Cinema.moonshot && !document.hidden) { map.reset(); setTimeout(() => window.Cinema.moonshot({ color: cssColor("p") }).then(end), 400); }
+    else end();
+  }
   function lose() {
     S.over = true;
     store.del(SAVE_KEY);
@@ -3188,7 +3315,7 @@
   }
   function endScreen(won) {
     const st = S.stats, total = st.right + st.wrong;
-    $("#end-title").textContent = won === "void" ? "A void ship took you away. The world is gone." : won ? `${CAMPAIGNS[S.campaign].name}: the map is yours` : "Your empire has fallen";
+    $("#end-title").textContent = won === "void" ? "A void ship took you away. The world is gone." : won === "moon" ? "Your flag is on the moon. You win." : won ? `${CAMPAIGNS[S.campaign].name}: the map is yours` : "Your empire has fallen";
     $("#end-body").innerHTML = `<dl class="endstats">
       <div><dt>Time</dt><dd>${mmss(S.t)}</dd></div>
       <div><dt>Names right</dt><dd>${total ? Math.round((100 * st.right) / total) : 0}%</dd></div>
@@ -3250,7 +3377,7 @@
     if (event) { if (S.t >= event.until) failEvent("Too slow. "); }
     else if (S.queue.length) {
       const ev = S.queue.shift();
-      const still = ev.type === "water" ? S.charted[ev.key] : ev.kind === "disaster" ? mine(ev.key) && disHidden(ev.key) : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
+      const still = ev.kind === "creature" ? S.creature && S.creature.on === ev.key : ev.type === "water" ? S.charted[ev.key] : ev.kind === "disaster" ? mine(ev.key) && disHidden(ev.key) : ev.kind === "revolt" ? mine(ev.key) && happyOf(ev.key) < ECON.revoltBelow : mine(ev.key);
       if (still) startEvent(ev);
     }
     spyTick();
@@ -3662,7 +3789,7 @@
   } else { toTitle(); window.Training && window.Training.offer(); }
 
   // test hook for automated checks (no effect on play)
-  window.__nc = { get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, get spy() { return spyRun; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
+  window.__nc = { asteroidFall: () => asteroidFall(), creatureRise: () => creatureRise(), get S() { return S; }, get sel() { return sel; }, get event() { return event; }, get fest() { return fest; }, get mode() { return mode; }, get spy() { return spyRun; }, PLACES, reach: (k) => S && reach(k), queueEvent: (ev) => queueEvent(ev), scheduleReview: () => scheduleReview(),
     // World War: the state, and ways to force things for testing
     get war() { return S && S.war ? { armies: S.armies, battles: S.battles, gar: S.gar, order, moving } : null; },
     garOf: (k) => garOf(k),

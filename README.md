@@ -151,6 +151,11 @@ It plays like a war simulation:
     up). When it finishes, a void ship comes through a rift, lifts you off the surface and jumps away as the world
     breaks apart (`Cinema.voidship`, about 17 s). Solo, that wins the campaign. In the shared world it ends the
     simulation for everyone, and the player who left wins it alone.
+  - Planetary Defense (needs Air Strikes; 8 months): shoots down asteroids (below). In the shared world one player
+    having it protects everyone.
+  - Moonshot, a second secret: it appears once you hold every country of one continent on the map (a continent with
+    at least 5 countries on it). 300 troops, 2500 gold, 800 supplies and 3 game years. When it finishes your flag goes
+    up on the moon (`Cinema.moonshot`): solo, you win; in the shared world the simulation ends and you win it alone.
 - No ceilings: countries keep training troops, and gold and supplies keep piling up. Airlifts still carry a few
   troops at a time.
 - Armies travel across the map and you can watch them: tanks over land, ships by sea, planes by air. The time comes
@@ -300,6 +305,34 @@ World War only (solo, and the shared world while the host has World War on). Cla
 
 Each country's hazards (written out for about 100 countries, from rules by region and climate for the rest) and the
 numbers are in `src/data/disasters.js`.
+
+### Asteroids, the sea creature and First Contact (World War)
+- **Asteroids**: from game year 2, one every 1.5 to 3 game years or so. Planetary Defense shoots it down in orbit.
+  If nobody has it, it hits 1 to 3 countries anywhere: half the garrison dies, buildings can lose a level, and on
+  your own land it's a disaster you name to send help.
+- **The sea creature**: rare, from game month 9. It rises out of a body of water next to your land and wrecks every
+  coast on it, bleeding their troops, until someone names the water (40 s). Named in time: +150 gold, +40 supplies.
+  Too slow: those coasts lose a third of their troops and a building (a Port first) and it sinks again by itself. In
+  the shared world anyone can name it, and it picks a water with an online player on the coast.
+- **First Contact** (shared world only, once a simulation at most, from game year 2 with at least 2 players online):
+  a ship hovers over every online player's capital and drains its garrison. Anyone fires on any ship by naming the
+  country under it (3 hits bring one down). All down: they leave and every empire gets 250 gold and 60 supplies. Still
+  up after 3 game months: they leave if at least half went down; if not, the world falls and the simulation ends
+  with nobody winning.
+- The host can trigger them (`asteroid`, `creature [water]`, `contact`) or turn all three off (`events off`).
+
+### Cutscenes
+Every cutscene is drawn live on a canvas (no files), skips on any key or click, and stops the solo clock while it
+plays: the nuke strike and nuclear war (`src/cinema.js`), the void ship, and in `src/cinema-*.js`:
+- your capital falls (the flags change over, then the lights dim across your land);
+- your first army over each ocean or sea (a radar plot, then landing craft on a beach, and the water's name);
+- a last stand: a defence held by a handful, or a country that fought to the last man (at most every 4 minutes);
+- a hurricane, typhoon or cyclone from a satellite, an eruption, or a tsunami, when one hits your land (never named:
+  you still have to name the country);
+- the asteroid (shot down, or hitting the map), the sea creature rising and being driven back, First Contact and
+  how it ends, the moon landing;
+- winning a solo campaign: the map fills with your colour while every place you named rolls past as credits.
+In the shared world the server sends each page the cues meant for it (`pub.scenes`), and a page plays each once.
 
 ### Occupation and encirclement (rules in `src/data/occupation.js`)
 World War only (solo, and the shared world while the host has World War on). Classic is unchanged.
@@ -524,6 +557,10 @@ Type these into the terminal where the server is running (`help` lists them):
 | `rebels on\|off` | turn revolts and rebellions on or off (off also calms the ones going on) |
 | `disasters on\|off` | natural disasters in World War (on by default; off also clears the damage) |
 | `disaster <name> <country> <type>` | strike one of a player's countries now (`earthquake`, `typhoon`, `flood`, `blizzard`...; `disaster` alone lists them) |
+| `events on\|off` | asteroids, the sea creature and First Contact in World War (on by default) |
+| `asteroid` | an asteroid now (shot down if anyone has Planetary Defense) |
+| `creature [water]` | the sea creature rises now, in that water or one with an online player's coast |
+| `contact` | First Contact now: a ship over every online player's capital |
 | `income <multiplier>` | scale everyone's gold and troop income, 0 to 5 (1 is normal) |
 | `war on\|off` | World War rules, the default (also `--war` / `--classic` when starting). On: everyone's troops move into their capitals and sieges are called off. Off: armies go home, battles end with the defenders holding, and Classic is kept in the save |
 | `date <month>` | World War: jump the calendar to the 1st of that month (`date january` brings the hard winter in the north). Armies already on the way keep their times |
