@@ -146,6 +146,11 @@ It plays like a war simulation:
     bomber, it flies out, crosses the target country (its outline, never its name), drops the bomb, and a wide shot
     of the mushroom cloud. In solo the clock stops while it plays. In the shared world everyone sees it, except a
     player in the middle of a timed alert (a siege, a battle on their land, a revolt or a disaster to name).
+  - A secret project, hidden until every country on the map is gold in your Atlas (the log says when it appears).
+    It costs 400 troops, 4000 gold and 1200 supplies and takes 12 game years (the Great Library doesn't speed it
+    up). When it finishes, a void ship comes through a rift, lifts you off the surface and jumps away as the world
+    breaks apart (`Cinema.voidship`, about 17 s). Solo, that wins the campaign. In the shared world it ends the
+    simulation for everyone, and the player who left wins it alone.
 - No ceilings: countries keep training troops, and gold and supplies keep piling up. Airlifts still carry a few
   troops at a time.
 - Armies travel across the map and you can watch them: tanks over land, ships by sea, planes by air. The time comes

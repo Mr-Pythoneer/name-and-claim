@@ -1987,11 +1987,13 @@
   const nukedAt = (k) => !!(S && S.nuked && S.nuked[k]);
   let strike = null;  // { k }: an air strike waiting for the target's name
   let nukeRun = null; // { k, n, until }: the launch codes being typed
+  // the secret research shows once every country on this map is gold in the Atlas (src/data/tech.js)
+  const allGold = () => TECH.allGold(Object.keys(COUNTRIES), (k) => Mastery.level(k));
   function researchWhyNot(key) {
     const T = S.tech, lvl = techLv()[key] || 0, c = TECH.costOf(key, lvl), home = S.homeland;
     if (!home || !mine(home)) return "You need to hold your capital.";
     if (T.busy) return `Already researching ${TECH.get(T.busy.key).name}.`;
-    const why = TECH.blocked(techLv(), key);
+    const why = TECH.blocked(techLv(), key, allGold());
     if (why) return why;
     if (battleAt(home)) return "Not while your capital is fighting.";
     if (garOf(home) < c.troops + 1) return `Needs ${c.troops} troops in your capital (it has ${Math.floor(garOf(home))}). Move troops in.`;
@@ -2005,7 +2007,7 @@
     const lvl = techLv()[key] || 0, c = TECH.costOf(key, lvl);
     S.gar[S.homeland] = garOf(S.homeland) - c.troops;
     S.gold -= c.gold; S.supplies -= c.supplies;
-    const secs = WD.researchSecs(c.secs, heldWonders());
+    const secs = TECH.timeOf(key, lvl, WD.researchSecs, heldWonders());
     S.tech.busy = { key, until: S.t + secs, secs };
     snd("claim");
     log(`Research started: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${lvl + 1}` : ""}.`);
@@ -2014,9 +2016,11 @@
   }
   function techTick() {
     const T = S.tech;
+    if (T && !S.voidSeen && allGold()) { S.voidSeen = true; log("Every country is gold in your Atlas. Something new has appeared in your capital's research.", "ok"); }
     if (T && T.busy && S.t >= T.busy.until) {
       const key = T.busy.key, l = (T.lv[key] || 0) + 1;
       T.lv[key] = l; T.busy = null;
+      if (key === "void") return voidEnding();
       snd("held");
       log(`Research done: ${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${l}` : ""}.`, "ok");
       feedback(`Research done: ${TECH.get(key).name}. ${TECH.get(key).desc(l)}.`, "ok");
@@ -2032,14 +2036,16 @@
       h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calSecs() + left).label}</span><i style="width:${100 - (100 * left) / (T.busy.secs || c.secs)}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from this country, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
+    const gold = allGold();
     for (const t of TECH.list) {
-      const l = lv[t.key] || 0, top = l >= t.max, blocked = TECH.blocked(lv, t.key), c = TECH.costOf(t.key, l);
+      if (!TECH.shows(t, lv, T.busy, gold)) continue;
+      const l = lv[t.key] || 0, top = l >= t.max, blocked = TECH.blocked(lv, t.key, gold), c = TECH.costOf(t.key, l);
       const tag = t.max > 1 ? ` <em>${l}/${t.max}</em>` : l ? " <em>Done</em>" : "";
       if (top) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const why = researchWhyNot(t.key);
-      h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${why ? "disabled" : ""} title="${why || ""}">` +
+      h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}${t.secret ? " big secret" : ""}" data-tech="${t.key}" ${why ? "disabled" : ""} title="${why || ""}">` +
         `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small>` +
-        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WD.researchSecs(c.secs, heldWonders()))}`}</span></button>`;
+        `<span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(TECH.timeOf(t.key, l, WD.researchSecs, heldWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${S.tech.strikeAt > S.t ? `reloading, ${Math.ceil(S.tech.strikeAt - S.t)} s` : "ready"}. Select a country to use it.</p>`;
@@ -3165,6 +3171,16 @@
       endScreen(true);
     }
   }
+  // the secret research is done: the void ship takes you away and the world ends (you win)
+  function voidEnding() {
+    S.over = true; S.voidEnd = true;
+    store.del(SAVE_KEY);
+    log("A void ship came for you. The world is gone.", "ok");
+    deselect(); updatePanel();
+    const end = () => endScreen("void");
+    if (window.Cinema && !document.hidden) { map.reset(); setTimeout(() => window.Cinema.voidship({}).then(end), 400); }
+    else end();
+  }
   function lose() {
     S.over = true;
     store.del(SAVE_KEY);
@@ -3172,7 +3188,7 @@
   }
   function endScreen(won) {
     const st = S.stats, total = st.right + st.wrong;
-    $("#end-title").textContent = won ? `${CAMPAIGNS[S.campaign].name}: the map is yours` : "Your empire has fallen";
+    $("#end-title").textContent = won === "void" ? "A void ship took you away. The world is gone." : won ? `${CAMPAIGNS[S.campaign].name}: the map is yours` : "Your empire has fallen";
     $("#end-body").innerHTML = `<dl class="endstats">
       <div><dt>Time</dt><dd>${mmss(S.t)}</dd></div>
       <div><dt>Names right</dt><dd>${total ? Math.round((100 * st.right) / total) : 0}%</dd></div>

@@ -336,18 +336,20 @@ function freshStart(p) {
 }
 
 // the end of a simulation: rank everyone, wipe the map, start the next one
-function endSimulation(now) {
+// opt.cause "void": opt.by finished the secret research, got away on the void ship and wins alone
+function endSimulation(now, opt = {}) {
   const top = Object.values(W.players)
     .map((p) => ({ id: p.id, name: p.name, color: p.color, lands: landsOf(p.id).length }))
     .filter((r) => r.lands > 0)
     .sort((a, b) => b.lands - a.lands)
     .slice(0, 8);
-  const best = top.filter((r) => r.lands === top[0].lands); // a tie shares the win
+  const by = opt.cause === "void" && opt.by ? { id: opt.by.id, name: opt.by.name, color: opt.by.color } : null;
+  const best = by ? [by] : top.filter((r) => r.lands === top[0].lands); // a tie shares the win; the void ship's passenger wins alone
   for (const r of best) if (W.players[r.id]) W.players[r.id].wins = (W.players[r.id].wins || 0) + 1;
   const allies = Object.values(W.alliances).map((a) => ({ name: a.name, lands: allianceLands(a), size: a.members.length }))
     .filter((a) => a.lands > 0).sort((a, b) => b.lands - a.lands).slice(0, 3);
-  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies };
-  W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0 }].slice(-20);
+  W.lastEnd = { sim: W.sim, at: now, claimed: Object.keys(W.owner).length, top, allies, ...(by ? { cause: "void", by } : {}) };
+  W.history = [...(W.history || []), { sim: W.sim, at: now, winners: best.map((r) => r.name), lands: top[0] ? top[0].lands : 0, ...(by ? { cause: "void" } : {}) }].slice(-20);
   if (W.replay) { replayNames(W.replay); W.lastReplay = { ...W.replay, t1: now }; }
   for (const p of Object.values(W.players)) { freshStart(p); p.stats = { claimed: 0, taken: 0, defended: 0 }; }
   for (const p of Object.values(W.players)) { p.fat = 0; p.restUntil = 0; } // a new simulation starts rested
@@ -366,7 +368,8 @@ function endSimulation(now) {
   W.happy = {}; W.revolts = {}; W.festCool = {}; W.revoltCool = {};
   W.log = [];
   const names = best.map((r) => r.name);
-  log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
+  if (by) log(`Simulation ${String(W.sim).padStart(2, "0")} ended: a void ship took ${by.name} away, and the world was destroyed.`);
+  else log(`Simulation ${String(W.sim).padStart(2, "0")} ended in nuclear war.` +
     (!names.length ? "" : names.length === 1 ? ` ${names[0]} held the most land (${top[0].lands}).` : ` ${names.slice(0, -1).join(", ")} and ${names.at(-1)} tied with ${top[0].lands}.`));
   W.sim++;
   W.replay = newReplay(now);
@@ -767,14 +770,14 @@ const NUKED_MSG = "That country was nuked. Nobody can live there now.";
 const techOf = (p) => p.tech || (p.tech = { lv: {}, busy: null, strikeAt: 0, nukeAt: 0, run: null });
 const techView = (p) => { const t = techOf(p); return { lv: t.lv, busy: t.busy, strikeAt: t.strikeAt, nukeAt: t.nukeAt, run: t.run }; };
 const levelName = (key, l) => `${TECH.get(key).name}${TECH.get(key).max > 1 ? ` level ${l}` : ""}`;
-function startResearch(p, key) {
+function startResearch(p, key, allGold) {
   if (!warOn()) return { ok: false, msg: "Research only happens in World War." };
   const T = techOf(p), t = TECH.get(key);
   if (!t) return { ok: false, msg: "Unknown research." };
   const home = p.home;
   if (!home || W.owner[home] !== p.id) return { ok: false, msg: "You need to hold your capital." };
   if (T.busy) return { ok: false, msg: `Already researching ${TECH.get(T.busy.key).name}.` };
-  const why = TECH.blocked(T.lv, key);
+  const why = TECH.blocked(T.lv, key, allGold); // allGold: every country gold in the player's Atlas (the page checks it)
   if (why) return { ok: false, msg: why };
   if (W.battles[home]) return { ok: false, msg: "Not while your capital is fighting." };
   const l = T.lv[key] || 0, c = TECH.costOf(key, l);
@@ -782,7 +785,7 @@ function startResearch(p, key) {
   if (p.gold < c.gold) return { ok: false, msg: `Needs ${c.gold} gold.` };
   if (p.supplies < c.supplies) return { ok: false, msg: `Needs ${c.supplies} supplies.` };
   W.garrison[home] -= c.troops; p.gold -= c.gold; p.supplies -= c.supplies;
-  const secs = WONDERS.researchSecs(c.secs, wondersOf(p.id)); // faster with the Great Library
+  const secs = TECH.timeOf(key, l, WONDERS.researchSecs, wondersOf(p.id)); // faster with the Great Library (not the secret one)
   T.busy = { key, until: calSecs() + secs, secs };
   return { ok: true, msg: `Researching ${levelName(key, l + 1)}. Done in ${CAL.span(secs)} (${CAL.at(calSecs() + secs).label}).` };
 }
@@ -798,6 +801,7 @@ function techTick() {
       const key = T.busy.key, l = (T.lv[key] || 0) + 1;
       T.lv[key] = l; T.busy = null; changed = true;
       if (key === "nuke") log(`${p.name} has built a nuclear bomb.`);
+      if (key === "void") { endSimulation(now, { cause: "void", by: p }); return true; } // the void ship: the world ends
     }
     if (T.run && now > T.run.until) { T.run = null; changed = true; }
   }
@@ -1446,7 +1450,7 @@ const moves = {
     return { ok: true, msg: `${COUNTRIES[country].name} is your capital. You're protected for 5 minutes.`, grade: graded(country, res) };
   },
 
-  research(p, { tech }) { return startResearch(p, tech); },
+  research(p, { tech, gold }) { return startResearch(p, tech, !!gold); },
   strike(p, { country, answer }) { return airStrike(p, country, answer); },
   nukeStart(p, { country, silver }) { return nukeStart(p, country, silver); },
   nukeName(p, { answer }) { return nukeName(p, answer); },

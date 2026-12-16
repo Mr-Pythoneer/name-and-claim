@@ -1,6 +1,6 @@
 // Sound effects, made on the spot with Web Audio: no sound files, nothing downloaded.
 // Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep,
-// launch (an army sets off), and for the cutscenes engine, whistle, boom, missile.
+// launch (an army sets off), and for the cutscenes engine, whistle, boom, missile, rift, warp.
 // The browser only allows sound after a click or key press, so the first one unlocks it.
 // Browsers also put audio to sleep (tab in the background, laptop asleep, headphones swapped), so a sound
 // that arrives while it's asleep waits for it to wake instead of being dropped.
@@ -149,6 +149,22 @@
       n.connect(lp); lp.connect(g); g.connect(master); n.start(t); n.stop(t + dur + 0.05);
       const f = voice("sine", t, 3, 0.5); f.setValueAtTime(70, t); f.exponentialRampToValueAtTime(24, t + 3);
       return dur;
+    },
+    // a rift tearing open in space: a deep detuned drone that swells, with a slow rising whine on top
+    rift(t) {
+      const dur = 3.4, lp = ac.createBiquadFilter(), g = ac.createGain();
+      lp.type = "lowpass"; lp.frequency.setValueAtTime(200, t); lp.frequency.exponentialRampToValueAtTime(900, t + 2.4);
+      lp.connect(g); g.connect(master);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.28, t + 1.4); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      for (const f of [41, 43.5, 82.4]) { const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(lp); o.start(t); o.stop(t + dur + 0.05); }
+      const w = voice("sine", t, dur, 0.05); w.setValueAtTime(300, t); w.exponentialRampToValueAtTime(1400, t + dur);
+      return dur;
+    },
+    // a ship jumping away: a fast sweep up, then a thump
+    warp(t) {
+      const f = voice("sawtooth", t, 0.7, 0.12); f.setValueAtTime(90, t); f.exponentialRampToValueAtTime(2400, t + 0.6);
+      const k = voice("sine", t + 0.6, 0.5, 0.5); k.setValueAtTime(90, t + 0.6); k.exponentialRampToValueAtTime(30, t + 1.1);
+      return 1.1;
     },
     // a missile lifting off: a rising hiss
     missile(t) {

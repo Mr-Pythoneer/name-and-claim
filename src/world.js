@@ -142,6 +142,7 @@
       if (d.pub.map && d.pub.map !== window.MAPSET && followMap(d.pub.map)) return;
       pub = d.pub; me = d.me;
       nukeWatch();
+      if (!voidNoted && war() && me && me.tech && !me.tech.lv.void && allGoldW()) { voidNoted = true; N.log("Every country is gold in your Atlas. Something new has appeared in your capital's research.", "ok"); }
       fogMerge();
       skew = Date.now() - pub.now;
       syncWar();
@@ -767,13 +768,15 @@
     if (r.ok && r.run) { sel = { type: "country", key: k }; render(); }
   }
   // ---- research in the capital, air strikes and the bomb (rules in src/data/tech.js, checked by the server) ----
-  let nukeCount = 0;
+  let nukeCount = 0, voidNoted = false;
   const nukedW = (k) => !!(pub && pub.nuked && pub.nuked.includes(k));
   const techLvW = () => (me && me.tech && me.tech.lv) || {};
   function handleGrade(g) {
     if (g.right) { Mastery.record(g.key, true, assisted.has(g.key)); missedOnce.delete(g.key); assisted.delete(g.key); }
     else if (!missedOnce.has(g.key)) { Mastery.record(g.key, false); missedOnce.add(g.key); }
   }
+  // the secret research shows once every country on the map is gold in the Atlas (the server takes the page's word)
+  const allGoldW = () => TECH.allGold(Object.keys(COUNTRIES), (k) => Mastery.level(k));
   function techHTMLW(home) {
     if (!me || !me.tech) return "";
     const T = me.tech, lv = T.lv, g = pub.garrison[home] || 0, p = myPlayer();
@@ -783,13 +786,15 @@
       h += `<div class="tech-busy"><span>${TECH.get(T.busy.key).name}: ${CAL.span(left)} left, done ${CAL.at(calW() + left).label}</span><i style="width:${100 - (100 * left) / T.busy.secs}%"></i></div>`;
     } else h += `<p class="sub">Costs troops from your capital, gold and supplies. One project at a time.</p>`;
     h += `<div class="tech-list">`;
+    const gold = allGoldW();
     for (const t of TECH.list) {
-      const l = lv[t.key] || 0, blocked = TECH.blocked(lv, t.key), c = TECH.costOf(t.key, l);
+      if (!TECH.shows(t, lv, T.busy, gold)) continue;
+      const l = lv[t.key] || 0, blocked = TECH.blocked(lv, t.key, gold), c = TECH.costOf(t.key, l);
       const tag = t.max > 1 ? ` <em>${l}/${t.max}</em>` : l ? " <em>Done</em>" : "";
       if (l >= t.max) { h += `<div class="tech-node done"><b>${t.name}${tag}</b><small>${t.desc(l)}</small></div>`; continue; }
       const short = T.busy ? "Another project is under way." : blocked ? null : g < c.troops + 1 ? `Needs ${c.troops} troops in your capital.` : p && p.gold < c.gold ? `Needs ${c.gold} gold.` : me.supplies < c.supplies ? `Needs ${c.supplies} supplies.` : null;
-      h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
-        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(WONDERS.researchSecs(c.secs, myWonders()))}`}</span></button>`;
+      h += `<button class="tech-node${blocked ? " locked" : ""}${t.key === "nuke" ? " big" : ""}${t.secret ? " big secret" : ""}" data-tech="${t.key}" ${blocked || short ? "disabled" : ""} title="${short || ""}">` +
+        `<b>${t.name}${tag}</b><small>${t.desc(l + 1)}</small><span>${blocked || `${c.troops} troops · ${c.gold} gold · ${c.supplies} supplies · ${CAL.span(TECH.timeOf(t.key, l, WONDERS.researchSecs, myWonders()))}`}</span></button>`;
     }
     h += `</div>`;
     if (lv.airstrike) h += `<p class="sub">Air strike: ${T.strikeAt > now() ? `reloading, ${Math.ceil((T.strikeAt - now()) / 1000)} s` : "ready"}. Select a country to use it.</p>`;
@@ -1375,7 +1380,7 @@
       leaveArmed = 0;
       r = await move("allyLeave");
     }
-    else if (d.tech) r = await move("research", { tech: d.tech });
+    else if (d.tech) r = await move("research", { tech: d.tech, gold: allGoldW() });
     else if (d.spy) { r = await move("spyStart", { country: d.spy }); if (r.ok) { snd("launch"); if (!N.coarse) ui.input.focus(); } }
     else if (d.spyStop !== undefined) r = await move("spyStop");
     else if (d.weapon === "strike") { sel = { type: "country", key: sel.key, strike: true }; feedback("Name the country to send the bombers.", "info"); if (!N.coarse) ui.input.focus(); return render(); }
@@ -1615,10 +1620,12 @@
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     myBattles = {}; myArmies = {}; pendingFrom = null;
     nukedSeen = null;
-    // nuclear war on the map first: missiles from everywhere, a cloud over every country (src/cinema.js)
+    // nuclear war on the map first: missiles from everywhere, a cloud over every country (src/cinema.js). Or, when
+    // someone finished the secret research, their void ship leaving as the world breaks apart
     if (window.Cinema && !document.hidden) {
       map.reset();
-      setTimeout(() => window.Cinema.war({ map, keys: map.countryKeys }).then(() => endScreen(e)), 500);
+      const scene = e.cause === "void" ? () => window.Cinema.voidship({ who: e.by && e.by.id !== myId ? e.by.name : "" }) : () => window.Cinema.war({ map, keys: map.countryKeys });
+      setTimeout(() => scene().then(() => endScreen(e)), 500);
     } else endScreen(e);
   }
   function endScreen(e) {
@@ -1628,11 +1635,11 @@
     box.classList.remove("go"); void box.offsetWidth; box.classList.add("go");
     const lines = [
       `SIMULATION ${pad(e.sim)} TERMINATED`,
-      "CAUSE: NUCLEAR EXCHANGE",
+      ...(e.cause === "void" ? ["CAUSE: WORLD DESTROYED", `ESCAPED ON A VOID SHIP: ${e.by ? e.by.name.toUpperCase() : "UNKNOWN"}${e.by && e.by.id === myId ? "   < YOU" : ""}`] : ["CAUSE: NUCLEAR EXCHANGE"]),
       `COUNTRIES CLAIMED: ${e.claimed} OF ${pub.total}`,
       "",
       "FINAL STANDINGS",
-      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
+      ...(e.top.length ? e.top.map((r, i) => `${String(i + 1).padStart(2)}. ${(r.name + " ").padEnd(18, ".")} ${String(r.lands).padStart(2)}${e.cause === "void" ? (e.by && r.id === e.by.id ? "  WIN" : "") : r.lands === e.top[0].lands ? "  WIN" : ""}${r.id === myId ? "   < YOU" : ""}`) : ["    NOBODY HELD ANY LAND"]),
       ...((e.allies || []).length ? ["", "TOP ALLIANCES", ...e.allies.map((a, i) => `${String(i + 1).padStart(2)}. ${(a.name + " ").padEnd(18, ".")} ${String(a.lands).padStart(2)}`)] : []),
       "",
       `LOADING SIMULATION ${pad(e.sim + 1)}...`,

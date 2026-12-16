@@ -20,6 +20,11 @@
         desc: (l) => `Air strikes kill ${Math.round(T.strikeKill({ bombers: l }) * 100)}% and reload in ${T.strikeCooldown({ bombers: l })} s` },
       { key: "nuke", name: "Nuclear Program", max: 1, needs: { bombers: 1, drill: 1, logistics: 2 }, cost: { troops: 250, gold: 1500, supplies: 400, months: 12 },
         desc: () => `Wipe a country off the map for good. Only one you know to silver in the Atlas, and you have to type its name ${T.nuke.names} times in ${T.nuke.window} s` },
+      // secret: hidden from the panel until every country on the map is gold in your Atlas (the Atlas lives in the
+      // browser, so the page checks it and tells the server, as with the bomb's silver). It takes 12 game years, which
+      // the Great Library doesn't shorten, and ends the game: solo, you win; in the shared world, the simulation ends.
+      { key: "void", name: "Warhammer 40K", max: 1, secret: true, needs: {}, cost: { troops: 400, gold: 4000, supplies: 1200, months: 144 },
+        desc: () => "Call a void ship to take you away. The world won't survive it leaving" },
     ],
     get(key) { return T.list.find((t) => t.key === key); },
     // what the next level costs: each level half as much again as the one before, and takes a quarter as long again.
@@ -28,12 +33,19 @@
       const c = T.get(key).cost, m = Math.pow(1.5, level || 0), months = c.months * (1 + 0.25 * (level || 0));
       return { troops: Math.round(c.troops * m), gold: Math.round(c.gold * m), supplies: Math.round(c.supplies * m), months, secs: Math.round(months * T.secsPerMonth()) };
     },
+    // how long a project takes in game seconds, given the Great Library's rule (WONDERS.researchSecs) and what you hold
+    timeOf(key, level, researchSecs, held) { const c = T.costOf(key, level); return T.get(key).secret ? c.secs : researchSecs(c.secs, held); },
+    // shown in the panel: everything except a secret you haven't unlocked, started or finished
+    shows(t, lv, busy, allGold) { return !t.secret || allGold || (lv || {})[t.key] || (busy && busy.key === t.key); },
+    // every country of the map (keys) is gold (level 3) in the Atlas (level: Mastery.level)
+    allGold: (keys, level) => keys.length > 0 && keys.every((k) => level(k) >= 3),
     secsPerMonth: () => (window.CAL && window.CAL.secsPerMonth) || 180,
     // why it can't be researched yet (null when it can): prerequisites and top level only; costs are checked apart
-    blocked(lv, key) {
+    blocked(lv, key, allGold) {
       const t = T.get(key), l = (lv || {})[key] || 0;
       if (!t) return "Unknown research.";
       if (l >= t.max) return "Done.";
+      if (t.secret && !allGold) return "Unknown research.";
       const miss = Object.entries(t.needs).filter(([k, n]) => ((lv || {})[k] || 0) < n);
       const words = miss.map(([k, n]) => `${T.get(k).name}${T.get(k).max > 1 ? " " + n : ""}`);
       return words.length ? `Needs ${words.length > 1 ? words.slice(0, -1).join(", ") + " and " + words[words.length - 1] : words[0]}.` : null;

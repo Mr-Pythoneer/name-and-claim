@@ -4,6 +4,8 @@
 //     of the mushroom cloud. About 13 s.
 //   Cinema.war({ map, keys }) - nuclear war at the end of a shared-world simulation: missiles launch from all over the
 //     map and small mushroom clouds rise over every country (keys). About 8 s.
+//   Cinema.voidship({ who }) - the secret research's ending: a void ship comes through a rift, takes its passenger off
+//     the surface and jumps away as the world breaks apart. About 17 s.
 // Both return a promise that settles when the scene ends. A click or any key skips. While one plays the page body
 // has the class "cinema" (solo's clock stops for it).
 (function () {
@@ -542,5 +544,329 @@
     }, { fadeOut: 0, from });
   }
 
-  window.Cinema = { strike, war, get playing() { return !!current; }, skip() { if (current) current.stop(); } };
+  // ---------- the void ship ----------
+  // the void ship from the side, nose to the right; (x, y) is the stern on the centre line, L its length.
+  // eng: engine glow 0-1, lit: its windows 0-1
+  function voidShip(g, x, y, L, { eng = 0.5, lit = 1 } = {}) {
+    const R = rng(3);
+    g.save(); g.translate(x, y); g.scale(L, L);
+    if (eng > 0) { // engine wash behind the stern
+      for (const ey of [-0.032, 0, 0.032]) {
+        const gl = g.createRadialGradient(-0.01, ey, 0, -0.01, ey, 0.1 * (0.6 + eng));
+        gl.addColorStop(0, `rgba(235,245,255,${0.9 * eng})`); gl.addColorStop(0.3, `rgba(120,190,255,${0.4 * eng})`); gl.addColorStop(1, "rgba(60,120,255,0)");
+        g.fillStyle = gl; g.fillRect(-0.2, ey - 0.15, 0.2, 0.3);
+      }
+    }
+    const body = g.createLinearGradient(0, -0.22, 0, 0.09);
+    body.addColorStop(0, "#41464f"); body.addColorStop(0.45, "#1b1e23"); body.addColorStop(1, "#07080a");
+    g.fillStyle = body; g.strokeStyle = "rgba(150,160,175,.35)"; g.lineWidth = 0.0018;
+    // stepped decks rising to a command tower near the stern, with a spire
+    g.beginPath();
+    g.moveTo(0.06, -0.07); g.lineTo(0.08, -0.105); g.lineTo(0.13, -0.105); g.lineTo(0.14, -0.15); g.lineTo(0.165, -0.15);
+    g.lineTo(0.17, -0.215); g.lineTo(0.18, -0.215); g.lineTo(0.185, -0.15); g.lineTo(0.21, -0.15); g.lineTo(0.22, -0.11);
+    g.lineTo(0.3, -0.105); g.lineTo(0.33, -0.08); g.closePath(); g.fill(); g.stroke();
+    // fins along the spine
+    for (let i = 0; i < 9; i++) { const px = 0.36 + i * 0.05, hh = 0.016 + 0.01 * ((i * 7) % 3); g.beginPath(); g.moveTo(px, -0.071); g.lineTo(px + 0.012, -0.071 - hh); g.lineTo(px + 0.03, -0.071); g.closePath(); g.fill(); }
+    // the hull: a long slab ending in a blade prow
+    g.beginPath();
+    g.moveTo(0, -0.058); g.lineTo(0.05, -0.075); g.lineTo(0.8, -0.072); g.lineTo(0.93, -0.035); g.lineTo(1.0, -0.004);
+    g.lineTo(0.95, 0.012); g.lineTo(0.88, 0.05); g.lineTo(0.78, 0.07); g.lineTo(0.12, 0.072); g.lineTo(0, 0.055); g.closePath();
+    g.fill(); g.stroke();
+    // keel, with the hangar under it
+    g.beginPath(); g.moveTo(0.3, 0.07); g.lineTo(0.33, 0.092); g.lineTo(0.7, 0.092); g.lineTo(0.74, 0.07); g.closePath(); g.fillStyle = "#0e1013"; g.fill(); g.stroke();
+    // armour plates
+    g.strokeStyle = "rgba(160,170,185,.13)"; g.lineWidth = 0.0014;
+    for (let px = 0.07; px < 0.82; px += 0.045) { g.beginPath(); g.moveTo(px, -0.072); g.lineTo(px, 0.071); g.stroke(); }
+    g.beginPath(); g.moveTo(0.02, 0); g.lineTo(0.94, 0); g.stroke();
+    // engine bells
+    g.fillStyle = "#26292e";
+    for (const ey of [-0.032, 0, 0.032]) g.fillRect(-0.02, ey - 0.012, 0.03, 0.024);
+    if (eng > 0) { g.fillStyle = `rgba(200,230,255,${eng})`; for (const ey of [-0.032, 0, 0.032]) g.fillRect(-0.022, ey - 0.009, 0.004, 0.018); }
+    if (lit > 0) { // rows of lit windows, and a red light on the spire
+      for (const wy of [-0.047, -0.022, 0.024, 0.049]) for (let px = 0.08; px < 0.86; px += 0.011) {
+        const on = R(), b = R();
+        if (on < 0.45) continue;
+        g.fillStyle = `rgba(255,${190 + Math.floor(b * 50)},120,${lit * (0.45 + 0.5 * b)})`; g.fillRect(px, wy, 0.004, 0.003);
+      }
+      g.fillStyle = `rgba(255,70,50,${lit})`; g.beginPath(); g.arc(0.175, -0.218, 0.004, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  }
+  // a planet seen from space, lit from the upper left. P from planetBits; crack 0-1: how far the glowing cracks have
+  // spread; heat 0-1: how red it glows
+  function planetBits(seed) {
+    const R = rng(seed);
+    const disc = (m) => { const a = R() * Math.PI * 2, d = Math.sqrt(R()) * m; return [Math.cos(a) * d, Math.sin(a) * d]; };
+    const land = []; // continents: clusters of small overlapping blobs
+    for (let c = 0; c < 6; c++) {
+      const [x0, y0] = disc(0.8), n = 5 + Math.floor(R() * 6);
+      for (let i = 0; i < n; i++) land.push({ x: x0 + (R() - 0.5) * 0.32, y: y0 + (R() - 0.5) * 0.26, rx: 0.04 + R() * 0.1, ry: 0.03 + R() * 0.07, rot: R() * 3 });
+    }
+    const cloud = Array.from({ length: 10 }, () => ({ x: R() * 2 - 1, y: R() * 1.6 - 0.8, rx: 0.15 + R() * 0.3, ry: 0.02 + R() * 0.04 }));
+    const lights = Array.from({ length: 170 }, () => [...disc(0.95), R()]);
+    const cracks = Array.from({ length: 24 }, () => {
+      let [x, y] = disc(0.75), dir = R() * Math.PI * 2;
+      const pts = [[x, y]];
+      for (let i = 0; i < 10; i++) { dir += (R() - 0.5) * 1.2; x += Math.cos(dir) * 0.07; y += Math.sin(dir) * 0.07; pts.push([x, y]); }
+      return { pts, at: R() * 0.6 };
+    });
+    return { land, cloud, lights, cracks };
+  }
+  function planet(g, x, y, r, P, { crack = 0, heat = 0 } = {}) {
+    g.save(); g.translate(x, y);
+    const at = g.createRadialGradient(0, 0, r * 0.95, 0, 0, r * 1.14);
+    at.addColorStop(0, `rgba(110,170,255,${0.35 * (1 - heat)})`); at.addColorStop(1, "rgba(110,170,255,0)");
+    g.fillStyle = at; g.beginPath(); g.arc(0, 0, r * 1.14, 0, Math.PI * 2); g.fill();
+    if (heat > 0) {
+      const hg = g.createRadialGradient(0, 0, r * 0.95, 0, 0, r * 1.3);
+      hg.addColorStop(0, `rgba(255,90,30,${0.55 * heat})`); hg.addColorStop(1, "rgba(255,60,20,0)");
+      g.fillStyle = hg; g.beginPath(); g.arc(0, 0, r * 1.3, 0, Math.PI * 2); g.fill();
+    }
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.clip();
+    const sea = g.createRadialGradient(-r * 0.4, -r * 0.4, r * 0.1, 0, 0, r * 1.1);
+    sea.addColorStop(0, "#2a5a86"); sea.addColorStop(0.6, "#12304e"); sea.addColorStop(1, "#06111d");
+    g.fillStyle = sea; g.fillRect(-r, -r, 2 * r, 2 * r);
+    g.fillStyle = "#33482f";
+    for (const l of P.land) { g.beginPath(); g.ellipse(l.x * r, l.y * r, l.rx * r, l.ry * r, l.rot, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = "rgba(140,120,80,.4)";
+    for (const l of P.land.filter((_, i) => i % 3 === 0)) { g.beginPath(); g.ellipse((l.x + l.rx * 0.2) * r, l.y * r, l.rx * r * 0.5, l.ry * r * 0.5, l.rot, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = "rgba(235,240,250,.22)";
+    for (const c of P.cloud) { g.beginPath(); g.ellipse(c.x * r, c.y * r, c.rx * r, c.ry * r, -0.2, 0, Math.PI * 2); g.fill(); }
+    const night = g.createLinearGradient(-r * 0.7, -r * 0.7, r * 0.8, r * 0.8);
+    night.addColorStop(0, "rgba(0,0,0,0)"); night.addColorStop(0.4, "rgba(0,0,0,.25)"); night.addColorStop(0.62, "rgba(0,2,6,.82)"); night.addColorStop(1, "rgba(0,2,6,.96)");
+    g.fillStyle = night; g.fillRect(-r, -r, 2 * r, 2 * r);
+    const ls = Math.max(1, r * 0.007);
+    for (const [lx, ly, b] of P.lights) { if (lx + ly < 0.2) continue; g.fillStyle = `rgba(255,200,110,${0.25 + 0.5 * b})`; g.fillRect(lx * r, ly * r, ls, ls); }
+    if (heat > 0) { g.fillStyle = `rgba(150,30,10,${0.45 * heat})`; g.fillRect(-r, -r, 2 * r, 2 * r); }
+    if (crack > 0) {
+      g.lineCap = "round"; g.lineJoin = "round";
+      for (const c of P.cracks) {
+        const f = clamp01(((crack - c.at) / (1 - c.at)) * 1.6);
+        if (f <= 0) continue;
+        const pts = c.pts.slice(0, Math.max(2, Math.ceil(c.pts.length * f)));
+        for (const [lw, col] of [[0.03, "rgba(255,80,20,.25)"], [0.012, "rgba(255,150,50,.8)"], [0.004, "rgba(255,240,200,.95)"]]) {
+          g.strokeStyle = col; g.lineWidth = r * lw; g.beginPath();
+          pts.forEach(([px, py], i) => (i ? g.lineTo(px * r, py * r) : g.moveTo(px * r, py * r)));
+          g.stroke();
+        }
+      }
+    }
+    g.restore();
+  }
+  // a tear in space: (x, y) its centre, H its full height, open 0-1
+  function riftAt(g, x, y, H, open, t) {
+    if (open <= 0.01) return;
+    const R = rng(5), n = 18, wv = H * 0.09 * open;
+    const gl = g.createRadialGradient(x, y, 0, x, y, H * 0.75);
+    gl.addColorStop(0, `rgba(200,235,255,${0.35 * open})`); gl.addColorStop(1, "rgba(80,140,255,0)");
+    g.fillStyle = gl; g.fillRect(x - H, y - H, 2 * H, 2 * H);
+    const edge = (side) => Array.from({ length: n + 1 }, (_, i) => {
+      const v = i / n, jit = (R() - 0.5) * 0.6 + Math.sin(t * 7 + i * 1.7) * 0.15;
+      return [x + side * wv * Math.sin(v * Math.PI) * (1 + jit), y + (v - 0.5) * H * open];
+    });
+    const pts = [...edge(-1), ...edge(1).reverse()];
+    g.beginPath(); pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath();
+    g.fillStyle = "#020306"; g.fill();
+    g.strokeStyle = `rgba(120,190,255,${0.4 * open})`; g.lineWidth = Math.max(4, H * 0.03); g.stroke();
+    g.strokeStyle = `rgba(225,245,255,${0.95 * open})`; g.lineWidth = Math.max(1.5, H * 0.008); g.stroke();
+  }
+  function starField(g, w, h, list, drift = 0) {
+    for (const [sx, sy, b] of list) {
+      const px = (((sx * w - drift * (0.3 + b)) % w) + w) % w, s = b > 0.86 ? 2 : 1;
+      g.fillStyle = `rgba(220,230,255,${0.2 + 0.6 * b})`; g.fillRect(px, sy * h, s, s);
+    }
+  }
+  // corner brackets round a box, for the "unidentified" tag
+  function brackets(g, x0, y0, x1, y1, a, S) {
+    const c = 22 * S;
+    g.strokeStyle = `rgba(255,178,56,${a})`; g.lineWidth = Math.max(1, 1.6 * S);
+    for (const [x, y, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+      g.beginPath(); g.moveTo(x + dx * c, y); g.lineTo(x, y); g.lineTo(x, y + dy * c); g.stroke();
+    }
+  }
+  function bigText(g, w, y, S, lines, a) {
+    g.textAlign = "center"; g.textBaseline = "middle";
+    lines.forEach(([txt, size, col], i) => {
+      g.font = `${Math.round(size * S)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      g.fillStyle = col.replace("A", a); g.fillText(txt, w / 2, y + i * 64 * S);
+    });
+    g.textAlign = "left";
+  }
+
+  // Cinema.voidship({ who }): the secret research's ending. A rift opens in orbit and a void ship comes through, lifts
+  // a passenger off the surface while the ground cracks, jumps back into the rift, and the world breaks apart.
+  // who: the passenger's name, or "" for you. About 17 s.
+  function voidship({ who = "", from = 0 } = {}) {
+    const T1 = 4.6, T2 = 8.6, T3 = 11.0, EXPL = 12.2, END = 17.5;
+    const R = rng(23);
+    const starList = Array.from({ length: 260 }, () => [R(), R(), R()]);
+    const P = planetBits(9);
+    const lightsLow = Array.from({ length: 140 }, () => [R(), R(), R()]);
+    const groundCracks = Array.from({ length: 9 }, () => {
+      let x = R(), y = 0.2 + R() * 0.7, dir = (R() - 0.5) * 0.8;
+      const pts = [[x, y]];
+      for (let i = 0; i < 12; i++) { dir += (R() - 0.5) * 0.9; x += Math.cos(dir) * 0.035; y += Math.sin(dir) * 0.05; pts.push([x, y]); }
+      return { pts, at: R() * 0.5 };
+    });
+    const chunks = Array.from({ length: 48 }, () => {
+      const a = R() * Math.PI * 2, d = 0.15 + R() * 0.85;
+      return { a, d, s: 0.05 + R() * 0.12, v: 0.4 + R() * 1.3, spin: (R() - 0.5) * 3, rot: R() * 6, shape: Array.from({ length: 7 }, () => 0.6 + R() * 0.5) };
+    });
+    const dust = Array.from({ length: 320 }, () => ({ a: R() * Math.PI * 2, v: 0.8 + R() * 3.2, b: R() }));
+    const heard = {};
+    const once = (k, name) => { if (!heard[k]) { heard[k] = true; snd(name); } };
+    const away = who ? `${String(who).toUpperCase()} GOT AWAY` : "YOU GOT AWAY";
+    return play("void", END, (g, t, w, h) => {
+      // sized to the strip between the 21:9 bars (1600 x 686 design units), so nothing important hides behind them
+      const S = Math.min(w / 1600, Math.min(h, (w * 9) / 21) / 686), cx = w / 2, cy = h / 2;
+      g.fillStyle = "#010103"; g.fillRect(0, 0, w, h);
+      // ---- 1. a rift opens in orbit and the ship comes through ----
+      if (t < T1) {
+        starField(g, w, h, starList, t * 6);
+        planet(g, cx + 260 * S, cy + 110 * S, 300 * S, P);
+        const rx = cx - 400 * S, ry = cy - 90 * S;
+        if (t > 0.6) once("rift", "rift");
+        riftAt(g, rx, ry, 380 * S, ease((t - 0.6) / 1.3) * (1 - 0.35 * ease((t - 3.6) / 1)), t);
+        if (t > 2.0) {
+          const p = ease((t - 2.0) / 2.3), L = lerp(70, 600, p) * S;
+          const sx = lerp(rx - 0.4 * 70 * S, cx - 520 * S, p), sy = lerp(ry, cy - 150 * S, p);
+          voidShip(g, sx, sy, L, { eng: 1 - 0.6 * p, lit: p });
+          if (t > 3.3) {
+            const a = clamp01((t - 3.3) / 0.3) * (0.6 + 0.4 * Math.sin(t * 18) * Math.sin(t * 18));
+            brackets(g, sx - 10 * S, sy - L * 0.24, sx + L + 10 * S, sy + L * 0.12, a, S);
+            g.font = `${Math.round(15 * S + 4)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            g.fillStyle = `rgba(255,178,56,${a})`; g.textBaseline = "top"; g.fillText("UNIDENTIFIED VESSEL", sx, sy + L * 0.12 + 8 * S);
+          }
+        }
+        chrome(g, w, h, t, "FEED 01 // HIGH ORBIT");
+        cutIn(g, w, h, t);
+        return;
+      }
+      // ---- 2. over the surface: a shuttle rides a beam up into the hangar, and the ground starts to crack ----
+      if (t < T2) {
+        const u = t - T1;
+        starField(g, w, h, starList, 40 + u * 3);
+        const PR = 1650 * S, pcx = cx, pcy = cy + 1800 * S;
+        const horizon = (x) => pcy - Math.sqrt(Math.max(0, PR * PR - (x - pcx) * (x - pcx)));
+        const air = g.createRadialGradient(pcx, pcy, PR * 0.98, pcx, pcy, PR * 1.06);
+        air.addColorStop(0, "rgba(120,180,255,.55)"); air.addColorStop(1, "rgba(120,180,255,0)");
+        g.fillStyle = air; g.beginPath(); g.arc(pcx, pcy, PR * 1.06, 0, Math.PI * 2); g.fill();
+        const gr = g.createLinearGradient(0, cy + 200 * S, 0, h);
+        gr.addColorStop(0, "#14263a"); gr.addColorStop(1, "#04080d");
+        g.fillStyle = gr; g.beginPath(); g.arc(pcx, pcy, PR, 0, Math.PI * 2); g.fill();
+        for (const [lx, ly, b] of lightsLow) {
+          const px = lx * w, top = horizon(px), py = top + 6 * S + ly * ly * (h - top);
+          g.fillStyle = `rgba(255,200,110,${0.2 + 0.5 * b})`; g.fillRect(px, py, 1 + b * 1.5 * S, 1 + b * 1.5 * S);
+        }
+        const crack = clamp01((u - 2.3) / 1.7);
+        if (crack > 0) {
+          g.lineCap = "round"; g.lineJoin = "round";
+          for (const c of groundCracks) {
+            const f = clamp01((crack - c.at) / (1 - c.at) * 1.5);
+            if (f <= 0) continue;
+            const pts = c.pts.slice(0, Math.max(2, Math.ceil(c.pts.length * f))).map(([px, py]) => { const X = px * w, top = horizon(X); return [X, top + 10 * S + py * (h - top)]; });
+            for (const [lw, col] of [[12, "rgba(255,80,20,.22)"], [4, "rgba(255,150,50,.8)"], [1.4, "rgba(255,240,200,.95)"]]) {
+              g.strokeStyle = col; g.lineWidth = lw * S; g.beginPath();
+              pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.stroke();
+            }
+          }
+          g.fillStyle = `rgba(255,70,20,${0.12 * crack})`; g.fillRect(0, horizon(cx), w, h);
+        }
+        const L = 760 * S, sx = cx - 430 * S + u * 6 * S, sy = cy - 150 * S + Math.sin(u * 1.3) * 5 * S;
+        const bx0 = sx + 0.36 * L, bx1 = sx + 0.68 * L, by = sy + 0.092 * L, ground = horizon(cx) + 70 * S;
+        const beam = clamp01((u - 0.5) / 0.5) * (1 - clamp01((u - 3.6) / 0.3));
+        if (beam > 0) {
+          const bg = g.createLinearGradient(0, by, 0, ground);
+          bg.addColorStop(0, `rgba(210,235,255,${0.55 * beam})`); bg.addColorStop(1, `rgba(140,200,255,${0.12 * beam})`);
+          g.fillStyle = bg;
+          g.beginPath(); g.moveTo(bx0, by); g.lineTo(bx1, by); g.lineTo(bx1 + 110 * S, ground); g.lineTo(bx0 - 110 * S, ground); g.closePath(); g.fill();
+          for (let i = 0; i < 6; i++) { // rings running up the beam
+            const v = 1 - (((u * 0.7 + i / 6) % 1) + 1) % 1, yy = lerp(by, ground, v), half = lerp((bx1 - bx0) / 2, (bx1 - bx0) / 2 + 110 * S, v);
+            g.strokeStyle = `rgba(220,240,255,${0.35 * beam})`; g.lineWidth = 1.5 * S;
+            g.beginPath(); g.ellipse((bx0 + bx1) / 2, yy, half, 6 * S, 0, 0, Math.PI * 2); g.stroke();
+          }
+          const q = ease((u - 1.2) / 2.2);
+          if (u > 1.2 && q < 1) { // the shuttle carrying the passenger
+            const shx = (bx0 + bx1) / 2, shy = lerp(ground - 10 * S, by + 8 * S, q);
+            g.fillStyle = "#cfd6de"; g.beginPath(); g.ellipse(shx, shy, 16 * S, 6 * S, 0, 0, Math.PI * 2); g.fill();
+            g.fillStyle = "#3a4048"; g.fillRect(shx - 8 * S, shy - 9 * S, 16 * S, 4 * S);
+            g.fillStyle = "rgba(255,210,140,.9)"; g.fillRect(shx - 2 * S, shy - 1 * S, 4 * S, 2 * S);
+          }
+        }
+        voidShip(g, sx, sy, L, { eng: 0.25, lit: 1 });
+        if (u > 3.4) {
+          const a = clamp01((u - 3.4) / 0.25);
+          g.font = `${Math.round(15 * S + 4)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          g.fillStyle = `rgba(255,178,56,${a})`; g.textBaseline = "top"; g.fillText(who ? `PASSENGER ABOARD: ${String(who).toUpperCase()}` : "PASSENGER ABOARD", sx + 0.36 * L, by + 18 * S);
+        }
+        chrome(g, w, h, t, "FEED 02 // EXTRACTION");
+        cutIn(g, w, h, u);
+        return;
+      }
+      // ---- 3. the ship jumps back into the rift while the planet splits ----
+      if (t < T3) {
+        const u = t - T2, p = easeIn(u / 1.5);
+        starField(g, w, h, starList, 80 + u * 10);
+        planet(g, cx - 280 * S, cy + 90 * S, 320 * S, P, { crack: 0.15 + 0.45 * (u / (T3 - T2)), heat: 0.25 * (u / (T3 - T2)) });
+        const rx = cx + 440 * S, ry = cy - 120 * S, open = ease(u / 0.5) * (1 - clamp01((u - 1.9) / 0.35));
+        riftAt(g, rx, ry, 340 * S, open, t);
+        if (u < 1.6) {
+          const L = lerp(460, 30, p) * S, sx = lerp(cx - 260 * S, rx - L * 0.5, p), sy = lerp(cy - 140 * S, ry, p);
+          if (u > 0.9) { // stretched into a streak as it jumps
+            g.strokeStyle = `rgba(220,240,255,${0.7 * clamp01((u - 0.9) / 0.3)})`; g.lineWidth = Math.max(1.5, 5 * S * (1 - p));
+            g.beginPath(); g.moveTo(sx - L * 2.5 * p, sy); g.lineTo(rx, ry); g.stroke();
+            once("warp", "warp");
+          }
+          voidShip(g, sx, sy, L, { eng: 0.4 + 0.6 * clamp01(u / 0.8), lit: 1 });
+        }
+        if (u > 1.9 && u < 2.4) { const f = 1 - (u - 1.9) / 0.5; const fl = g.createRadialGradient(rx, ry, 0, rx, ry, 300 * S); fl.addColorStop(0, `rgba(235,248,255,${f})`); fl.addColorStop(1, "rgba(200,230,255,0)"); g.fillStyle = fl; g.fillRect(0, 0, w, h); }
+        chrome(g, w, h, t, "FEED 03 // DEPARTURE");
+        cutIn(g, w, h, u);
+        return;
+      }
+      // ---- 4. the wide shot: the world breaks apart ----
+      const u = t - T3, te = t - EXPL, r = 230 * S;
+      starField(g, w, h, starList, 120);
+      if (te < 0) {
+        const k = clamp01(u / (EXPL - T3)), shake = 3 * S * k;
+        planet(g, cx + (Math.random() - 0.5) * shake, cy + (Math.random() - 0.5) * shake, r, P, { crack: 0.6 + 0.4 * k, heat: 0.3 + 0.7 * k });
+      } else {
+        once("boom", "boom");
+        const core = g.createRadialGradient(cx, cy, 0, cx, cy, r * (0.9 + te * 0.9));
+        const ca = Math.max(0, 1 - te / 4.5);
+        core.addColorStop(0, `rgba(255,250,230,${ca})`); core.addColorStop(0.3, `rgba(255,170,60,${0.8 * ca})`); core.addColorStop(1, "rgba(200,40,10,0)");
+        g.fillStyle = core; g.beginPath(); g.arc(cx, cy, r * (0.9 + te * 0.9), 0, Math.PI * 2); g.fill();
+        for (const ring of [0, 0.35]) { // shock rings, flat and tilted
+          const rr = r * (1 + Math.max(0, te - ring) * 2.8), ra = Math.max(0, 0.8 - (te - ring) / 3.5);
+          if (te < ring || ra <= 0) continue;
+          g.strokeStyle = `rgba(200,230,255,${ra})`; g.lineWidth = Math.max(1, 5 * S * ra);
+          g.beginPath(); g.ellipse(cx, cy, rr, rr * 0.2, -0.28, 0, Math.PI * 2); g.stroke();
+        }
+        for (const d of dust) {
+          const dd = r * (0.5 + d.v * te * 0.9), a = Math.max(0, 1 - te / 5) * (0.3 + 0.7 * d.b);
+          g.fillStyle = `rgba(255,${150 + Math.floor(d.b * 90)},90,${a})`; g.fillRect(cx + Math.cos(d.a) * dd, cy + Math.sin(d.a) * dd * 0.85, 2 * S, 2 * S);
+        }
+        const hot = Math.max(0, 1 - te / 3);
+        for (const c of chunks) {
+          const dist = r * (c.d + c.v * te * 0.75), x = cx + Math.cos(c.a) * dist, y = cy + Math.sin(c.a) * dist * 0.85, s = c.s * r;
+          g.save(); g.translate(x, y); g.rotate(c.rot + c.spin * te);
+          g.beginPath();
+          c.shape.forEach((m, i) => { const an = (i / c.shape.length) * Math.PI * 2; const px = Math.cos(an) * s * m, py = Math.sin(an) * s * m; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+          g.closePath();
+          g.fillStyle = "#1d1a18"; g.fill();
+          g.strokeStyle = `rgba(255,${120 + Math.floor(80 * hot)},40,${0.25 + 0.7 * hot})`; g.lineWidth = Math.max(1, 2.5 * S); g.stroke();
+          g.restore();
+        }
+        if (te < 0.9) { g.fillStyle = `rgba(255,252,240,${1 - te / 0.9})`; g.fillRect(0, 0, w, h); }
+        if (te > 2.0) {
+          const a = clamp01((te - 2.0) / 0.6);
+          bigText(g, w, cy + 215 * S, S, [["WORLD DESTROYED", 52, "rgba(255,178,56,A)"], [away, 24, "rgba(220,235,255,A)"]], a);
+        }
+      }
+      chrome(g, w, h, t, "FEED 04 // WIDE");
+      cutIn(g, w, h, u);
+    }, { fadeOut: 0.8, from });
+  }
+
+  window.Cinema = { strike, war, voidship, get playing() { return !!current; }, skip() { if (current) current.stop(); } };
 })();

@@ -99,6 +99,8 @@
 #panel .tech-node.done b { color: var(--sim); }
 #panel .tech-node.big { border-color: #ff6a4a; }
 #panel .tech-node.big b { color: #ff8a6c; }
+#panel .tech-node.secret { border-color: #8fd3ff; box-shadow: 0 0 10px rgba(143,211,255,.25) inset; }
+#panel .tech-node.secret b { color: #bfe6ff; }
 #panel .tech-busy { position: relative; margin: 4px 0 2px; padding: 5px 8px; border: 1px solid var(--sim); font: 12px var(--mono); overflow: hidden; }
 #panel .tech-busy span { position: relative; z-index: 1; }
 #panel .tech-busy i { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(92, 211, 234, .18); }
