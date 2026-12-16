@@ -1,6 +1,6 @@
 // Sound effects, made on the spot with Web Audio: no sound files, nothing downloaded.
 // Sound.play(name): raid (your land under attack), police (a revolt), alarm (nuclear war), claim, held, lost, wrong, tick, beep,
-// launch (an army sets off).
+// launch (an army sets off), and for the cutscenes engine, whistle, boom, missile.
 // The browser only allows sound after a click or key press, so the first one unlocks it.
 // Browsers also put audio to sleep (tab in the background, laptop asleep, headphones swapped), so a sound
 // that arrives while it's asleep waits for it to wake instead of being dropped.
@@ -128,6 +128,37 @@
     beep(t) { note(880, t, 0.12, 0.18); note(880, t + 0.18, 0.12, 0.18); return 0.35; },
     // an army sets off: two short bugle-like notes, a fourth apart
     launch(t) { note(392, t, 0.13, 0.16, "triangle"); note(523, t + 0.11, 0.24, 0.16, "triangle"); return 0.36; },
+    // cutscenes (src/cinema.js): a bomber's engines droning past
+    engine(t) {
+      const dur = 2.2, lp = ac.createBiquadFilter(), g = ac.createGain();
+      lp.type = "lowpass"; lp.frequency.value = 380; lp.connect(g); g.connect(master);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.22, t + 0.5); g.gain.setValueAtTime(0.22, t + dur - 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      for (const f of [62, 65.5, 124]) { const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(lp); o.start(t); o.stop(t + dur + 0.05); }
+      const n = ac.createBufferSource(), ng = ac.createGain(); n.buffer = noiseBuf(); n.loop = true; ng.gain.value = 0.35; n.connect(ng); ng.connect(lp); n.start(t); n.stop(t + dur + 0.05);
+      return dur;
+    },
+    // a falling bomb's whistle, dropping in pitch
+    whistle(t) { const f = voice("sine", t, 1.3, 0.1); f.setValueAtTime(1900, t); f.exponentialRampToValueAtTime(420, t + 1.3); return 1.3; },
+    // a nuclear blast: a crack, then a long low roar rolling away
+    boom(t) {
+      const dur = 4.5;
+      const n = ac.createBufferSource(), lp = ac.createBiquadFilter(), g = ac.createGain();
+      n.buffer = noiseBuf(); n.loop = true; lp.type = "lowpass";
+      lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(90, t + 1.2); lp.frequency.exponentialRampToValueAtTime(50, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.03); g.gain.exponentialRampToValueAtTime(0.25, t + 1.5); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      n.connect(lp); lp.connect(g); g.connect(master); n.start(t); n.stop(t + dur + 0.05);
+      const f = voice("sine", t, 3, 0.5); f.setValueAtTime(70, t); f.exponentialRampToValueAtTime(24, t + 3);
+      return dur;
+    },
+    // a missile lifting off: a rising hiss
+    missile(t) {
+      const n = ac.createBufferSource(), bp = ac.createBiquadFilter(), g = ac.createGain();
+      n.buffer = noiseBuf(); bp.type = "bandpass"; bp.Q.value = 1.2;
+      bp.frequency.setValueAtTime(500, t); bp.frequency.exponentialRampToValueAtTime(2600, t + 0.9);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.1); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+      n.connect(bp); bp.connect(g); g.connect(master); n.start(t); n.stop(t + 1);
+      return 0.5;
+    },
     // land lost: a low thud with a rumble
     lost(t) {
       const f = voice("sine", t, 0.9, 0.4); f.setValueAtTime(110, t); f.exponentialRampToValueAtTime(35, t + 0.9);

@@ -14,7 +14,7 @@
   };
   const FAC = { market: "Market", barracks: "Barracks", port: "Port", fort: "Fort", office: "Map Office", factory: ECON.buildings.factory.name, plaza: ECON.buildings.plaza.name };
   const facDesc = (t, l) => (t === "airfield" ? `${WAR.airfield.desc}. Up to ${WAR.airCap(l)} troops a flight` : t === "depot" ? `Armies setting off from here travel ${Math.round(WAR.depotBoost * l * 100)}% faster` : t === "fort" && war() ? `Defenders here fight ${Math.round(WAR.fortBonus * l * 100)}% harder` :
-    t === "port" ? (war() ? "Lets you chart the water here and ship armies across it" : "Lets you chart the water here") : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
+    t === "port" ? (war() ? "Lets you chart the water here, and armies sail from here at full speed" : "Lets you chart the water here") : t === "fort" ? `Makes it cost ${15 * l} more to attack` : t === "office" ? `${l > 1 ? `Hints come ${l} times as fast. ` : "Makes hint tokens. "}Lets you run ${ECON.officeAdmin(l)} more countries` : ECON.facEffect(t, l));
 
   let active = false, es = null, pub = null, me = null, myId = null, token = store.get(TOKEN_KEY);
   let skew = 0, sel = null, lastLogT = 0, hadLands = false, gaveUp = false;
@@ -134,13 +134,14 @@
   let firstState = true;
   function connect() {
     if (es) es.close();
-    firstState = true;
+    firstState = true; nukedSeen = null;
     es = new EventSource("/api/stream?token=" + encodeURIComponent(token));
     es.onmessage = (e) => {
       const d = JSON.parse(e.data);
       if (!d.me && active) return gone();
       if (d.pub.map && d.pub.map !== window.MAPSET && followMap(d.pub.map)) return;
       pub = d.pub; me = d.me;
+      nukeWatch();
       fogMerge();
       skew = Date.now() - pub.now;
       syncWar();
@@ -290,7 +291,7 @@
     if (!howList) return;
     howList.innerHTML = !on ? classicHow : [
       "<b>World War is on.</b> Troops live in countries, and each country trains its own: countries with more people train more, and so does a Barracks. Rich economies make more gold.",
-      "To attack, click a country, pick which of your countries the troops come from and how many, then type its name. Armies march to a neighbour by land, sail from a Port across a sea you've charted, or fly from an Airfield.",
+      "To attack, click a country, pick which of your countries the troops come from and how many, then type its name. Armies march by land (through up to 2 other countries), sail from any coast, or fly to anything in range: all three are always on the list, greyed out when one can't get there.",
       "When an army arrives, a battle starts. Zoom in on it to watch. Anyone in the battle can type the country's name once to rally their side, and they fight harder.",
       "Moving troops between your own countries (or to an ally) needs no name. A Fort makes defenders fight harder.",
       "Every capital has a guard that never leaves. It grows with the land its owner holds, fights in every battle there and refills in about a minute. Capitals can always be attacked; if one falls, far-off land breaks away.",
@@ -349,7 +350,8 @@
   const ctxW = () => ({
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted().includes(w),
     port: (k) => ECON.levelOf(fac(k), "port"), airfield: (k) => ECON.levelOf(fac(k), "airfield"), depot: (k) => ECON.levelOf(fac(k), "depot"),
-    own: (k) => mine(k), memo: {}, // armies march overland through any of your countries (the server does the same)
+    own: (k) => mine(k), memo: {}, // armies march overland through your countries and up to 2 others (the server does the same)
+    ok: (k) => !nukedW(k),
     slow: TERRAIN.slow(SEASONS.slow(monthW())), // hard winter, mud and terrain, as the server works it out
   });
   // my countries that can send at least 1 troop to k, fastest first (worked out once per update)
@@ -418,7 +420,7 @@
     else {
       if (sel.stops.length >= WAR.maxStops) return feedback(`${WAR.maxStops} stops at most.`, "info");
       const last = sel.stops.length ? sel.stops[sel.stops.length - 1] : o.from;
-      if (!WAR.routes(last, k, ctxW()).length) return feedback(`No way from ${COUNTRIES[last].name} to ${COUNTRIES[k].name}. A stop has to be next to the one before, across a sea you've charted, or in reach of an Airfield.`, "bad");
+      if (!WAR.routes(last, k, ctxW()).length) return feedback(`No way from ${COUNTRIES[last].name} to ${COUNTRIES[k].name}. A stop has to be reachable from the one before: over land, by a sea both coasts touch, or within flying range.`, "bad");
       sel.stops.push(k);
       feedback(WAR.routes(k, t, ctxW()).length ? `${COUNTRIES[k].name} added. Click ${COUNTRIES[t].name} or Done when the route is ready.` : `${COUNTRIES[k].name} added. It can't reach ${COUNTRIES[t].name} itself, so add another stop.`, "info");
     }
@@ -469,7 +471,7 @@
     (fc.win ? `you ${exact ? "should" : "will likely"} win in about ${fmtS(fc.secs)}, with about ${fc.left} left.` : `the defenders ${exact ? "should" : "will likely"} hold, with about ${fc.left} left. ${more}`) + ` ${WAR.breakNote}`;
   function orderHTML(k, friendly) {
     const list = sourcesFor(k), o = order(k);
-    if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : "No army of yours can reach it. Armies march to a neighbour, sail from a Port across a sea you've charted, or fly from an Airfield nearby."}</p>`;
+    if (!o) return `<p class="sub">${friendly ? "None of your other countries can reach it with troops to spare." : `No army of yours can reach it. Armies march through your land and up to ${WAR.passMax} other countries, sail from any coast across a sea both coasts touch, or fly up to ${WAR.airRange} away.`}</p>`;
     let h = `<div class="wo"><div class="wo-h">${friendly ? "Send troops from" : "Attack from"}</div>`;
     // nearest first; "Show all" lists every country of yours that can reach it, and the one you picked always shows
     const shown = sel.allSrc ? list.slice() : list.slice(0, 6);
@@ -478,7 +480,12 @@
     for (const x of shown) {
       const ex = o.also.find((a) => a.from === x.s);
       h += `<div class="wo-src${x.s === o.from || ex ? " on" : ""}"><span class="wo-n">${COUNTRIES[x.s].name}</span><span class="wo-g" title="Troops there">${x.g}</span><span class="wo-r">` +
-        x.routes.map((r) => `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most` : ""}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`).join("") + `</span></div>`;
+        WAR.VIAS.map((v) => { // land, sea and air are always on the row: one that can't get there is greyed out with the reason
+          const r = x.routes.find((y) => y.via === v);
+          if (!r) return `<button class="no" disabled title="${VIA[v]}: ${WAR.whyNot(x.s, k, v, ctxW())}">${VIA_SHORT[v]} <small>no</small></button>`;
+          const slow = r.foreign ? ", through other countries' land (slower)" : r.noPort ? ", no Port here (slower)" : r.uncharted ? ", across a sea you haven't charted (slower)" : "";
+          return `<button data-src="${x.s}" data-via="${r.via}" class="${(x.s === o.from && r.via === o.via) || (ex && ex.via === r.via) ? "on" : ""}" title="${VIA[r.via]}${r.cap ? `, ${r.cap} troops at most${r.noField ? " (no Airfield here)" : ""}` : ""}${slow}. Shift-click to add or remove this country">${VIA_SHORT[r.via]} ${fmtS(r.secs)}</button>`;
+        }).join("") + `</span></div>`;
     }
     if (list.length > 6) h += `<button class="wide ghost src-all" data-allsrc="1">${sel.allSrc ? "Show only the nearest" : `Show all ${list.length} countries that can reach it`}</button>`;
     h += routeHTML(o, k);
@@ -1587,6 +1594,19 @@
     render();
   });
 
+  // ---------- nuke strikes: everyone sees the cutscene (src/cinema.js) ----------
+  // A country new in pub.nuked was just hit. The first update after joining only notes what's already gone. Someone
+  // in the middle of a timed alert (a siege, a battle or revolt on their land, a disaster to name) isn't interrupted.
+  let nukedSeen = null;
+  function nukeWatch() {
+    const now = new Set(pub.nuked || []);
+    const fresh = nukedSeen ? [...now].filter((k) => !nukedSeen.has(k)) : [];
+    nukedSeen = now;
+    if (!fresh.length || !window.Cinema || document.hidden || window.Cinema.playing) return;
+    const urgent = !!(defending() || myRevolt() || disNewW() || (pub.battles || []).some((b) => b.def === myId));
+    if (!urgent) window.Cinema.strike({ shape: map.shape(fresh[0]) });
+  }
+
   // ---------- the end of a simulation ----------
   function markSeen(at) { seenEnd = at; store.set(SEEN_KEY, String(at)); }
   let typing = 0;
@@ -1594,6 +1614,14 @@
     markSeen(e.at);
     sel = null; hadLands = false; mySieges = {}; shownSiege = null; troubles = {}; clearTrouble();
     myBattles = {}; myArmies = {}; pendingFrom = null;
+    nukedSeen = null;
+    // nuclear war on the map first: missiles from everywhere, a cloud over every country (src/cinema.js)
+    if (window.Cinema && !document.hidden) {
+      map.reset();
+      setTimeout(() => window.Cinema.war({ map, keys: map.countryKeys }).then(() => endScreen(e)), 500);
+    } else endScreen(e);
+  }
+  function endScreen(e) {
     const box = $("#nuke"), out = $("#nuke-text"), go = $("#nuke-go"), rp = $("#nuke-replay");
     box.hidden = false; go.hidden = true; out.textContent = "";
     rp.hidden = true; rp.textContent = `Watch the replay of simulation ${pad(e.sim)}`;

@@ -112,3 +112,5 @@
 #panel .arm-row { flex-wrap: wrap; }
 #panel .arm-row > .sub { flex: 0 0 100%; margin: 2px 0 -2px; }
 #panel .arm-row button { flex: 1 1 calc(33.3% - 6px); min-width: 0; }
+/* a way that can't reach the target: still on the row, greyed out (its title says why) */
+#panel .war-via button.no, #panel .wo-r button.no { opacity: .38; cursor: not-allowed; box-shadow: none; }

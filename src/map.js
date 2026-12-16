@@ -343,6 +343,15 @@
       },
       zoomBy(f) { zoomAt(W / 2, H / 2, f); },
       reset() { animateTo(1, 0, 0); },
+      // a country's outline (SVG path in map units) and its bounds, for the cutscenes (src/cinema.js)
+      shape(key) { const c = G.countries[key]; return c ? { d: c.d, bounds: c.bigBounds || c.bounds } : null; },
+      // a map point [x, y] where it is on the screen right now (client pixels)
+      toClient([x, y]) {
+        const m = root.getScreenCTM();
+        if (!m) return [x, y];
+        const p = new DOMPoint(x, y).matrixTransform(m);
+        return [p.x, p.y];
+      },
       ping(xy, text, cls = "", ms = 2600) {
         const g = el("g", { class: "ping " + cls, transform: `translate(${xy[0]},${xy[1]})` }, pingLayer);
         const inner = el("g", { class: "pi", transform: `scale(${1 / Math.pow(k, 0.85)})` }, g);

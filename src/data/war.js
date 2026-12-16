@@ -53,7 +53,7 @@
     airRange: 260,                       // an Airfield reaches this far
     airCap(level) { return 12 * Math.max(1, level); }, // troops one airlift can carry
     minSend: 1,
-    airfield: { name: "Airfield", cost: 50, desc: "Lets armies fly from here: fast, but short range and small loads", war: true },
+    airfield: { name: "Airfield", cost: 50, desc: "Bigger airlifts from here (with none, a flight carries only 6 troops)", war: true },
     // a Depot (trucks, rail, fuel) speeds up every army setting off from its country, and every hop of a planned route
     // that leaves from it
     depot: { name: "Depot", cost: 40, desc: "Armies setting off from here travel faster", war: true },
@@ -74,7 +74,8 @@
     // ---- routes ----
     // ways an army can get from `from` to `to`. ctx: { land(a) -> Set of neighbours, coasts(k) -> [water keys],
     // seaOpen(w) -> bool (charted), port(k) -> level, airfield(k) -> level, depot(k) -> level (optional),
-    // slow(from, to, via) -> speed multiplier for the season (optional) }
+    // slow(from, to, via) -> speed multiplier for the season (optional), own(k) -> yours (the player's ctx only),
+    // ok(k) -> can be marched through (not nuked, in the campaign) }
     routes(from, to, ctx) {
       const out = [];
       const a = XY()[from], b = XY()[to];
@@ -82,12 +83,14 @@
       const m = WAR.depotMult(ctx.depot ? ctx.depot(from) : 0) * (ctx.speed || 1); // speed: Logistics research
       const sl = (via) => (ctx.slow ? ctx.slow(from, to, via) : 1); // slow: hard winter and mud (src/data/seasons.js)
       if (ctx.land(from).has(to)) out.push(WAR.route("land", [a, b], null, m * sl("land")));
-      else if (ctx.own && ctx.own(from)) { // march across your own countries to one that borders it
-        const keys = WAR.ownLandPath(from, to, ctx);
-        if (keys) out.push({ ...WAR.route("land", keys.map((k) => XY()[k]), null, m * sl("land")), keys });
+      else if (ctx.own && ctx.own(from)) { // march across your own countries, and up to 2 others, to one that borders it
+        const lp = WAR.landPath(from, to, ctx);
+        if (lp) out.push({ ...WAR.route("land", lp.keys.map((k) => XY()[k]), null, m * sl("land") * lp.mult), keys: lp.keys, ...(lp.foreign ? { foreign: lp.foreign } : {}) });
       }
-      if (ctx.port(from)) {
-        const shared = ctx.coasts(from).filter((w) => ctx.seaOpen(w) && ctx.coasts(to).includes(w));
+      // ships sail from any coast; without a Port, or across a sea you haven't charted, they're slower
+      if (ctx.coasts(from).length) {
+        const shared = ctx.coasts(from).filter((w) => ctx.coasts(to).includes(w));
+        const port = ctx.port(from);
         let best = null;
         for (const w of shared) {
           const pts = WXY()[w] || [];
@@ -108,15 +111,83 @@
             const pull = Math.min(0.45, (direct * 0.35) / Math.max(1, dist(m, mid)));
             path = [a, [mid[0] + (m[0] - mid[0]) * pull, mid[1] + (m[1] - mid[1]) * pull], b];
           }
-          const r = WAR.route("sea", path, w, m * sl("sea"));
+          const open = ctx.seaOpen(w);
+          const r = WAR.route("sea", path, w, m * sl("sea") * (port ? 1 : WAR.noPort) * (open ? 1 : WAR.uncharted));
+          if (!port) r.noPort = true;
+          if (!open) r.uncharted = true;
           if (!best || r.secs < best.secs) best = r;
         }
         if (best) out.push(best);
       }
       const af = ctx.airfield(from);
       const fly = wrapPath(a, b);
-      if (af && fly.len <= WAR.airRange) out.push({ ...WAR.route("air", fly.path, null, m * sl("air")), cap: WAR.airCap(af) });
+      // planes fly from anywhere in range; an Airfield carries bigger loads (solo rivals, with no ctx.own, never fly)
+      if (fly.len <= WAR.airRange && (af || ctx.own)) out.push({ ...WAR.route("air", fly.path, null, m * sl("air")), cap: af ? WAR.airCap(af) : WAR.airNoField, ...(af ? {} : { noField: true }) });
       return out.sort((x, y) => x.secs - y.secs);
+    },
+    noPort: 0.6,      // ships setting off from a coast with no Port go this much as fast
+    uncharted: 0.7,   // and across a sea you haven't charted
+    foreignMarch: 0.7, // armies marching through other countries' land
+    passMax: 2,       // how many other countries an army can march through on its way
+    airNoField: 6,    // troops one airlift carries from a country with no Airfield
+    VIAS: ["land", "sea", "air"],
+    // why an army can't go from `from` to `to` by `via` (routes(...) has none of that kind): the words for the button
+    whyNot(from, to, via, ctx) {
+      if (via === "land") return ctx.land(from).has(to) ? "" : "No way over land: it's across the sea or too far through other countries";
+      if (via === "sea") return !ctx.coasts(from).length ? "No coast here to sail from" : !ctx.coasts(to).length ? "It has no coast" : "No sea touches both coasts";
+      return `Too far to fly (${WAR.airRange} at most)`;
+    },
+    // the fastest march from `from` to `to` through your own countries (ctx.own) and at most passMax others; other
+    // countries' land is slower (foreignMarch). { keys: [from, ..., to], mult: speed multiplier, foreign: countries
+    // crossed that aren't yours } or null. The search from `to` is kept on ctx.memo when given. ctx.ok(k): can be crossed.
+    landPath(from, to, ctx) {
+      const memo = ctx.memo || {};
+      let t = memo["land:" + to];
+      if (!t) {
+        const P = XY(), ok = (k) => !!P[k] && (!ctx.ok || ctx.ok(k)), M = WAR.passMax;
+        const d = {}, next = {}, heap = [];
+        const push = (n, c) => {
+          heap.push([c, n]);
+          for (let i = heap.length - 1; i > 0;) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; }
+        };
+        const pop = () => {
+          const top = heap[0], last = heap.pop();
+          if (heap.length) {
+            heap[0] = last;
+            for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; }
+          }
+          return top;
+        };
+        // states "key|n": at country key having crossed n countries not your own; cost is marching time (distance,
+        // stretched in other countries' land)
+        const step = (n, c, used, from) => {
+          const own = ctx.own(n), u = used + (own ? 0 : 1);
+          if (u > M) return;
+          const id = n + "|" + u, nc = c + dist(P[from], P[n]) / (own ? 1 : WAR.foreignMarch);
+          if (d[id] == null || nc < d[id]) { d[id] = nc; next[id] = from === to ? to : from + "|" + used; push(id, nc); }
+        };
+        if (ok(to)) for (const n of ctx.land(to)) if (ok(n)) step(n, 0, 0, to);
+        const done = new Set();
+        while (heap.length) {
+          const [c, id] = pop();
+          if (done.has(id) || c > d[id]) continue;
+          done.add(id);
+          const [k, used] = [id.slice(0, id.lastIndexOf("|")), +id.slice(id.lastIndexOf("|") + 1)];
+          for (const n of ctx.land(k)) if (n !== to && ok(n)) step(n, c, used, k);
+        }
+        t = memo["land:" + to] = { d, next };
+      }
+      // `from` is yours, so it adds nothing to the count: take its best state
+      let best = null;
+      for (let u = 0; u <= WAR.passMax; u++) { const id = from + "|" + u; if (t.d[id] != null && (!best || t.d[id] < t.d[best])) best = id; }
+      if (!best) return null;
+      const keys = [from];
+      let id = best;
+      while (id !== to && keys.length < 400) { id = t.next[id]; keys.push(id === to ? to : id.slice(0, id.lastIndexOf("|"))); }
+      let len = 0;
+      for (let i = 1; i < keys.length; i++) len += dist(XY()[keys[i - 1]], XY()[keys[i]]);
+      const foreign = keys.slice(1, -1).filter((k) => !ctx.own(k));
+      return { keys, mult: len / Math.max(0.001, t.d[best]), foreign };
     },
     // the quickest way over land from `from` to a country of yours bordering `to`, through only your own countries
     // (ctx.own(k): yours). Keys from `from` to `to`, or null. The search from `to` is kept on ctx.memo when given.
@@ -233,14 +304,15 @@
       return null;
     },
     // ---- retreat ----
-    // A side breaks when its troops fall below `breakAt` of the most it has had in this battle (b.aPeak, b.dPeak).
-    // The capital guard never breaks: while it still stands (b.g) the defenders fight on to the last man.
+    // An attacking army breaks when its troops fall below `breakAt` of the most it has had in this battle (b.aPeak).
+    // Defenders never break: they fight for their country to the last man. In a clash in the open (b.field) both
+    // sides are armies on the move, so either can break.
     breakAt: 0.3,
-    breakNote: "The losing side falls back when it drops below 30% of its troops.",
+    breakNote: "Attackers fall back when they drop below 30% of their troops; defenders fight to the last man.",
     // "a" or "d": the side that has broken (the one further down if both have), or null
     broken(b) {
       const ra = b.a / Math.max(1, b.aPeak || b.a), rd = b.d / Math.max(1, b.dPeak || b.d);
-      const ba = ra < WAR.breakAt, bd = rd < WAR.breakAt && !(b.g > 0);
+      const ba = ra < WAR.breakAt, bd = !!b.field && rd < WAR.breakAt;
       return ba && bd ? (ra <= rd ? "a" : "d") : ba ? "a" : bd ? "d" : null;
     },
     // where defenders who broke in country k fall back to: the nearest country of their own (`own(c)`) next to it by

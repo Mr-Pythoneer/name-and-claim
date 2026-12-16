@@ -138,25 +138,27 @@ It plays like a war simulation:
     simulation. You can only nuke a country you know to silver in your Atlas, and you have to type its name 15
     times within 60 seconds. Capitals can't be nuked. 400 gold and 120 supplies a warhead, and the next one takes
     5 minutes. Wasteland can't be claimed, crossed or attacked, and it no longer counts toward winning.
+    A strike plays a cutscene (`src/cinema.js`, about 13 s, any key or click skips): the bomb is loaded into a
+    bomber, it flies out, crosses the target country (its outline, never its name), drops the bomb, and a wide shot
+    of the mushroom cloud. In solo the clock stops while it plays. In the shared world everyone sees it, except a
+    player in the middle of a timed alert (a siege, a battle on their land, a revolt or a disaster to name).
 - No ceilings: countries keep training troops, and gold and supplies keep piling up. Airlifts still carry a few
   troops at a time.
-- Armies travel across the map and you can watch them: tanks over land, ships across a sea you've charted (needs a
-  Port), planes from an Airfield (fast, short range, small loads). The time comes from the real distance.
+- Armies travel across the map and you can watch them: tanks over land, ships by sea, planes by air. The time comes
+  from the real distance. The attack panel always shows all three, and greys out one that can't get there (hover it
+  for why):
+  - **Land**: through your own countries, and through up to 2 countries that aren't yours (slower there).
+  - **Sea**: from any coast, across a sea both coasts touch. Without a Port, or across a sea you haven't charted,
+    ships are slower.
+  - **Air**: anywhere in range (fast). With no Airfield a flight carries only 6 troops; an Airfield carries more.
 - When they arrive, a battle runs for 10 to 30 seconds. Zoom in on it (or click its marker) to see the two armies, the
   front line, the gunfire and the losses. Forts and good morale help.
-- **Retreat**: nobody fights to the last man. A side breaks when its troops fall below 30% of the most it has had in
-  that battle (troops and waves that joined count), and the battle ends there.
-  - Defenders who break: the attacker takes the country with whoever is left. The defenders' survivors fall back as an
-    army you can see on the map, to the nearest country their owner holds next door, or one 2 land hops away through
-    their own or allied land. With nowhere to go they surrender ("31 troops surrendered"). Unclaimed land's defenders
-    just scatter.
-  - Attackers who break: their survivors go home as an army, the way they came, to the country they set off from (or
-    the nearest one they still hold if that's gone). The defenders keep the country.
-  - The capital guard never breaks. While it still stands the defenders fight on, so a battle for a capital runs until
-    the guard is gone (the attackers can still break).
+- **Retreat**: attacking armies break when their troops fall below 30% of the most they have had in that battle
+  (troops and waves that joined count), and the battle ends there. **Defenders never break: they fight for their
+  country to the last man.** In a clash between two armies on the move, either side can break.
   - An army falling back is drawn dimmer, with a fainter route line. It can't be given new orders and doesn't fight
     clashes on the way. If the country it's heading for is lost meanwhile, it joins the nearest land its owner holds.
-  - The forecast still says who should win, and adds that the losing side falls back below 30%.
+  - The forecast still says who should win, and adds that attackers fall back below 30%.
 - Each side can rally once per battle by naming the country: that side fights 1.5 times as hard until it ends.
 - Enemy armies that meet on the way fight it out where they meet: tanks with tanks, ships with ships, planes with
   planes. Neither side gets a defender's bonus. The winner carries on to where it was going with whoever is left; the
@@ -401,8 +403,9 @@ or sea by name, anyone's, with suggestions as you type; it's off during a timed 
 a country found this way counts as hinted (no Atlas credit for naming it next). Code: `src/empire.js`, with a
 provider in `game.js` and in `world.js`.
 
-**Routes.** An army marches overland through any of your own countries to reach one that borders the target, so
-land far behind your front can still attack. Ships and planes take the short way round the world: the map is cut
+**Routes.** An army marches overland through your own countries, and up to 2 others (`WAR.passMax`, slower there),
+to reach one that borders the target, so land far behind your front can still attack and a narrow strip of someone
+else's land doesn't block you (Saudi Arabia to Egypt goes through Jordan and Israel). Ships and planes take the short way round the world: the map is cut
 in the middle of the Pacific, and a route can leave one edge and come back in at the other (Asia to the Americas
 across the Pacific, not across the whole map). The route maths lives in `src/data/war.js`, shared by the page and
 the server.
@@ -467,7 +470,8 @@ Rules (all the numbers live at the top of `server/server.js`):
   10 Mbit/s of upload is about 400 players.
 - **Nuclear war:** once 95% of the world is claimed (73 of 76 countries), a 60-second countdown starts for everyone.
   When it ends, whoever holds the most land wins that simulation (ties share it), the map is wiped, and the next
-  simulation begins. Players keep their names, colours and win counts.
+  simulation begins. Players keep their names, colours and win counts. Before the results, the map plays the war:
+  missiles launch from all over the world and a small mushroom cloud rises over every country (about 8 s).
 - The server checks every answer, so nobody can claim land from the browser console.
 
 ### Trading

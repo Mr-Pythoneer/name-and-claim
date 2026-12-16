@@ -295,7 +295,7 @@
   const yieldLine = (k, mult, named) => (S && S.war ? STATS.yieldLine(k, geoOf(k), mult, named) : ECON.yieldLine(geoOf(k), mult));
   const facCost = (type, k) => { const l = k ? lvOf(k, type) : 0; return ECON.levelCost(FAC[type].cost, l, countFac(type) - (l ? 1 : 0)); };
   function facDesc(type, l) {
-    if (type === "port") return S.war ? "Lets you chart the seas on this coast and send armies by sea" : FAC.port.desc;
+    if (type === "port") return S.war ? "Lets you chart the seas on this coast, and armies sail from here at full speed" : FAC.port.desc;
     if (type === "airfield") return `Armies fly from here to countries nearby, up to ${WAR.airCap(l)} troops a flight`;
     if (type === "depot") return `Armies setting off from here travel ${Math.round(WAR.depotBoost * l * 100)}% faster`;
     if (S.war && type === "barracks") return `+${(WAR.growth(0, l)).toFixed(1)} troops a second here`;
@@ -1226,7 +1226,7 @@
   const holdsNext = (o, k) => TERRAIN.beachhead(LAND[k], (n) => S.owner[n] === o); // o holds a land neighbour of k: no hard landing
   // own: armies march overland through any of your countries to reach one that borders the target
   const myCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => !!S.charted[w], port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"), own: (k) => S.owner[k] === "p",
-    get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
+    ok: (k) => camp.countries.has(k) && !nukedAt(k), get speed() { return TECH.speedMult(techLv()); }, get slow() { return seasonSlow(); } };
   // rivals sail any sea of the campaign from any coast they hold, and never fly
   const rivalCtx = { land: (k) => LAND[k], coasts: (k) => campCoasts(k), seaOpen: (w) => camp.waters.has(w), port: (k) => (campCoasts(k).length ? 1 : 0), airfield: () => 0,
     get slow() { return seasonSlow(); } };
@@ -1301,13 +1301,15 @@
 
   // ---- routes ----
   // countries of yours that might send an army to k (WAR.routes has the final word; this keeps the list short)
+  // any of your countries might reach it: over land (through yours and up to 2 others), from any coast by sea, or by
+  // air within range (WAR.routes decides). Worked out once per tick and change of owners, since the map asks for
+  // every country.
+  let srcMemo = { sig: "", map: new Map() };
   function sourceKeys(k) {
-    const out = new Set();
-    for (const n of LAND[k]) if (mine(n)) { for (const c of myLands()) out.add(c); break; } // any of yours can march there over your land
-    for (const w of campCoasts(k)) if (S.charted[w]) for (const c of WATERS[w].coasts) if (mine(c) && lvOf(c, "port")) out.add(c);
-    for (const c of myLands()) if (lvOf(c, "airfield") && gap(c, k) <= WAR.airRange) out.add(c);
-    out.delete(k);
-    return [...out];
+    const sig = S.t + "|" + Object.entries(S.owner).filter(([, o]) => o === "p").map(([c]) => c).join(",") + "|" + Object.keys(S.charted).length;
+    if (srcMemo.sig !== sig) srcMemo = { sig, map: new Map(), ctx: Object.assign(Object.create(myCtx), { memo: {} }) };
+    if (!srcMemo.map.has(k)) srcMemo.map.set(k, myLands().filter((c) => c !== k && WAR.routes(c, k, srcMemo.ctx).length));
+    return srcMemo.map.get(k);
   }
   function attackSources(k) {
     const c = Object.create(myCtx); c.memo = {}; // one search over your land for all of them
@@ -1461,7 +1463,7 @@
     return { dests, g, d, route: direct, n: amountOf(g, moving.amt, direct.cap), direct };
   }
   function pickMoveTo(k) {
-    if (!moveRoutes(moving.from, k).length) return feedback("No route there. Overland routes run through your own countries; by sea needs a Port and a charted sea, by air an Airfield.", "bad");
+    if (!moveRoutes(moving.from, k).length) return feedback("No route there. Troops moving between your countries march only through your own land; ships need a sea that touches both coasts, and planes have a range.", "bad");
     moving.to = k; moving.via = null; moving.stops = []; moving.planning = false;
     updatePanel();
   }
@@ -1637,7 +1639,7 @@
     warAlert();
   }
 
-  // ---- retreat (WAR.broken): a side that drops below 30% of its most troops in a battle or clash falls back ----
+  // ---- retreat (WAR.broken): an attacking army (or either side of a clash) below 30% of its most troops falls back ----
   // as an army on the map (WAR.retreatArmy): it can't be given orders and fights no clashes on the way.
   const nearestOf = (o, k) => { const l = o === "p" ? myLands() : rivalLands(o); return l.length ? l.reduce((m, c) => (gap(c, k) < gap(m, k) ? c : m)) : null; };
   const fallBackArmy = (owner, n, from, to, path, via) => { const a = WAR.retreatArmy({ id: "a" + S.nextArmy++, owner, n, via, path, from, to }, S.t); S.armies.push(a); return a; };
@@ -1855,7 +1857,7 @@
     if (b && canRally(b)) return `<b>Battle:</b> name this country to rally ${b.att === "p" ? "your attack" : "its defenders"} (once per battle).`;
     if (mine(k) && disHidden(k)) return `<b>${DIS.get(disAt(k).type).name}:</b> name this country to send help.`;
     if (mine(k)) return b ? "Your defenders are rallied. Move troops in from your other countries to help." : "Your land. Move troops from here, or build.";
-    if (!reach(k)) return "Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.";
+    if (!reach(k)) return S.war ? `Out of reach: no country of yours can march there (through ${WAR.passMax} other countries at most), sail there, or fly that far.` : "Out of reach. You need a country next to it, a Port on a charted sea it touches, or an Airfield nearby.";
     const left = (S.cooldown[k] || 0) - S.t;
     if (left > 0) return `Your scouts are regrouping. Try again in ${Math.ceil(left)}s.`;
     const p = planAttack(k);
@@ -1866,9 +1868,14 @@
     return `Name this country to send ${p.n} troops ${order.stops.length ? "along your route" : VIA[p.route.via]} (${secsWord(p.route.secs)}, ${p.sup} supplies).`;
   }
   const routesWord = (routes) => routes.map((r) => `${VIA[r.via]} ${secsWord(r.secs)}`).join(" / ");
-  function viaRow(routes, chosen) {
-    if (routes.length < 2) return "";
-    return `<div class="row war-via">${routes.map((r) => `<button data-via="${r.via}" class="${r.via === chosen.via ? "on" : ""}">${VIA[r.via]} ${secsWord(r.secs)}${r.cap ? `<small>${r.cap} at most</small>` : ""}</button>`).join("")}</div>`;
+  // land, sea and air are always on the row: one that can't get there is greyed out with the reason
+  function viaRow(routes, chosen, from, to) {
+    return `<div class="row war-via">${WAR.VIAS.map((v) => {
+      const r = routes.find((x) => x.via === v);
+      if (!r) return `<button data-via="${v}" class="no" disabled title="${WAR.whyNot(from, to, v, myCtx)}">${VIA[v]}<small>can't reach</small></button>`;
+      const slow = r.foreign ? "through other land" : r.noPort ? "no Port, slower" : r.uncharted ? "uncharted, slower" : "";
+      return `<button data-via="${v}" class="${v === chosen.via ? "on" : ""}" title="${r.noField ? "No Airfield here: small loads" : slow}">${VIA[v]} ${secsWord(r.secs)}${r.cap ? `<small>${r.cap} at most</small>` : slow ? `<small>${slow}</small>` : ""}</button>`;
+    }).join("")}</div>`;
   }
   function amtRow(g, amt, cap) {
     const exact = typeof amt === "number";
@@ -1925,7 +1932,7 @@
     for (const d of p.dests.slice(0, 12)) h += `<button data-to="${d.k}" class="${d.k === moving.to ? "on" : ""}"><b>${myName(d.k)}</b><small>${Math.floor(garOf(d.k))} troops · ${routesWord(d.routes)}</small></button>`;
     h += `</div>`;
     if (p.d) {
-      h += (moving.stops.length ? "" : viaRow(p.d.routes, p.route)) + moveRouteHTML(p) + amtRow(p.g, moving.amt, p.route.cap);
+      h += (moving.stops.length ? "" : viaRow(p.d.routes, p.route, moving.from, p.d.k)) + moveRouteHTML(p) + amtRow(p.g, moving.amt, p.route.cap);
       if (p.broken) return h + cancel + `</div>`;
       const sw = SEASONS.warn(p.d.k, month(), true) || (SEASONS.hard(moving.from, month()) ? SEASONS.leaveWarn : "");
       if (sw) h += `<p class="sub warn">${sw}</p>`;
@@ -1951,7 +1958,7 @@
     const shown = order.allSrc ? near : near.slice(0, 6);
     for (const x of [p.s.k, ...order.extra]) if (!shown.some((y) => y.k === x)) shown.push(p.srcs.find((y) => y.k === x));
     for (const s of shown) h += `<button data-from="${s.k}" class="${picked(s.k) ? "on" : ""}" title="Shift-click to add or remove"><b>${myName(s.k)}</b><small>${Math.floor(s.g)} troops · ${routesWord(s.routes)}</small></button>`;
-    h += `</div>` + (p.srcs.length > 6 ? `<button class="wide ghost src-all" data-act="src-all">${order.allSrc ? "Show only the nearest" : `Show all ${p.srcs.length} countries that can reach it`}</button>` : "") + (order.stops.length ? "" : viaRow(p.s.routes, p.route)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
+    h += `</div>` + (p.srcs.length > 6 ? `<button class="wide ghost src-all" data-act="src-all">${order.allSrc ? "Show only the nearest" : `Show all ${p.srcs.length} countries that can reach it`}</button>` : "") + (order.stops.length ? "" : viaRow(p.s.routes, p.route, p.s.k, k)) + routeHTML(p, k) + amtRow(p.s.g, order.amt, p.route.cap);
     if (p.n < 1) return h + `<p class="sub warn">Not enough troops there. Wait for the garrison to grow, or move troops in.</p></div>`;
     if (p.broken) return h + `</div>`;
     if (!b) h += planBoxHTML();
@@ -2119,6 +2126,7 @@
     if (order && order.key === k) order = null;
     snd("lost");
     map.alarm(XY(k), "NUKED", 8000, { below: true });
+    if (window.Cinema) window.Cinema.strike({ shape: map.shape(k) }); // the bomber, the drop and the cloud (src/cinema.js)
     log(`${name} was wiped off the map.${lost.length ? ` ${lost.length} ${lost.length === 1 ? "army" : "armies"} heading there went with it.` : ""}`, "bad");
     feedback(`${name} is gone. Nobody can live there now.${o && o !== "p" ? ` ${rivalName(o)} lost it.` : ""}`, "bad");
     warSync(); paint(); hud(true); updatePanel(); save();
@@ -2344,7 +2352,7 @@
           `<button data-arm="${via}" data-armfrom="" class="${arm ? "" : "on"}">Leave out</button>` : `<small>${via === "land" ? "None of your countries borders it" : via === "sea" ? "Needs a Port on a charted sea it touches" : "Needs an Airfield in range"}</small>`) + `</div>`;
       }
       if (PL.combined.arms.some((via) => c.cands[via].length > 4)) h += `<button class="wide ghost src-all" data-act="arm-all">${order.plan.armAll ? "Show only the nearest" : "Show all your countries for each"}</button>`;
-      if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land from a neighbour, by sea from a Port, by air from an Airfield.</p>`;
+      if (groups.length < 2) return h + `<p class="sub warn">A combined assault needs at least two groups from different countries: by land, by sea and by air.</p>`;
       h += `<ul class="war-moves">${groups.map((g) => `<li>${ARM_WORD[g[0].route.via]}: ${g[0].n} troops from ${myName(g[0].k)}, ${groupSup(g, dist)} supplies</li>`).join("")}</ul>`;
       h += `<p class="sub">They all land together in ${secsWord(c.secs)}. Two groups landing within ${PL.combined.together} s of each other attack ${PL.combined.boost[2] * 100}% harder, all three ${PL.combined.boost[3] * 100}%. ` +
         `Type the name once per group, ${groups.length} times in all, the slowest first. A wrong name calls off the groups not yet ordered.</p>`;
@@ -2687,7 +2695,7 @@
   // the clock armies move on: game time, plus the real time since the last tick so they glide between ticks
   function warNow() {
     if (!S) return 0;
-    const live = mode === "campaign" && !S.paused && !S.over && !document.body.classList.contains("screen-open");
+    const live = mode === "campaign" && !S.paused && !S.over && !document.body.classList.contains("screen-open") && !document.body.classList.contains("cinema");
     return S.t + (live ? Math.min(0.25, (performance.now() - tickAt) / 1000) : 0);
   }
   function warSync() {
@@ -3188,6 +3196,7 @@
     const dt = Math.min(1, (now - last) / 1000);
     last = now;
     if (mode !== "campaign" || !S || S.over || S.paused || document.body.classList.contains("screen-open")) return;
+    if (document.body.classList.contains("cinema")) return; // a cutscene stops the clock (src/cinema.js)
     if (!S.started) return;
     tickAt = now;
     step(dt);

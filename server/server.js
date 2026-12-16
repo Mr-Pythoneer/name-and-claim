@@ -430,7 +430,8 @@ function warCtx(pid) {
   return {
     land: (k) => LAND[k] || new Set(), coasts: (k) => COAST[k] || [], seaOpen: (w) => charted.includes(w),
     port: (k) => lvOf(k, "port"), airfield: (k) => lvOf(k, "airfield"), depot: (k) => lvOf(k, "depot"),
-    own: (k) => W.owner[k] === pid, memo: {}, // armies march overland through any of the player's own countries
+    own: (k) => W.owner[k] === pid, memo: {}, // armies march overland through the player's countries and up to 2 others
+    ok: (k) => !W.nuked[k],
     speed: W.players[pid] ? TECH.speedMult(techOf(W.players[pid]).lv) : 1, // Logistics research
     slow: TERRAIN.slow(SEASONS.slow(month())), // hard winter and mud as it sets off, and terrain (src/data/terrain.js)
   };
@@ -461,7 +462,7 @@ function retreat(pid, n, from) {
   const b = W.battles[k];
   if (b && b.def === pid) { b.d += n; b.dStart += n; } else W.garrison[k] = (W.garrison[k] || 0) + n;
 }
-// ---- retreat (WAR.broken): a side that drops below 30% of its most troops in a battle or clash falls back ----
+// ---- retreat (WAR.broken): an attacking army (or either side of a clash) below 30% of its most troops falls back ----
 // as an army everyone can see (WAR.retreatArmy). It can't be given orders and fights no clashes on the way.
 const rid = () => "r" + crypto.randomBytes(4).toString("hex");
 const xyOf = (k) => (D.COUNTRY_XY || {})[k] || [0, 0];
@@ -496,10 +497,10 @@ function clashBack(c, side, t) {
 }
 function noRoute(pid, from, to, via) {
   const name = COUNTRIES[from].name;
-  if (via === "land") return `${name} doesn't border it. Armies march only to a neighbour.`;
-  if (via === "sea") return !lvOf(from, "port") ? `Ships need a Port in ${name}.` : "No sea you've charted touches both coasts.";
-  if (via === "air") return !lvOf(from, "airfield") ? `Planes need an Airfield in ${name}.` : `Too far to fly from ${name}.`;
-  return `Nothing gets there from ${name}: it isn't a neighbour, and no Port on a charted sea or Airfield in range reaches it.`;
+  if (via === "land") return `No way over land from ${name}: it's across the sea, or more than ${WAR.passMax} other countries away.`;
+  if (via === "sea") return !(COAST[from] || []).length ? `${name} has no coast to sail from.` : "No sea touches both coasts.";
+  if (via === "air") return `Too far to fly from ${name}.`;
+  return `Nothing gets there from ${name}: no way over land, by sea or in the air reaches it.`;
 }
 
 function warStart() {

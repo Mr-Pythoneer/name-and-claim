@@ -430,3 +430,7 @@ body:not(.world) #btn-ally { display: none; }
 #map .land[data-trade="ask"] { stroke: #fff; stroke-width: 2.4; stroke-dasharray: 2 2; }
 @media (max-width: 760px) { #panel .tr-f input, #panel .tr-sel { font-size: 16px; } } /* no zoom-in on phones */
 @media (max-width: 760px) { #side:has(> #trades.has-in) #players { display: none; } } /* an offer to answer comes first; the list is back once it is */
+
+/* cutscenes (src/cinema.js): a canvas over everything; a click skips */
+canvas.cinema { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 60; cursor: pointer; }
+canvas.cinema.strike { background: #000; }
