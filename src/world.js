@@ -899,9 +899,7 @@
   let troubles = {};        // country -> { kind, ally } for every siege on me or my allies, and every revolt in my land
   let alarmOff = null, alarmKey = null, lastTick = null, doomHeard = 0;
   let alertKey = null, seenFights = new Set(); // World War: my attack the alert box points at; my battles already zoomed to
-  function showTrouble(k, label, ms, close) { // centre the map on it with some land around it, and mark it until it's over
-    if (close) closeUp(k); // a World War battle: zoom in far enough for the battle close-up
-    else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
+  function showTrouble(k, label, ms) { // mark it until it's over; the map stays put (clicking the alert box takes you there)
     map.raise(k);
     if (alarmOff) alarmOff();
     // a battle's label goes under its dot, so it doesn't cover the close-up drawn above the country
@@ -1124,7 +1122,6 @@
       if (b.att !== myId || seenFights.has(b.country + b.start)) continue;
       seenFights.add(b.country + b.start);
       if (alarmKey) continue; // trouble at home comes first
-      closeUp(b.country);
       if (!sel || sel.type !== "country" || sel.key === b.country) sel = { type: "country", key: b.country };
     }
     shipMarks();
@@ -1145,19 +1142,19 @@
       const forAlly = def.defender !== myId;
       $("#alert-kind").textContent = forAlly ? `Ally under siege: ${player(def.attacker)?.name || "someone"} is attacking ${player(def.defender)?.name || "your ally"}`
         : `Under siege: ${player(def.attacker)?.name || "someone"}`;
-      $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege." : "Type the name of the flashing country to break the siege.";
+      $("#alert-text").textContent = def.tries >= 2 ? "Out of chances. Brace for it." : forAlly ? "Type the name of the flashing country to help break the siege. Click here to see where." : "Type the name of the flashing country to break the siege. Click here to see where.";
       $("#alert-bar").style.width = Math.max(0, (100 * (def.ends - now())) / (def.ends - def.started)) + "%";
     } else if (wb) { // World War: a battle on my land or an ally's
       if (shownSiege !== "b" + wb.country + wb.start) {
         shownSiege = "b" + wb.country + wb.start;
-        showTrouble(wb.country, "BATTLE", 600e3, true);
+        showTrouble(wb.country, "BATTLE", 600e3);
         if (!N.coarse) ui.input.focus();
       }
       A.hidden = false;
       A.dataset.kind = "siege";
       const an = player(wb.att)?.name || "Someone";
       $("#alert-kind").textContent = wb.def !== myId ? `Ally in battle: ${an} is attacking ${player(wb.def)?.name || "your ally"}` : `Battle: ${an} is attacking your land`;
-      $("#alert-text").textContent = `Defenders ${Math.round(wb.d)} against ${Math.round(wb.a)}. ` + (canRally(wb) ? (wb.dTries ? "Wrong once. One more try to rally them." : "Name the flashing country to rally them.")
+      $("#alert-text").textContent = `Defenders ${Math.round(wb.d)} against ${Math.round(wb.a)}. ` + (canRally(wb) ? (wb.dTries ? "Wrong once. One more try to rally them." : "Name the flashing country to rally them. Click here to see where.")
         : wb.dRally ? "Your side has rallied. Send more troops in to help." : "No rally left. Send more troops in to help.");
       $("#alert-bar").style.width = (100 * wb.d) / Math.max(1, wb.a + wb.d) + "%";
     } else if (rv) {
@@ -1170,7 +1167,7 @@
       A.hidden = false;
       A.dataset.kind = "unrest";
       $("#alert-kind").textContent = rv.rebellion ? "Rebellion" : "Revolt";
-      $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : `${rv.cause || "Your people are angry."} Name the flashing country before it breaks away.`;
+      $("#alert-text").textContent = rv.tries ? "Wrong once. One more try." : `${rv.cause || "Your people are angry."} Name the flashing country before it breaks away. Click here to see where.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (rv.ends - now())) / (rv.ends - rv.started)) + "%";
     } else if (disNewW()) { // World War: a natural disaster on my land, waiting to be named
       const dn = disNewW(), T = DIS.get(dn.type);
@@ -1184,14 +1181,13 @@
       A.hidden = false;
       A.dataset.kind = "disaster";
       $("#alert-kind").textContent = T.name;
-      $("#alert-text").textContent = dn.tries ? "Wrong once. One more try to send help." : `${T.a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`;
+      $("#alert-text").textContent = dn.tries ? "Wrong once. One more try to send help." : `${T.a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help. Click here to see where.`;
       $("#alert-bar").style.width = Math.max(0, (100 * (dn.dueAt - now())) / (DIS.respondSecs * 1000)) + "%";
     } else if (creatureW()) { // the sea creature: anyone can drive it back by naming its water
       const cr = creatureW(), left = Math.max(0, cr.until - calW());
       if (shownSiege !== "cr" + cr.water + cr.until) {
         shownSiege = "cr" + cr.water + cr.until;
         snd("raid");
-        map.ensureVisible(cr.water, true);
         if (alarmOff) alarmOff();
         alarmOff = map.alarm(N.placeXY(cr.water), "CREATURE", left * 1000 + 1500); alarmKey = cr.water;
         if (!N.coarse) ui.input.focus();
@@ -1200,7 +1196,7 @@
       A.hidden = false;
       A.dataset.kind = "disaster";
       $("#alert-kind").textContent = "Sea creature";
-      $("#alert-text").textContent = `Something huge is wrecking the coasts of the flashing water. Anyone can name the water to drive it back. ${Math.ceil(left)} s.`;
+      $("#alert-text").textContent = `Something huge is wrecking the coasts of the flashing water. Anyone can name the water to drive it back. ${Math.ceil(left)} s. Click here to see where.`;
       $("#alert-bar").style.width = Math.max(0, (100 * left) / DIS.creature.secs) + "%";
     } else if (contactW()) { // First Contact: everyone fires on the ships by naming the countries under them
       const K = contactW(), ships = K.ships, up = liveShips().length, left = Math.max(0, K.until - calW());
@@ -1818,6 +1814,7 @@
   $("#alert").addEventListener("click", () => {
     const k = alarmKey || alertKey;
     if (!active || !k) return;
+    if (WATERS[k]) { map.focusPoint(map.waterPoint(k), Math.max(map.zoom, 3)); if (!N.coarse) ui.input.focus(); return; } // the sea creature
     if (war()) { if (battleAt(k)) closeUp(k); else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 }); sel = { type: "country", key: k }; render(); }
     else map.focusCountry(k, { pad: 4, minZoom: 1.5, maxZoom: 4 });
     if (!N.coarse) ui.input.focus();

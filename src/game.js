@@ -956,12 +956,12 @@
     A.dataset.kind = ev.kind;
     $("#alert-kind").textContent = ev.kind === "creature" ? "Sea creature" : ev.kind === "disaster" ? DIS.get(ev.dis).name : ev.kind === "invasion" ? `Invasion: ${rivalName(ev.rival)}` : ev.kind === "storm" ? "Storm" : ev.kind === "revolt" ? "Revolt" : "Unrest";
     $("#alert-text").textContent =
-      ev.kind === "creature" ? `Something huge rose out of the water and is wrecking the coasts. Name the flashing water within ${DIS.creature.secs} s to drive it back.`
-      : ev.kind === "disaster" ? `${DIS.get(ev.dis).a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help.`
-      : ev.kind === "invasion" ? "Name the flashing country to rally its defenders."
-        : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it."
-          : ev.kind === "revolt" ? "Name the flashing country before its people break away."
-            : "One of your lands is about to rebel. Name the flashing country to keep it.";
+      ev.kind === "creature" ? `Something huge rose out of the water and is wrecking the coasts. Name the flashing water within ${DIS.creature.secs} s to drive it back. Click here to see where.`
+      : ev.kind === "disaster" ? `${DIS.get(ev.dis).a} hit one of your countries. Name the flashing country within ${DIS.respondSecs} s to send help. Click here to see where.`
+      : ev.kind === "invasion" ? "Name the flashing country to rally its defenders. Click here to see where."
+        : ev.kind === "storm" ? "A storm is closing one of your sea routes. Name the flashing water to keep it. Click here to see where."
+          : ev.kind === "revolt" ? "Name the flashing country before its people break away. Click here to see where."
+            : "One of your lands is about to rebel. Name the flashing country to keep it. Click here to see where.";
     // a sound for the kind of trouble, and a marker so it's easy to find (never its name: that's the question)
     snd(ev.kind === "invasion" ? "raid" : ev.kind === "revolt" ? "police" : "beep");
     showTrouble(ev);
@@ -972,9 +972,10 @@
     if (ev.kind === "creature") cine("creature", {}, false);
   }
   let alarmOff = null, lastTick = null;
-  function showTrouble(ev) {
-    if (ev.type === "country") { map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
-    else map.ensureVisible(ev.key, true);
+  // the map stays where it is: trouble only gets a marker and the alert box; clicking the alert (go) takes you there
+  function showTrouble(ev, go) {
+    if (ev.type === "country") { if (go) map.focusCountry(ev.key, { pad: 4, minZoom: 1.5, maxZoom: 4 }); map.raise(ev.key); }
+    else if (go) map.ensureVisible(ev.key, true);
     if (alarmOff) alarmOff();
     const label = ev.kind === "disaster" ? DIS.get(ev.dis).label : { invasion: "INVASION", revolt: "REVOLT", storm: "STORM", creature: "CREATURE" }[ev.kind] || "UNREST";
     alarmOff = map.alarm(placeXY(ev.key), label, 120e3);
@@ -983,7 +984,7 @@
   // the alert box takes you back to the trouble if you've moved the map away
   $("#alert").addEventListener("click", () => {
     if (mode !== "campaign") return;
-    if (event) { showTrouble(event); focusInput(); }
+    if (event) { showTrouble(event, true); focusInput(); }
     else if (S && S.war && warShown && warShown.kind === "clash") { sel = null; map.focusPoint(warShown.c.xy, 3.4); updatePanel(); focusInput(); }
     else if (S && S.war && warShown) { warFocus(warShown.key, warShown.kind === "battle"); select("country", warShown.key); }
   });
@@ -1556,9 +1557,8 @@
   }
   function battleOnMine(k, b) {
     if (event) return; // the alert is busy: the BATTLE marker stays, and the alert takes over once it's free
-    warFocus(k, true);
-    if (!fest && !bonus && !moving && !ui.input.value.trim()) select("country", k);
-    feedback(`${rivalName(b.att)} attacked. Name the country under attack to rally its defenders.`, "bad");
+    map.raise(k); // no camera move: the BATTLE marker and the alert box show where it is
+    feedback(`${rivalName(b.att)} attacked. Click the alert to see where, then name the country to rally its defenders.`, "bad");
   }
   function endBattle(b, r) {
     S.battles = S.battles.filter((x) => x !== b);
